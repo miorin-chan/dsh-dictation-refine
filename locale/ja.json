@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "音声入力の整理",
+    "description": "送信前に下書きの言い直しや用語の表記を確認できます。",
+    "detail": "docs/DETAIL.ja.md"
+  }
+}

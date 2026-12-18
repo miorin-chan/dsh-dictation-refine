@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <g stroke-linecap="round" stroke-linejoin="round" stroke-width="2.6">
+    <path d="M8 14v4m4-8v12m4-15v18m4-14v7m4-5v2" stroke="url(#dictation-review-wave)"/>
+    <path d="m20.5 24 3 3 5.5-7" stroke="#18AF94"/>
+  </g>
+  <defs>
+    <linearGradient id="dictation-review-wave" x1="8" y1="10" x2="22" y2="25" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#59BDED"/>
+      <stop offset="1" stop-color="#416BE0"/>
+    </linearGradient>
+  </defs>
+</svg>
