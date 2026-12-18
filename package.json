@@ -1,7 +1,6 @@
 {
   "name": "@miorin/dsh-dictation-refine",
   "version": "0.1.0",
-  "private": true,
   "license": "MIT",
   "description": "Refine dictated drafts with glossary terms; automatic cleanup works only with Qwen, while manual refinement works for any draft.",
   "type": "module",
@@ -45,10 +44,12 @@
     "docs/GLOSSARY.md",
     "docs/SAMPLES.md",
     "README.zh.md",
-    "DESIGN.md"
+    "DESIGN.md",
+    "CHANGELOG.md",
+    "LICENSE"
   ],
   "engines": {
-    "dsh": "^0.3.0-rc.4"
+    "dsh": ">=0.3.0-rc.4 <0.3.1-0"
   },
   "dsh": {
     "bundle": {
@@ -99,5 +100,17 @@
     "esbuild": "0.28.2",
     "react": "19.3.1",
     "typescript": "5.7.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/miorin-chan/dsh-dictation-refine.git"
+  },
+  "homepage": "https://github.com/miorin-chan/dsh-dictation-refine#readme",
+  "bugs": {
+    "url": "https://github.com/miorin-chan/dsh-dictation-refine/issues"
   }
 }
