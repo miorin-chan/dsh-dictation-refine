@@ -7,7 +7,16 @@ export function canReviewTranscript(text: unknown): boolean {
 
 // A date or a denial makes collapsing repeated words risky. It does not make a
 // separate hesitation in that sentence (or another sentence) part of the command.
-const preserveOpening = /[不没别勿未无禁否等若才除只需须]|如果|确认|说错|改成|改到|应该是|(?:周|星期)[一二三四五六日天]|[零〇一二三四五六七八九十]{2}|\p{N}|\b(?:no|not|never|unless|until|if|wait)\b/iu
+const preserveOpening = /[不没勿未无禁否等若才除只需须]|如果|确认|说错|改口|更正|改成|改到|改为|换成|应该是|(?:周|星期)[一二三四五六日天]|[零〇一二三四五六七八九十]{2}|\p{N}|\b(?:no|not|never|unless|until|if|wait)\b/iu
+
+// Mask known words only for this check. Leave ambiguous boundaries like
+// 工作区 + 别, 这部分 + 别 and 别 + 处理 intact, and check every remaining 别.
+const lexicalBie = /识别|辨别|鉴别|判别|甄别|特别|类别|级别|差别|性别|告别|离别|(?<!工作|分|社)区别|(?<!部)分别|(?<![这那哪每几两一二三四五六七八九十])个别|别人(?!工|为)|别名(?!义)|别的/gu
+
+function hasProhibition(text: string): boolean {
+  return text.includes('别') && text.replace(lexicalBie, '').includes('别')
+}
+
 const pause = /(^|[，,、\t ]+)((?:呃+|嗯)(?:[，,、\t ]+(?:呃+|嗯))*)(?:[，,、\t ]+(?=[\p{Script=Han}A-Za-z0-9])|[，,、\t ]*$)/gu
 const mention = /^(?:这个字|这个词|这两个字|这样的词|这种词|怎么写|怎么读|是什么意思|是(?:个|一种)?语气词)/u
 const reply = /^(?:好的?|对的?|是的?|没错|没问题|可以|行|我同意|同意|明白了?|知道了|收到)(?:[，,、 ]|$)/u
@@ -60,7 +69,7 @@ export function cleanHesitations(text: string): string {
   return spoken.replace(/[^。！？!?；;]+/gu, sentence => {
     const body = /[呃嗯]/u.test(sentence) ? sentence.replace(pause, removePause)
       .replace(/([，,、]?)呃+(?!呃)(?=\p{Script=Han})/gu, removeAttached) : sentence
-    if (preserveOpening.test(body)) return body
+    if (preserveOpening.test(body) || hasProhibition(body)) return body
     return body.replace(/^(\s*)(我想|我先|我觉得|我打算|帮我|请帮我|我们先|我希望)(?:[，,、 ]*\2)+(?=[\p{Script=Han}A-Za-z])/u, '$1$2')
   })
 }

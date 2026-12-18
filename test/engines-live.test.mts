@@ -97,10 +97,11 @@ test('desktop services keep the provider and the review plugin independent acros
     t.diagnostic(`MLX 0.6B 8-bit · ${before.length} → ${after.length} characters`)
   }
 
-  const raw = { text: '呃，我想，我想查看 D S H。', audioSeconds: 3, inferenceSeconds: .22 }
+  const raw = { text: '呃，我想，我想查看 D S H 的识别结果。我先，我先别提交。', audioSeconds: 3, inferenceSeconds: .22 }
+  const cleaned = '我想查看 DSH 的识别结果。我先，我先别提交。'
   t.mock.method(spec.provider.active, 'transcribe', async () => raw)
   const transcribe = () => speech.transcribe(spec, t.signal)
-  assert.deepEqual(await transcribe(), { ...raw, text: '我想查看 DSH。' })
+  assert.deepEqual(await transcribe(), { ...raw, text: cleaned })
   await standalone.dispose()
   assert.deepEqual(await transcribe(), raw)
   assert.equal((await call(preference)).status, 404)
@@ -110,7 +111,7 @@ test('desktop services keep the provider and the review plugin independent acros
   assert.ok(tools.get('qwen3_asr_models'))
   const both = await ctx.plugin(review)
   assert.equal((await (await call(preference)).json()).enabled, true)
-  assert.equal((await transcribe()).text, '我想查看 DSH。')
+  assert.equal((await transcribe()).text, cleaned)
   assert.equal((await call(preference, { action: 'set', enabled: false })).status, 200)
   assert.deepEqual(await transcribe(), raw)
   assert.deepEqual(storage.get('qwen3_asr').table('choices').get('voice'), choice)

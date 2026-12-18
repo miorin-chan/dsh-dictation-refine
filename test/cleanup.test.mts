@@ -77,6 +77,37 @@ test('automatic cleanup shortens clear introductory hesitations and false starts
   }
 })
 
+test('lexical 别 allows false-start cleanup in both transcripts and draft previews', () => {
+  for (const phrase of [
+    '检查一下语音识别', '看看这两个版本的区别', '分别查看识别结果和类别', '特别关注两者的差别',
+    '辨别声音的级别', '看看别人的设置', '查看这个别名', '了解个别情况',
+  ]) {
+    const raw = `我想，我想${phrase}。`
+    const expected = `我想${phrase}。`
+    assert.equal(cleanTranscript(raw), expected, raw)
+    assert.equal(cleanTranscript(expected), expected)
+    assert.deepEqual(draftSuggestions(raw), ['cleanup'])
+    assert.equal(reviseDraft(raw, ['cleanup']), expected)
+    assert.equal(reviseDraft(raw, []), raw)
+  }
+})
+
+test('a lexical 别 never exempts the rest of the sentence from denial or correction checks', () => {
+  for (const phrase of [
+    '先别提交', '别改识别结果', '检查语音识别，别提交', '先识别别发送', '这个别删', '这部分别改',
+    '工作区别动', '这两个别动', '先别处理识别结果', '请别人工修改识别结果', '看区别，先不要改',
+    '试试本地识别，不对，用云端识别', '用千问识别，说错了，用云端识别', '用千问识别，换成云端识别',
+    '用本地识别，改口一下，用云端识别', '用本地识别，更正一下，用千问识别', '周五检查语音识别',
+  ]) {
+    const raw = `我想，我想${phrase}。`
+    assert.equal(cleanTranscript(raw), raw, raw)
+    assert.ok(!draftSuggestions(raw).includes('cleanup'), raw)
+    assert.equal(reviseDraft(raw, initialChoices(draftSuggestions(raw))), raw)
+  }
+  const mixed = '呃，我想，我想检查语音识别，先别改。请帮我，请帮我看看区别。'
+  assert.equal(cleanTranscript(mixed), '我想，我想检查语音识别，先别改。请帮我看看区别。')
+})
+
 test('filters isolated pauses in recordings with negative words and numbers while preserving the message', () => {
   for (const [original, expected] of [
     ['效果不错。呃，请帮我检查，呃，看看为什么没有过滤掉。', '效果不错。请帮我检查，看看为什么没有过滤掉。'],
