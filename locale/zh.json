@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "口述整理",
-    "description": "在发送前整理口述草稿，核对改口和术语写法。",
+    "description": "整理口述草稿与术语写法；自动精简目前只配合千问模型，手动整理适用于任意来源的草稿。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

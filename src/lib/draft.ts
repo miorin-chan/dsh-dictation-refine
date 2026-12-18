@@ -12,16 +12,16 @@ import { refreshGlossary, useGlossary, verifyGlossary } from './glossary-client.
 import type { GlossaryScope } from './glossary-client.js'
 import type { CompiledTerms, TermMatch } from './glossary.js'
 
-const draftNamespace = 'dsh-dictation-review-draft'
+const draftNamespace = 'dsh-dictation-refine-draft'
 const mainLabels = {
   zh: { review: '整理口述', undo: '撤销整理', apply: '应用到草稿', cancel: '取消', cleanup: '去掉停顿和重复起头', repair: '只保留改口后的说法', session: '根据草稿', recent: '参考最近提问', stale: '草稿已变化，请重新检查。' },
-  en: { review: 'Review dictation', undo: 'Undo cleanup', apply: 'Apply to draft', cancel: 'Cancel', cleanup: 'Remove hesitations and false starts', repair: 'Check correction', session: 'Draft context', recent: 'Recent prompts', stale: 'The draft changed. Review it again.' },
-  ja: { review: '音声入力を整理', undo: '整理を取り消す', apply: '下書きに適用', cancel: 'キャンセル', cleanup: 'つなぎ言葉や重複を削除', repair: '言い直しを確認', session: '下書きの文脈', recent: '最近の質問', stale: '下書きが変更されました。もう一度確認してください。' },
-  de: { review: 'Diktat prüfen', undo: 'Änderung zurücknehmen', apply: 'Übernehmen', cancel: 'Abbrechen', cleanup: 'Füllwörter und Wiederholungen entfernen', repair: 'Korrektur prüfen', session: 'Entwurf', recent: 'Letzte Fragen', stale: 'Der Entwurf hat sich geändert. Bitte erneut prüfen.' },
-  es: { review: 'Revisar dictado', undo: 'Deshacer cambios', apply: 'Aplicar al borrador', cancel: 'Cancelar', cleanup: 'Quitar muletillas y repeticiones', repair: 'Verificar corrección', session: 'Borrador', recent: 'Preguntas recientes', stale: 'El borrador ha cambiado. Vuelve a revisarlo.' },
-  fr: { review: 'Relire la dictée', undo: 'Annuler les corrections', apply: 'Appliquer au brouillon', cancel: 'Annuler', cleanup: 'Retirer les hésitations et répétitions', repair: 'Correction à vérifier', session: 'Brouillon', recent: 'Questions récentes', stale: 'Le brouillon a changé. Relisez-le.' },
-  pt: { review: 'Revisar ditado', undo: 'Desfazer ajustes', apply: 'Aplicar ao rascunho', cancel: 'Cancelar', cleanup: 'Remover hesitações e repetições', repair: 'Verificar correção', session: 'Rascunho', recent: 'Perguntas recentes', stale: 'O rascunho mudou. Revise novamente.' },
-  ru: { review: 'Проверить диктовку', undo: 'Отменить правку', apply: 'Применить', cancel: 'Отмена', cleanup: 'Убрать паузы и повторы', repair: 'Проверьте исправление', session: 'Черновик', recent: 'Недавние вопросы', stale: 'Черновик изменился. Проверьте его ещё раз.' },
+  en: { review: 'Refine dictation', undo: 'Undo cleanup', apply: 'Apply to draft', cancel: 'Cancel', cleanup: 'Remove hesitations and false starts', repair: 'Check correction', session: 'Draft context', recent: 'Recent prompts', stale: 'The draft changed. Refine it again.' },
+  ja: { review: '口述を整理', undo: '整理を取り消す', apply: '下書きに適用', cancel: 'キャンセル', cleanup: 'つなぎ言葉や重複を削除', repair: '言い直しを確認', session: '下書きの文脈', recent: '最近の質問', stale: '下書きが変更されました。もう一度整理してください。' },
+  de: { review: 'Diktat verfeinern', undo: 'Änderung zurücknehmen', apply: 'Übernehmen', cancel: 'Abbrechen', cleanup: 'Füllwörter und Wiederholungen entfernen', repair: 'Korrektur prüfen', session: 'Entwurf', recent: 'Letzte Fragen', stale: 'Der Entwurf hat sich geändert. Bitte erneut verfeinern.' },
+  es: { review: 'Refinar dictado', undo: 'Deshacer cambios', apply: 'Aplicar al borrador', cancel: 'Cancelar', cleanup: 'Quitar muletillas y repeticiones', repair: 'Verificar corrección', session: 'Borrador', recent: 'Preguntas recientes', stale: 'El borrador ha cambiado. Vuelve a refinarlo.' },
+  fr: { review: 'Affiner la dictée', undo: 'Annuler les corrections', apply: 'Appliquer au brouillon', cancel: 'Annuler', cleanup: 'Retirer les hésitations et répétitions', repair: 'Correction à vérifier', session: 'Brouillon', recent: 'Questions récentes', stale: 'Le brouillon a changé. Affinez-le à nouveau.' },
+  pt: { review: 'Refinar ditado', undo: 'Desfazer ajustes', apply: 'Aplicar ao rascunho', cancel: 'Cancelar', cleanup: 'Remover hesitações e repetições', repair: 'Verificar correção', session: 'Rascunho', recent: 'Perguntas recentes', stale: 'O rascunho mudou. Refine novamente.' },
+  ru: { review: 'Улучшить диктовку', undo: 'Отменить правку', apply: 'Применить', cancel: 'Отмена', cleanup: 'Убрать паузы и повторы', repair: 'Проверьте исправление', session: 'Черновик', recent: 'Недавние вопросы', stale: 'Черновик изменился. Улучшите его ещё раз.' },
 }
 
 const previewLabels = {
@@ -37,7 +37,7 @@ const previewLabels = {
 
 const termLabels = {
   zh: ['基础词库', '个人全局', '当前工作区', '词表已变化或暂时不可用，请重新检查。', '第 {n} 处'],
-  en: ['Built-in', 'Personal', 'This workspace', 'Glossary changed or unavailable. Review again.', 'Occurrence {n}'],
+  en: ['Built-in', 'Personal', 'This workspace', 'Glossary changed or unavailable. Check again.', 'Occurrence {n}'],
   ja: ['基本用語集', '個人共通', 'このワークスペース', '用語集が変更されたか利用できません。もう一度確認してください。', '{n} 件目'],
   de: ['Basis', 'Persönlich', 'Dieser Arbeitsbereich', 'Glossar geändert oder nicht verfügbar. Erneut prüfen.', 'Fundstelle {n}'],
   fr: ['Intégré', 'Personnel', 'Cet espace', 'Glossaire modifié ou indisponible. Vérifiez à nouveau.', 'Occurrence {n}'],

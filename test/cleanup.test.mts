@@ -246,7 +246,7 @@ test('one native undoable compare-and-set, including stale draft and busy reject
 })
 
 test('registration is scoped to the composer dock, releases translations and never requests the microphone', () => {
-  const name = 'conversation.composer.dock', locale = 'dsh-dictation-review-draft'
+  const name = 'conversation.composer.dock', locale = 'dsh-dictation-refine-draft'
   const languages = ['de', 'en', 'es', 'fr', 'ja', 'pt', 'ru', 'zh'] as const
   type Setup = Parameters<typeof registerDraft>
   type Options = { name: typeof name, id: string, order: number, locale: typeof locale }

@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url)
 const read = (path: string) => readFile(new URL('../' + path, import.meta.url), 'utf8')
 const manifest = JSON.parse(await read('package.json'))
 const code = await read(manifest.exports['./client'])
-const ns = 'dsh-dictation-review'
+const ns = 'dsh-dictation-refine'
 type Entry = { name: string, id?: string, key?: string, locale?: string }
 type Module = { id: string, factory(load: (key: string) => unknown): { apply(ctx: unknown): void } }
 type Labels = Record<string, Record<string, string>>

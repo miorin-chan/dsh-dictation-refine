@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Revisão de ditado",
-    "description": "Confira as correções e a grafia dos termos no rascunho antes de enviar.",
+    "title": "Refinamento de ditado",
+    "description": "Refine rascunhos ditados e termos; o refinamento automático funciona só com o Qwen e o manual com qualquer rascunho.",
     "detail": "docs/DETAIL.pt.md"
   }
 }

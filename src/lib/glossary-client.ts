@@ -24,7 +24,7 @@ export interface GlossaryScope extends GlossaryVersion {
   index: CompiledTerms
 }
 
-const channelName = 'dsh-dictation-review-glossary'
+const channelName = 'dsh-dictation-refine-glossary'
 const listeners = new Set<() => void>()
 
 function notifyGlossary() {
@@ -94,7 +94,7 @@ export function glossaryRequest(body: ResolveRequest, signal?: AbortSignal): Pro
 export function glossaryRequest(body: CheckRequest, signal?: AbortSignal): Promise<GlossaryVersion>
 export async function glossaryRequest(body: GlossaryRequest, signal?: AbortSignal) {
   const timeout = AbortSignal.timeout(body.action === 'update' ? 25000 : 8000)
-  const response = await fetch(new URL('api/dictation-review/glossary', document.baseURI), {
+  const response = await fetch(new URL('api/dictation-refine/glossary', document.baseURI), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
     body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   })

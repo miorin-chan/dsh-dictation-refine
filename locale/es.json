@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Revisión de dictado",
-    "description": "Revisa las correcciones y la escritura de los términos del borrador antes de enviarlo.",
+    "title": "Refinamiento de dictado",
+    "description": "Refina borradores dictados y términos; el refinamiento automático solo funciona con Qwen y el manual con cualquier borrador.",
     "detail": "docs/DETAIL.es.md"
   }
 }

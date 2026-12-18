@@ -228,7 +228,7 @@ function errorCode(error: unknown): keyof typeof statuses {
 export function glossaryRoute(store: GlossaryStore): ConnectionFetchRoute {
   const headers = { 'Cache-Control': 'no-store' }
   return {
-    path: '/api/dictation-review/glossary', methods: ['POST'], requestBody: 'buffered',
+    path: '/api/dictation-refine/glossary', methods: ['POST'], requestBody: 'buffered',
     async fetch(request) {
       if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
         return Response.json({ error: 'invalid' }, { status: 415, headers })

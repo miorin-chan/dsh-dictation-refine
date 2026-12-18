@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Dictation review",
-    "description": "Review corrections and terminology in dictated drafts before sending.",
+    "title": "Dictation refine",
+    "description": "Refine dictated drafts and glossary terms; automatic cleanup works only with Qwen, manual refinement with any draft.",
     "detail": "docs/DETAIL.en.md"
   }
 }

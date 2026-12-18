@@ -1,4 +1,4 @@
 - insert:
-    - id: dsh-dictation-review
-      name: '@miorin/dsh-dictation-review'
+    - id: dsh-dictation-refine
+      name: '@miorin/dsh-dictation-refine'
       config: {}

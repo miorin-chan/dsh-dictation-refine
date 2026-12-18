@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Relecture de dictée",
-    "description": "Vérifiez les corrections et la graphie des termes dans le brouillon avant l’envoi.",
+    "title": "Affinage des dictées",
+    "description": "Affinez les brouillons dictés et les termes ; l’affinage automatique ne fonctionne qu’avec Qwen, l’affinage manuel avec tout brouillon.",
     "detail": "docs/DETAIL.fr.md"
   }
 }

@@ -53,8 +53,8 @@ test('desktop services keep the provider and the review plugin independent acros
     new Request('http://localhost/api/' + path, input && typeof input === 'object' ? {
       method: 'POST', body: JSON.stringify(input), headers: { 'content-type': 'application/json' },
     } : undefined), peer)
-  const preference = 'dictation-review/automatic'
-  const glossary = 'dictation-review/glossary'
+  const preference = 'dictation-refine/automatic'
+  const glossary = 'dictation-refine/glossary'
   const list = { action: 'list', workspaceId: null }
   const mountVoice = () => ctx.plugin(qwen, {
     runtimeDirectory: audio ? join(engine, '.mlx-runtime') : join(directory, 'empty'),

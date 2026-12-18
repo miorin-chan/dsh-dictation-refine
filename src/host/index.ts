@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { registerGlossary } from '../lib/glossary-host.js'
 import { registerAutomatic } from './automatic.js'
 
-export const name = 'dictation-review'
+export const name = 'dictation-refine'
 
 export function apply(ctx: Context) {
   registerGlossary(ctx)

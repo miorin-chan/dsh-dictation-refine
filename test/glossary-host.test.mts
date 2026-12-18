@@ -94,7 +94,7 @@ function check(store: Store, sessionId: string, { workspaceId, version }: Glossa
   return store.run({ action: 'check', sessionId, workspaceId, version })
 }
 const term = (from: string, to: string | null): Rule => ({ from, to })
-const endpoint = 'http://localhost/api/dictation-review/glossary'
+const endpoint = 'http://localhost/api/dictation-refine/glossary'
 const request = (body: unknown, type = 'application/json') => new Request(endpoint, {
   method: 'POST', headers: { 'Content-Type': type }, body: JSON.stringify(body),
 })

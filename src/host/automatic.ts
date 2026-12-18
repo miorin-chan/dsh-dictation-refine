@@ -53,7 +53,7 @@ function legacyPreference(ctx: Context): Preference | undefined {
 
 async function openAutomatic(ctx: Context) {
   const domain = await ctx.storageDomain.open({
-    name: 'dictation_review', version: 1,
+    name: 'dictation_refine', version: 1,
     tables: { choices: { valueSchema: valueSchema as DomainTableSpec<string, Preference>['valueSchema'] } },
   })
   const choices = domain.table('choices')
@@ -90,7 +90,7 @@ async function openAutomatic(ctx: Context) {
       try {
         if (migration) await migration
         signal.throwIfAborted()
-        if (closed) throw new Error('Dictation review is disabled')
+        if (closed) throw new Error('Dictation refine is disabled')
         await choices.put(key, { enabled: input.enabled })
         return current()
       } finally { editing-- }
@@ -108,7 +108,7 @@ type Run = Awaited<ReturnType<typeof openAutomatic>>['run']
 function route(run: Run): ConnectionFetchRoute {
   const headers = { 'Cache-Control': 'no-store' }
   return {
-    path: '/api/dictation-review/automatic', methods: ['GET', 'POST'], requestBody: 'buffered',
+    path: '/api/dictation-refine/automatic', methods: ['GET', 'POST'], requestBody: 'buffered',
     async fetch(request) {
       let input: Operation = { action: 'list' }
       if (request.method === 'POST') {
@@ -127,7 +127,7 @@ function route(run: Run): ConnectionFetchRoute {
 function tool(ctx: Context, run: Run): ToolDefinition {
   return {
     name: 'dictation_cleanup',
-    description: 'Check automatic cleanup of Chinese hesitations, false starts and spaced English initials from compatible voice engines. Changing this profile setting requires full access. Manual draft review is independent.',
+    description: 'Check automatic cleanup of Chinese hesitations, false starts and spaced English initials when an engine calls the optional text interface at transcription time, currently only Qwen. Changing this profile setting requires full access. Manual draft refinement works for any draft.',
     parameters: {
       type: 'object', required: ['action'], additionalProperties: false,
       properties: {
@@ -139,7 +139,7 @@ function tool(ctx: Context, run: Run): ToolDefinition {
     async execute(args, exec) {
       const input = operation(args)
       if (input.action === 'set' && (!exec.agent || ctx.sandboxPolicy.resolve({ session: exec.agent.session }).mode !== 'danger-full-access')) {
-        throw new Error('Change automatic cleanup on the Dictation review plugin page.')
+        throw new Error('Change automatic cleanup on the Dictation refine plugin page.')
       }
       return JSON.stringify(await run(input, exec.signal))
     },

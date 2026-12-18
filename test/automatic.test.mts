@@ -23,7 +23,7 @@ async function fixture(t: import('node:test').TestContext, legacy?: unknown, bef
       return legacy === undefined ? undefined : { table: () => ({ get: () => ({ cleanup: legacy }) }) }
     },
     async open(spec: { name: string, tables: { choices: { valueSchema: { parse(value: unknown): unknown } } } }) {
-      assert.equal(spec.name, 'dictation_review')
+      assert.equal(spec.name, 'dictation_refine')
       return {
         table: () => ({
           get: (key: string) => records.get(key),
@@ -52,7 +52,7 @@ async function fixture(t: import('node:test').TestContext, legacy?: unknown, bef
   const mounted = await start()
   t.after(() => ctx.fiber.dispose())
   const run = async (body?: Input, status = 200, content = 'application/json') => {
-    const route = routes.get('/api/dictation-review/automatic')!
+    const route = routes.get('/api/dictation-refine/automatic')!
     const response = await route.fetch(new Request('http://localhost' + route.path, body && {
       method: 'POST', headers: { 'Content-Type': content }, body: JSON.stringify(body),
     }))

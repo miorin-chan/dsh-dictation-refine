@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Diktatprüfung",
-    "description": "Prüfe Korrekturen und die Schreibweise von Fachbegriffen im Entwurf vor dem Senden.",
+    "title": "Diktat-Verfeinerung",
+    "description": "Diktatentwürfe und Schreibweisen verfeinern; automatische Verfeinerung nur mit Qwen, manuelle mit jedem Entwurf.",
     "detail": "docs/DETAIL.de.md"
   }
 }
