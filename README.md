@@ -22,26 +22,52 @@ Reopen a stale preview after changing a draft or its terms.
 
 ## Glossary
 
-Open **Plugins → Dictation refine** to manage spellings and optional aliases.
+Open **Plugins → Dictation refine → Manual refinement → Glossary → Manage** to edit spellings and aliases.
+The glossary applies only to manual previews, independently of Qwen processing settings.
 Workspace terms take precedence over personal global entries, then the built-in dictionary.
 Disable an inherited entry or restore it later.
 The preview selects `github → GitHub` by default and leaves `给特哈布 → GitHub` unchecked.
 The four bundled sources cover 845 input forms.
 Only an explicit dictionary update contacts the upstream sources.
-Drafts and private rules stay local.
+It sends no draft or personal terms.
 See the [third-party notices](THIRD-PARTY-NOTICES.md).
 
-## Automatic cleanup
+## After Qwen transcription
 
-Automatic cleanup starts off on a new profile.
-When an engine calls the optional synchronous text interface at transcription time,
-it removes Chinese fillers and repeated openings, and joins spaced English initials before the text reaches your draft.
-This step has no preview or undo. It never applies glossary substitutions.
-Turn it off to refine the original wording in the draft instead.
+The four modes below require this local build.
+The npm release `0.1.0` has a single automatic cleanup switch.
+If you use the voice bundle, check which build of each plugin it loads.
+Model refinement also requires a Qwen build that supports asynchronous processing.
 
-Only Qwen calls that interface at transcription time, so automatic cleanup currently works only with Qwen.
-Drafts from SenseVoice, cloud recognition, typing or paste can still be refined manually.
-Disabling this plugin leaves voice input and its models available.
+In **Plugins → Dictation refine → After Qwen transcription**, choose a mode and click **Apply**.
+The saved profile setting affects only new Qwen transcripts before insertion.
+Automatic edits have no preview or undo.
+You can still review drafts from SenseVoice, cloud recognition, typing or paste manually.
+
+| Mode | What happens |
+| --- | --- |
+| **Raw** | Keeps the original transcript. This is the default for new profiles. |
+| **Rules** | Runs the selected rules locally. An existing enabled cleanup switch maps to this mode. |
+| **Apple** | Runs the rules, then uses the system model on the DSH host. Requires macOS 26 or later, Swift with Foundation Models and an available model supporting Simplified Chinese. |
+| **DSH** | Runs the rules, then sends eligible transcript text to the provider and model you choose. Network access and charges may apply. |
+
+Chinese hesitations, repeated openings and spaced English initials are enabled by default in **Basic rules**.
+Opening fillers and spacing between Chinese and English are optional.
+Disabled rules do not constrain the model.
+When enabled, the spacing rule also runs on model output.
+
+Both model modes handle ordinary Chinese up to 512 UTF-16 code units.
+Protected text, such as detected commands, dates or denials, receives rules only.
+For **DSH**, choose a provider, then a model from its list.
+Loading the list may require network access.
+Confirm consent when selecting this mode or changing provider or model.
+The plugin sends the current transcript after rules, without audio, chat history or glossary entries.
+Use **Raw**, **Rules** or **Apple** to keep transcript processing on the DSH host.
+
+Set **Maximum wait** to 500–15000 milliseconds (default 3000).
+If the model times out, fails or returns an edit that fails checks, **Fallback** selects **Raw** or **Rules** (default).
+Click **Refresh** beside **Last result** to check what happened.
+Disabling this plugin leaves the recognizer and its models available.
 
 ## Setup
 
