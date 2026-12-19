@@ -60,18 +60,35 @@ function removeAttached(match: string, comma: string, offset: number, sentence: 
   return match
 }
 
-export function cleanHesitations(text: string): string {
-  if (!canReviewTranscript(text)) return text
+export type RuleOptions = {
+  pauses: boolean
+  repeats: boolean
+  initials: boolean
+  spacing: boolean
+  fillers: boolean
+}
+
+// Only remove detached discourse markers before a fresh opening. Keep noun
+// phrases (那个按钮), emphasis (就是这个) and sequencing (然后再试) intact.
+const filler = /^(\s*)(?:(?:那个|就是|就是说|怎么说呢)[，,、 ]+)+(?=我|其实|这次|现在|好像|感觉|请帮我|帮我)/u
+const repeatedOpening = /^(\s*)(我想|我先|我觉得|我打算|帮我|请帮我|我们先|我希望)(?:[，,、 ]*\2)+(?=[\p{Script=Han}A-Za-z])/u
+
+function cleanSpeech(text: string, { pauses, repeats, fillers }: Pick<RuleOptions, 'pauses' | 'repeats' | 'fillers'>): string {
   // Some recognizers put the pause in a sentence of its own.
-  const spoken = /[^呃嗯，,、\s。！？!?；;]/u.test(text)
+  const spoken = pauses && /[^呃嗯，,、\s。！？!?；;]/u.test(text)
     ? text.replace(/(^|[。！？!?；;])(?:[ \t]*呃+。)+/gu, (match, boundary: string, offset: number) =>
       mention.test(text.slice(offset + match.length).trimStart()) ? match : boundary) : text
   return spoken.replace(/[^。！？!?；;]+/gu, sentence => {
-    const body = /[呃嗯]/u.test(sentence) ? sentence.replace(pause, removePause)
+    const body = pauses && /[呃嗯]/u.test(sentence) ? sentence.replace(pause, removePause)
       .replace(/([，,、]?)呃+(?!呃)(?=\p{Script=Han})/gu, removeAttached) : sentence
     if (preserveOpening.test(body) || hasProhibition(body)) return body
-    return body.replace(/^(\s*)(我想|我先|我觉得|我打算|帮我|请帮我|我们先|我希望)(?:[，,、 ]*\2)+(?=[\p{Script=Han}A-Za-z])/u, '$1$2')
+    const opening = fillers ? body.replace(filler, '$1') : body
+    return repeats ? opening.replace(repeatedOpening, '$1$2') : opening
   })
+}
+
+export function cleanHesitations(text: string): string {
+  return canReviewTranscript(text) ? cleanSpeech(text, { pauses: true, repeats: true, fillers: false }) : text
 }
 
 // Match a whole run, then check its length. Never take a prefix of a longer
@@ -100,4 +117,45 @@ export function joinInitials(text: string): string {
 
 export function cleanTranscript(text: string): string {
   return joinInitials(cleanHesitations(text))
+}
+
+// Extra rules skip whole technical drafts. Keep the original three rules'
+// handling of initials, e.g. “H T T P S 版本 2.0”, for existing preferences.
+const technical = /[_+*%~^()\t]|[a-z0-9][.:-][a-z0-9]|[a-z]\d|\d[a-z]|\b(?:ls|cd|mv|cp|pip|yarn|npx|wget|brew|make|go test|cargo|powershell)\b|保留空格|不要加空格|别加空格/iu
+const hanLatin = /(?<=\p{Script=Han}) *(?=[A-Za-z])|(?<=[A-Za-z]) *(?=\p{Script=Han})/gu
+
+export function spaceMixedText(text: string): string {
+  return canReviewTranscript(text) && !technical.test(text) ? text.replace(hanLatin, ' ') : text
+}
+
+export function applyRules(text: string, options: RuleOptions): string {
+  if (!canReviewTranscript(text)) return text
+  const spoken = cleanSpeech(text, { ...options, fillers: options.fillers && !technical.test(text) })
+  const joined = options.initials ? joinInitials(spoken) : spoken
+  return options.spacing ? spaceMixedText(joined) : joined
+}
+
+const sensitive = /密码|密钥|验证码|身份证|手机号|银行卡|账号|凭证|凭据|令牌|私钥|隐私|机密|敏感|保密|password|token|secret|api\s*key/iu
+const instruction = /请|帮我|帮忙|务必|必须|需要|要是|假如|执行|运行|打开|关闭|关掉|删除|删掉|修改|提交|推送|发布|发送|安装|卸载|重启|上传|下载|转账|付款|忽略|指令|提示词|(?:^|[，,。！？!?])\s*(?:先|把|将|给我|你来)|\b(?:please|ignore|execute|delete|submit|send|run)\b/iu
+const quantities = /[零〇两二三四五六七八九十百万亿]|千(?!问)|一(?!下|些|直|起|样|般)|今天|明天|昨天|后天|下周|上周|本周|下月|上午|下午|今晚/u
+
+export function canPolish(text: string): boolean {
+  return canReviewTranscript(text) && text.length <= 512 && /\p{Script=Han}/u.test(text)
+    && !technical.test(text) && !sensitive.test(text) && !instruction.test(text) && !quantities.test(text)
+    && !preserveOpening.test(text) && !hasProhibition(text)
+}
+
+// Accept only surface edits. Keep the order of content words, uncertainty,
+// question boundaries and case-sensitive terms, including Chinese names.
+function polishContent(text: string): string {
+  return cleanSpeech(text, { pauses: true, repeats: true, fillers: true })
+    .replace(/[啊呀啦](?=[，,。！？!?]|$)/gu, '')
+    .replace(/？/gu, '?').replace(/[，,、。！!；;\s]/gu, '')
+}
+
+export function safePolish(original: string, candidate: string): boolean {
+  if (!canPolish(original) || !canPolish(candidate)) return false
+  if (candidate.replace(/\s/gu, '').length > original.replace(/\s/gu, '').length + 1) return false
+  const terms = (text: string) => text.match(/[A-Za-z]+/gu)?.join(' ')
+  return terms(original) === terms(candidate) && polishContent(original) === polishContent(candidate)
 }

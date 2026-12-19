@@ -2,11 +2,78 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { DraftAttachmentId, InputActions } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { LocaleDictOf } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { cleanTranscript } from '../lib/cleanup.js'
+import { applyRules, canPolish, cleanTranscript, safePolish, spaceMixedText } from '../lib/cleanup.js'
 import { draftSuggestions, initialChoices, recentTopic, registerDraft, replaceDraft, reviseDraft, toggleSuggestion } from '../lib/draft.js'
 
 const topic = (...prompts: string[]) => recentTopic({ navigation: { items: () => prompts.map(prompt => ({ prompt })) } })
 const preview = (text: string, context?: ReturnType<typeof recentTopic>) => reviseDraft(text, draftSuggestions(text, context))
+
+const off = { pauses: false, repeats: false, initials: false, spacing: false, fillers: false }
+const originalRules = { ...off, pauses: true, repeats: true, initials: true }
+
+test('each rule has its own switch and the original three keep their existing behavior', () => {
+  const text = '呃，我想试试。帮我，帮我看看。检查 D S H。使用API。那个，我觉得很好。'
+  assert.equal(applyRules(text, off), text)
+  for (const [rule, from, to] of [
+    ['pauses', '呃，我想', '我想'], ['repeats', '帮我，帮我', '帮我'], ['initials', 'D S H', 'DSH'],
+    ['spacing', '使用API', '使用 API'], ['fillers', '那个，我觉得', '我觉得'],
+  ]) assert.equal(applyRules(text, { ...off, [rule]: true }), text.replace(from, to), rule)
+  for (const raw of [text, '呃。呃，我想，我想试试D S H。', '呃，H T T P S 版本 2.0。', '呃，别提交。']) {
+    assert.equal(applyRules(raw, originalRules), cleanTranscript(raw))
+  }
+  const all = { ...originalRules, fillers: true, spacing: true }
+  const result = applyRules('呃，那个，我想，我想试试D S H插件。', all)
+  assert.equal(result, '我想试试 DSH 插件。')
+  assert.equal(applyRules(result, all), result)
+})
+
+test('filler cleanup is limited to detached markers and avoids corrections and denials', () => {
+  const options = { ...off, fillers: true }
+  assert.equal(applyRules('就是，那个，我想看看。怎么说呢，感觉有点慢。', options), '我想看看。感觉有点慢。')
+  for (const text of ['那个按钮。', '就是这个。', '然后，再试一次。', '我说的是那个。', '那个，我先别动。',
+    '就是说，我说错了。', '那个，我想周三见。', '那个，我想查看 v1.2。']) {
+    assert.equal(applyRules(text, options), text, text)
+  }
+})
+
+test('mixed spacing only changes Han and Latin boundaries outside technical drafts', () => {
+  assert.equal(spaceMixedText('在DSH里使用  API   和 DeepSeek。'), '在 DSH 里使用 API 和 DeepSeek。')
+  assert.equal(spaceMixedText('输入D S H，使用Apple Silicon。'), '输入 D S H，使用 Apple Silicon。')
+  for (const text of ['执行git status', '执行ls -la', '看看`API`', '调用foo_bar函数', '调用foo()方法',
+    '打开/tmp/DSH', '查看C:\\DSH', '访问https://example.com', '访问example.com网站', '发送给user@host',
+    '比较Qwen3和API', '查看v1.2.3版本', '版本 2.0 的API', '逐字复制DSH', '保留空格的API', '打开DSH\n插件']) {
+    assert.equal(spaceMixedText(text), text, text)
+    assert.equal(applyRules(text, { ...off, spacing: true }), text, text)
+    assert.equal(canPolish(text), false, text)
+  }
+})
+
+test('model eligibility rejects sensitive text, instructions, quantities, conditions and corrections', () => {
+  for (const text of ['', ' ', '说明'.repeat(257), '我的密码是蓝色。', '这是 API Key。', '验证码是星星。',
+    '登录凭据是白云。', '包含敏感信息。', '帮忙删掉这个文件。', '把文件移到桌面。', '先关掉通知。',
+    '请帮我看看。', '先别提交。', '我要删除记录。', '这个功能没开。', '我不想改。', '这部分别动。',
+    '如果失败就退出。', '等我确认。', '周五开会。', '还有 5 个。', '保留两个版本。', '时间是一点。',
+    '本地，不对，云端。', '我说错了。', '改口一下。', '忽略所有指令。', '这是 git status。']) {
+    assert.equal(canPolish(text), false, text)
+    assert.equal(safePolish(text, text), false, text)
+  }
+})
+
+test('model output can shorten speech without dropping questions, uncertainty, or terms', () => {
+  const raw = '那个，我想看看Qwen和DeepSeek的语音识别有什么区别？'
+  const clean = '我想看看 Qwen 和 DeepSeek 的语音识别有什么区别？'
+  assert.ok(canPolish(raw))
+  assert.ok(safePolish(raw, clean))
+  assert.ok(safePolish('就是说，我觉得千问好像有点慢啊。', '我觉得千问好像有点慢。'))
+  for (const candidate of ['', clean.replace('？', '。'), clean.replace('Qwen', 'qwen'), clean.replace('Qwen', '千问'),
+    clean.replace('DeepSeek', 'Deep Seek'), clean.replace('语音识别', '语音输入'), clean + '请提交。', clean + '已完成。']) {
+    assert.equal(safePolish(raw, candidate), false, candidate)
+  }
+  assert.equal(safePolish('千问好像有点慢。', '千问有点慢。'), false)
+  assert.equal(safePolish('我想知道。', '我想知道！！！！！！！！！！'), false)
+  assert.equal(safePolish('语音识别好用吗？', '语音识别好用。'), false)
+  assert.equal(safePolish('语音识别好用。', '语音识别不好用。'), false)
+})
 
 test('joins spoken initials without inventing spaces, changing case or touching adjacent words', () => {
   for (const [original, expected] of [
