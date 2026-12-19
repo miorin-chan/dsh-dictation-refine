@@ -10,7 +10,7 @@ As alterações de modo, regras e opções do Qwen são salvas automaticamente.
 Para usar o **DSH**, escolha o provedor e o modelo e autorize o envio se solicitado.
 Na espera máxima, digite um número inteiro de 500 a 15000 ms.
 Saia do campo ou pressione Enter para salvar.
-Com o processamento assíncrono, ao escolher **Apple** (local) ou **DSH**, aparece a opção **Revisar automaticamente**.
+Com o processamento assíncrono, ao escolher um modelo, aparece a opção **Revisar automaticamente**.
 Ela vem ativada por padrão. Se você desativá-la, o original será inserido diretamente.
 O modelo só revisará esse ditado quando você pressionar o botão ao lado do microfone.
 Se a revisão falhar, o original é mantido.

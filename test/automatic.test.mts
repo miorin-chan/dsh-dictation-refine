@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import os from 'node:os'
 import { defaults } from '../lib/preferences.js'
+import { modeOptions, snapshot } from '../lib/settings-state.js'
 import { polish } from '../lib/polish.js'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -147,6 +148,65 @@ test('failed settings writes keep prior behavior and disposal revokes an outstan
   assert.equal(pending(raw), raw)
 })
 
+for (const platform of ['linux', 'win32', 'freebsd'] as const) {
+  test(`Apple profiles use raw text on ${platform} without losing the saved Mac selection`, async t => {
+    let host: NodeJS.Platform = platform
+    t.mock.method(os, 'platform', () => host)
+    t.mock.method(os, 'release', () => '24.0.0') // A Mac without Foundation Models on the return trip.
+    const f = await fixture(t)
+    f.ctx.on('miorin/speech/async', () => true)
+    const settings = async (preferences?: unknown, status = 200) => {
+      const route = f.routes.get('/api/dictation-refine/settings')!
+      const response = await route.fetch(new Request('http://localhost' + route.path, preferences && {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ preferences, revision: 8 }),
+      }))
+      assert.equal(response.status, status)
+      const value = await response.json()
+      if (status === 200) assert.ok(snapshot(value))
+      return value
+    }
+    for (const autoPolish of [true, false]) {
+      const preferences = { ...defaults(true), mode: 'apple', autoPolish, provider: 'previous', model: 'edit', timeoutMs: 4700 }
+      const record = { enabled: true, revision: 8, preferences }
+      f.records.set('automatic', structuredClone(record))
+      const state = await settings()
+      assert.equal(state.macHost, false)
+      assert.equal(state.appleAvailable, false)
+      assert.equal(state.renewConsent, undefined)
+      assert.equal(state.revision, 8)
+      assert.deepEqual(state.preferences, { ...preferences, mode: 'raw' })
+      assert.deepEqual(modeOptions(state).map(item => item.value), ['raw', 'rules', 'provider'])
+      assert.deepEqual(await f.run(), { enabled: false })
+      assert.equal(f.ctx.bail('miorin/speech/transform', t.signal), undefined)
+      assert.deepEqual(await f.tool({ action: 'list' }), {
+        enabled: false, mode: 'raw', rules: preferences.rules, asyncSupported: true,
+      })
+      assert.deepEqual(await settings({ ...preferences, autoPolish: false }, 400), { error: 'invalid' })
+      assert.deepEqual(f.records.get('automatic'), record)
+      assert.equal(f.writes(), 0)
+    }
+    await f.mounted.dispose()
+    host = 'darwin'
+    const mac = await f.start()
+    const restored = await settings()
+    assert.equal(restored.macHost, true)
+    assert.equal(restored.appleAvailable, false)
+    assert.equal(restored.preferences.mode, 'apple')
+    assert.equal(restored.preferences.autoPolish, false)
+    assert.equal(modeOptions(restored).find(item => item.value === 'apple')?.reason, 'needsApple')
+    assert.equal(f.writes(), 0)
+    await mac.dispose()
+    host = platform
+    await f.start()
+    const updated = await settings({ ...restored.preferences, mode: 'rules' })
+    assert.equal(updated.macHost, false)
+    assert.equal(updated.preferences.mode, 'rules')
+    assert.equal(updated.revision, 9)
+    assert.equal(f.capture()?.(raw), clean)
+    assert.equal(f.writes(), 1)
+  })
+}
+
 test('a prior filtered-text grant cannot opt a profile into sending complete transcripts', async t => {
   t.mock.method(os, 'platform', () => 'linux')
   const f = await fixture(t)
@@ -257,6 +317,7 @@ test('the owner can stop automatic sends offline without authorizing a different
 })
 
 test('manual mode defers either model without cleaning text or reporting a failure', async t => {
+  t.mock.method(os, 'platform', () => 'darwin')
   const f = await fixture(t)
   f.ctx.on('miorin/speech/async', () => true)
   for (const mode of ['apple', 'provider']) {

@@ -10,7 +10,7 @@ Changes to Qwen processing mode, rules and switches save automatically.
 For **DSH**, select a provider and model and confirm consent when prompted.
 Set the maximum wait to a whole number from 500 to 15000 ms.
 Leave the field or press Enter to save.
-With async support, choosing **Apple** (on device) or **DSH** shows **Refine automatically**, on by default.
+With async support, choosing a model shows **Refine automatically**, on by default.
 When automatic refinement is off, the original goes straight into the draft.
 The model refines that dictation only when you press the button beside the microphone.
 If refinement fails, the original stays in the draft.

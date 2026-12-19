@@ -35,7 +35,7 @@ See the [third-party notices](THIRD-PARTY-NOTICES.md).
 
 ## After Qwen transcription
 
-The four modes below require this local build.
+The modes below require this local build.
 The npm release `0.1.0` has a single automatic cleanup switch.
 If you use the voice bundle, check which build of each plugin it loads.
 Model refinement also requires a Qwen build that supports asynchronous processing.
@@ -52,6 +52,11 @@ You can still review drafts from SenseVoice, cloud recognition, typing or paste 
 | **Rules** | Runs the selected rules locally. An existing enabled cleanup switch maps to this mode. |
 | **Apple** | Edits the original with the system model on the DSH host. Requires macOS 26 or later, Swift with Foundation Models and an available model supporting Simplified Chinese. |
 | **DSH** | Sends the complete transcript to the provider and model you approve. Network access and charges may apply. |
+
+**Apple** appears only when the DSH host runs macOS, including when you connect remotely.
+If the system model is unavailable on a Mac, the settings show why.
+On other systems, a profile set to **Apple** uses **Raw** until you choose another mode.
+If you move it back to a Mac without changing the setting, it keeps the original Apple selection.
 
 Chinese hesitations, repeated openings and spaced English initials are enabled by default in **Basic rules**.
 Opening fillers and spacing between Chinese and English are optional.

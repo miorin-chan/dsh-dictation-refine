@@ -11,7 +11,7 @@ Les changements de mode, de règles et d’options de Qwen sont enregistrés aut
 Pour **DSH**, choisissez le fournisseur et le modèle et donnez votre accord si nécessaire.
 Pour l’attente maximale, entrez un nombre entier de 500 à 15000 ms.
 Quittez le champ ou appuyez sur Entrée pour enregistrer.
-Avec le traitement asynchrone, choisissez **Apple** (en local) ou **DSH** pour afficher **Réviser automatiquement**.
+Avec le traitement asynchrone, choisissez un modèle pour afficher **Réviser automatiquement**.
 Cette option est activée par défaut. Si vous la désactivez, le texte original est inséré directement.
 Le modèle ne révise cette dictée que lorsque vous appuyez sur le bouton près du micro.
 En cas d’échec, le texte original est conservé.

@@ -5,7 +5,7 @@ import type { DomainTableSpec } from '@deepseek-ai/dsh-storage-domain'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { applyRules } from '../lib/cleanup.js'
-import { appleAvailable, polishApple } from '../lib/apple.js'
+import { appleAvailable, isMacHost, polishApple } from '../lib/apple.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
 import { defaults, disablesAutoPolish, isPreferences, needsConsent, parseStoredPreferences,
   type Preferences, type SettingsSnapshot } from '../lib/preferences.js'
@@ -78,6 +78,7 @@ async function openAutomatic(ctx: Context) {
   })
   const choices = domain.table('choices')
   const key = 'automatic'
+  const macHost = isMacHost()
   let closed = false
   let editing = 0
   let migration: Promise<void> | undefined
@@ -103,9 +104,11 @@ async function openAutomatic(ctx: Context) {
     const saved = current()
     const preferences = saved.preferences ?? defaults(saved.enabled)
     // Earlier consent covered only filtered, rule-edited text. Keep the target available for re-selection.
-    const effective = preferences.mode === 'provider' && saved.consent !== 'full-transcript'
+    const renewConsent = preferences.mode === 'provider' && saved.consent !== 'full-transcript'
+    // A profile may move back to its Mac. Only an explicit change replaces the stored selection.
+    const effective = renewConsent || (preferences.mode === 'apple' && !macHost)
       ? { ...preferences, mode: 'raw' as const } : preferences
-    return { preferences: effective, revision: saved.revision ?? 0, ...(effective !== preferences && { renewConsent: true }) }
+    return { preferences: effective, revision: saved.revision ?? 0, ...(renewConsent && { renewConsent: true }) }
   }
 
   async function save(next: Preferences, expected: number, signal: AbortSignal) {
@@ -209,7 +212,7 @@ async function openAutomatic(ctx: Context) {
       const update = request.method === 'POST'
       const body = update ? await request.json().catch(() => null) : undefined
       if (update && (!isPreferences(body?.preferences) || !Number.isSafeInteger(body.revision))) throw new Invalid()
-      const apple = await appleAvailable(signal).catch(() => false)
+      const apple = macHost && await appleAvailable(signal).catch(() => false)
       const supported = asyncSupported()
       if (update) {
         const next: Preferences = body.preferences
@@ -224,7 +227,7 @@ async function openAutomatic(ctx: Context) {
         }
         await save(next, revision, signal)
       }
-      return { ...choice(), retrySupported: true, appleAvailable: apple, asyncSupported: supported, providers: listProviders(ctx), last }
+      return { ...choice(), retrySupported: true, macHost, appleAvailable: apple, asyncSupported: supported, providers: listProviders(ctx), last }
     },
     migrate: current,
     async close() {

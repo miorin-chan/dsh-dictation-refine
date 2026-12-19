@@ -10,7 +10,7 @@ Los cambios de modo, reglas e interruptores de Qwen se guardan automáticamente.
 Para **DSH**, elige el proveedor y el modelo y da tu consentimiento cuando se solicite.
 Introduce una espera máxima de 500 a 15000 ms en números enteros.
 Sal del campo o pulsa Intro para guardar.
-Con el procesamiento asíncrono, al elegir **Apple** (local) o **DSH** aparece **Revisar automáticamente**.
+Con el procesamiento asíncrono, al elegir un modelo aparece **Revisar automáticamente**.
 La opción está activada de forma predeterminada.
 Si la desactivas, se inserta directamente el original.
 El modelo solo revisa ese dictado cuando pulsas el botón junto al micrófono.

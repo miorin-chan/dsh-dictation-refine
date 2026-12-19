@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import type { SettingsSnapshot } from '../src/lib/preferences.js'
 import { needsConsent } from '../lib/preferences.js'
-import { choices, pendingPreferences, rulePanel, saveRequest, settingsWriter, snapshot, unavailable } from '../lib/settings-state.js'
+import { choices, modeOptions, pendingPreferences, rulePanel, saveRequest, settingsWriter, snapshot, unavailable } from '../lib/settings-state.js'
 
 const primitives = '@deepseek-ai/dsh-client-ui-primitives'
 const require = createRequire(import.meta.url)
@@ -271,6 +271,7 @@ test('every language has matching keys, placeholders and working entry points in
       assert.ok(meta.title && meta.description)
       assert.equal(meta.detail, `docs/DETAIL.${language}.md`)
       const doc = await read(meta.detail)
+      assert.doesNotMatch(doc, /Apple|macOS|Swift/, language)
       assert.ok(doc.includes(translation.review) && doc.includes(translation.apply), language)
     }
   }
@@ -280,7 +281,8 @@ test('every language has matching keys, placeholders and working entry points in
 const saved: SettingsSnapshot = {
   preferences: { mode: 'rules', rules: { pauses: true, repeats: true, initials: true, spacing: false, fillers: false },
     autoPolish: true, timeoutMs: 3000, provider: '', model: '' },
-  revision: 7, retrySupported: true, appleAvailable: true, asyncSupported: true, providers: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }],
+  revision: 7, retrySupported: true, macHost: true, appleAvailable: true, asyncSupported: true,
+  providers: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }],
 }
 const catalog = { provider: 'a', models: [{ id: 'x', name: 'X' }, { id: 'y', name: 'Y' }] }
 const target = { ...saved.preferences, mode: 'provider' as const, provider: 'a', model: 'x' }
@@ -427,6 +429,33 @@ test('a mismatched host cannot enable settings or submit an authorized model req
     const old = { ...saved, retrySupported }
     assert.equal(snapshot(old), false)
     assert.equal(saveRequest(old as SettingsSnapshot, target, catalog, true), undefined)
+  }
+})
+
+test('only a Mac host offers Apple and its availability explanation', () => {
+  const other = { ...saved, macHost: false, appleAvailable: false }
+  assert.ok(snapshot(other))
+  for (const asyncSupported of [true, false]) {
+    const options = modeOptions({ ...other, asyncSupported })
+    assert.deepEqual(options.map(item => item.value), ['raw', 'rules', 'provider'])
+    assert.deepEqual(options.map(item => item.reason).filter(Boolean), asyncSupported ? [] : ['needsAsync'])
+  }
+  assert.deepEqual(modeOptions({ ...other, providers: [] }).at(-1), { value: 'provider', reason: 'needsProvider' })
+  const apple = { ...saved.preferences, mode: 'apple' as const }
+  assert.equal(saveRequest(other, apple, undefined, false), undefined)
+  const offline = { ...saved, appleAvailable: false, preferences: apple }
+  const manual = { ...apple, autoPolish: false }
+  assert.deepEqual(saveRequest(offline, manual, undefined, false), { preferences: manual, revision: 7 })
+  assert.equal(saveRequest({ ...offline, preferences: manual }, apple, undefined, false), undefined)
+  assert.equal(snapshot({ ...other, appleAvailable: true }), false)
+  assert.equal(snapshot({ ...other, preferences: apple }), false)
+  for (const macHost of [undefined, 'false', null, 0]) assert.equal(snapshot({ ...other, macHost }), false)
+  for (const appleAvailable of [true, false]) {
+    const mac = { ...saved, appleAvailable, preferences: apple }
+    assert.ok(snapshot(mac))
+    const options = modeOptions(mac)
+    assert.deepEqual(options.map(item => item.value), ['raw', 'rules', 'apple', 'provider'])
+    assert.equal(options[2].reason, appleAvailable ? undefined : 'needsApple')
   }
 })
 

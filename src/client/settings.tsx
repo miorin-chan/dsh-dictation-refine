@@ -3,7 +3,7 @@ import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KnobRow, KnobsPanel, KNOBS_INPUT_GROUP_CLASS, KNOBS_PREVIEW_CLASS } from '@miorin/dsh-plugin-knobs-ui'
 import { createGlossaryPanel } from '../lib/glossary-panel.js'
 import { needsConsent, type Preferences, type SettingsSnapshot } from '../lib/preferences.js'
-import { choices, modes, rulePanel, rules, settingsWriter, snapshot, unavailable, validTimeout,
+import { choices, modeOptions, rulePanel, rules, settingsWriter, snapshot, unavailable, validTimeout,
   type Catalog, type Choice } from '../lib/settings-state.js'
 
 export type UI = typeof import('@deepseek-ai/dsh-client-ui-primitives')
@@ -112,7 +112,8 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
         if (controller.signal.aborted) return
         setChanges(undefined)
         setConsent(false)
-        if (response.ok && data?.preferences && (data.retrySupported !== true || data.preferences.autoPolish === undefined)) {
+        if (response.ok && data?.preferences && (data.retrySupported !== true || data.preferences.autoPolish === undefined
+          || data.macHost === undefined)) {
           setSaved(undefined)
           setState('restartRequired')
           return
@@ -177,14 +178,15 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
       if (unavailable(saved, mode)) return
       edit({ mode })
     }
-    const options = modes.map(value => {
-      const reason = unavailable(saved, value)
+    const visible = modeOptions(saved)
+    const options = visible.map(({ value, reason }) => {
       // A previously saved, now unavailable tab must still be focusable so arrow keys can leave it.
       return { value, label: t(value), disabled: !!reason && draft.mode !== value, title: reason ? t(reason) : t(value) }
     })
-    const warnings = [...new Set(options.filter(item => unavailable(saved, item.value)).map(item => item.title))]
+    const warnings = [...new Set(visible.flatMap(({ reason }) => reason ? [t(reason)] : []))]
     const validModel = catalog?.models.some(item => item.id === draft.model)
     const unavailableModel = !!unavailable(saved, draft.mode) || (draft.mode === 'provider' && !validModel)
+    const autoLocked = locked || (draft.mode === 'apple' && unavailableModel && !draft.autoPolish)
     const modelIssue = !saved.asyncSupported ? undefined : failed ? 'modelsFailed' : !provider ? draft.provider ? 'missingProvider' : undefined
       : !catalog ? 'modelsLoading' : !catalog.models.length ? 'noModels' : draft.model && !validModel ? 'missingModel' : undefined
     const source = original.mode === 'provider' ? `${t('provider')} · ${original.provider} / ${original.model}` : t(original.mode)
@@ -209,8 +211,8 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
         </KnobsPanel>}
         {modelMode && <KnobsPanel scope={scope} heading={t('polish')} keepHeadingInAggregate>
           <KnobRow className="dr-rule" title={t('autoPolish')} description={t(draft.autoPolish ? 'detail' : 'manualDetail')}
-            descriptionId={`${id}-auto`} onTitleClick={!locked ? () => edit({ autoPolish: !draft.autoPolish }) : undefined}
-            control={<Switch label={t('autoPolish')} checked={draft.autoPolish} disabled={locked}
+            descriptionId={`${id}-auto`} onTitleClick={!autoLocked ? () => edit({ autoPolish: !draft.autoPolish }) : undefined}
+            control={<Switch label={t('autoPolish')} checked={draft.autoPolish} disabled={autoLocked}
               describedBy={`${id}-auto`} onChange={autoPolish => edit({ autoPolish })} />} />
           {draft.mode === 'apple' ? <KnobRow title={t('appleModel')} description={t('appleHint')} /> : <>
             <KnobRow title={t('service')} description={t('privacy')} wrap="wide"

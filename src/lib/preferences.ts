@@ -15,6 +15,7 @@ export interface SettingsSnapshot {
   preferences: Preferences
   retrySupported: true
   renewConsent?: boolean
+  macHost: boolean
   appleAvailable: boolean
   asyncSupported: boolean
   providers: { id: string; name: string }[]

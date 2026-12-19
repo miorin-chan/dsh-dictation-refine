@@ -209,6 +209,7 @@ test('desktop services keep the provider and the review plugin independent acros
   const snapshot = await (await call(settings)).json()
   assert.equal(snapshot.revision, 9)
   assert.equal(snapshot.retrySupported, true)
+  assert.equal(snapshot.macHost, process.platform === 'darwin')
   assert.deepEqual(snapshot.preferences, previous)
   fail = true
   const fresh = speech.resolve({ audio: new Uint8Array(44) })

@@ -25,9 +25,13 @@ if #available(macOS 26.0, *) {
 #endif
 `
 
+export function isMacHost() {
+  return os.platform() === 'darwin'
+}
+
 async function run(input: string, signal: AbortSignal): Promise<unknown> {
   signal.throwIfAborted()
-  if (os.platform() !== 'darwin' || Number.parseInt(os.release(), 10) < 25) return
+  if (!isMacHost() || Number.parseInt(os.release(), 10) < 25) return
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(input ? 16000 : 5000)])
   const options = {
     cwd: '/', signal: deadline, killSignal: 'SIGKILL' as const,

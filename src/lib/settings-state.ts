@@ -2,7 +2,7 @@ import { disablesAutoPolish, isPreferences, needsConsent, results, type Preferen
 
 export type Choice = SettingsSnapshot['providers'][number]
 export type Catalog = { provider: string, models: Choice[] }
-export const modes = ['raw', 'rules', 'apple', 'provider'] as const
+const modes = ['raw', 'rules', 'apple', 'provider'] as const
 export const rules = ['pauses', 'repeats', 'initials', 'spacing', 'fillers'] as const
 
 export function rulePanel({ mode }: Preferences) {
@@ -22,6 +22,7 @@ export function snapshot(value: unknown): value is SettingsSnapshot {
   if (!value || typeof value !== 'object') return false
   const s = value as SettingsSnapshot
   return s.retrySupported === true && isPreferences(s.preferences)
+    && typeof s.macHost === 'boolean' && (s.macHost || (!s.appleAvailable && s.preferences.mode !== 'apple'))
     && Number.isSafeInteger(s.revision) && s.revision >= 0 && typeof s.appleAvailable === 'boolean' && typeof s.asyncSupported === 'boolean'
     && choices(s.providers) && (s.last === undefined || results.includes(s.last))
     && (s.renewConsent === undefined || typeof s.renewConsent === 'boolean')
@@ -32,6 +33,11 @@ export function unavailable(s: SettingsSnapshot, mode: Preferences['mode']) {
   if (!s.asyncSupported) return 'needsAsync'
   if (mode === 'apple' && !s.appleAvailable) return 'needsApple'
   if (mode === 'provider' && !s.providers.length) return 'needsProvider'
+}
+
+export function modeOptions(s: SettingsSnapshot) {
+  return modes.filter(value => value !== 'apple' || s.macHost)
+    .map(value => ({ value, reason: unavailable(s, value) } as const))
 }
 
 // Never persist unfinished choices from a different tab.
@@ -49,7 +55,7 @@ export function pendingPreferences(saved: Preferences, draft: Preferences): Pref
 
 export function saveRequest(s: SettingsSnapshot, draft: Preferences, catalog: Catalog | undefined, consent: boolean) {
   const next = pendingPreferences(s.preferences, draft)
-  if (s.retrySupported !== true || !isPreferences(next)) return
+  if (s.retrySupported !== true || !isPreferences(next) || (next.mode === 'apple' && !s.macHost)) return
   if (disablesAutoPolish(s.preferences, next)) return { preferences: next, revision: s.revision }
   if (unavailable(s, next.mode)) return
   if (next.mode === 'provider' && (!s.providers.some(item => item.id === next.provider)

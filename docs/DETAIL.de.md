@@ -11,7 +11,7 @@ Das Plugin sendet keine Nachrichten.
 Wähle für **DSH** Anbieter und Modell und stimme bei Bedarf der Übermittlung zu.
 Gib für die Wartezeit eine ganze Zahl von 500 bis 15000 ms ein.
 Verlasse zum Speichern das Feld oder drücke die Eingabetaste.
-Bei asynchroner Verarbeitung erscheint unter **Apple** (lokal) und **DSH** der Schalter **Automatisch überarbeiten**.
+Bei asynchroner Verarbeitung erscheint nach Auswahl eines Modells der Schalter **Automatisch überarbeiten**.
 Er ist standardmäßig eingeschaltet. Schaltest du ihn aus, wird das Original direkt eingefügt.
 Erst wenn du die Taste neben dem Mikrofon drückst, überarbeitet das Modell dieses Diktat.
 Bei Fehlern bleibt das Original erhalten.

@@ -64,6 +64,10 @@ Apple 使用本机 Foundation Models，服务商模式按用户确认的目标�
 
 ## 千问转写设置的保存时机
 
+`settings` 返回的 `macHost` 表示 DSH 后台是否运行在 macOS 上，`appleAvailable` 表示主机上的系统模型是否可用。
+客户端只为可见选项生成提示。非 macOS 后台跳过 Apple 探测，拒绝保存 Apple 模式。
+对已选 Apple 的迁入配置，设置页、工具和转写处理统一按 `raw` 读取，保留原记录与修订号，直到用户保存新的选择。
+
 客户端选择原文、规则或 Apple 方式，或切换基础规则、自动润色开关时，
 立即向 `POST /api/dictation-refine/settings` 提交有效配置。
 若更改需要 DSH 授权，选齐服务商和模型并勾选同意后才提交。
