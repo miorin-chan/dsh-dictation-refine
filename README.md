@@ -40,8 +40,10 @@ The npm release `0.1.0` has a single automatic cleanup switch.
 If you use the voice bundle, check which build of each plugin it loads.
 Model refinement also requires a Qwen build that supports asynchronous processing.
 
-In **Plugins → Dictation refine → After Qwen transcription**, choose a mode and click **Apply**.
-The profile setting applies to new Qwen transcripts.
+Choose a mode in **Plugins → Dictation refine → After Qwen transcription**.
+Selecting **Raw**, **Rules** or **Apple** saves immediately.
+Switches also save immediately unless DSH needs your consent.
+New dictations use the last saved settings until the change succeeds.
 You can still review drafts from SenseVoice, cloud recognition, typing or paste manually.
 
 | Mode | What happens |
@@ -59,40 +61,49 @@ Manual preview remains independent.
 **Apple** and **DSH** share the **Refine automatically** switch.
 It starts on, including for existing model users.
 With it on, the model refines each transcript before insertion.
-You cannot undo just that automatic edit.
-Turn it off and click **Apply** to keep the selected model and insert the original immediately.
+Turn it off to keep the selected model and insert the original immediately.
 The model runs only when you click the refinement button.
 The switch has no effect on **Raw** or **Rules**.
 
 Each model call uses the original, including commands, numbers, dates and negations.
-Set **Maximum wait** to 500–15000 milliseconds (default 3000).
+Set **Maximum wait** to a whole number from 500 to 15000 milliseconds (default 3000).
+Press Enter or leave the field to save a valid value.
 Click **Refresh** beside **Last result** to check what happened.
 
-### Beside the dictation button
+### Refine, undo and redo beside the microphone
 
-With a compatible Qwen build and the native voice control, one spot beside the microphone serves two purposes.
+With a compatible Qwen build and the native voice control, one button changes with the latest dictation.
 
 - When automatic refinement is off or the model times out, fails or returns blank text,
   a refinement button appears once the original transcript is in the draft.
   Click it to refine just that passage with the selected model.
   Success replaces only that passage.
   If the call fails, the original stays intact and you can try again.
-- After successful automatic or manual refinement, a warning appears in that spot only
-  for specific changes worth checking.
-  Hover, focus or tap it to compare wording such as “do not submit → do submit”.
-  Otherwise the spot stays empty.
+- If automatic or manual refinement changes the text, click **Undo** to restore the original passage.
+  If the model returns the original unchanged, the button disappears.
+- Click **Redo** to restore the same model output and any warning badge.
+  You can switch back and forth without another model call.
+  The surrounding draft stays intact.
 
-You can edit or send immediately, even during manual refinement.
-Editing, sending or starting another recording clears the control and prevents late results from changing the draft.
-Review important details before sending as warnings can miss changes.
-If either text exceeds 4096 UTF-16 code units, refinement still works but no warning appears.
+Hover over **Undo** or focus it to preview changes, including ordinary edits.
+Long previews may be shortened.
+A yellow badge flags specific changes worth checking, such as “do not submit → do submit”.
+Clicking the button undoes the edit immediately, even with a badge.
+Check important details before sending.
+Warnings can miss changes and are skipped if either text exceeds 4096 UTF-16 code units.
+
+The plugin keeps both versions in memory for this session only.
+You can edit or send even during manual refinement.
+Editing the draft, sending, starting a new recording or leaving the session clears the button and both temporary copies.
+Late results cannot overwrite the draft.
 
 ### Provider access
 
 For **DSH**, choose a provider, then a model from its list.
 Loading the list may require network access.
-Confirm consent when selecting this mode, changing provider or model, or turning automatic refinement back on.
-Turning it off with the same provider and model needs no new consent.
+When you select this mode, change provider or model, or turn automatic refinement back on,
+check the consent box after selecting both the provider and model.
+This saves your choice immediately. Turning it off with the same provider and model needs no new consent.
 If you previously approved sending filtered text, processing defaults to **Raw** until you approve the new scope.
 This setting covers all workspaces in the profile.
 Automatic refinement sends each new transcript to the provider.

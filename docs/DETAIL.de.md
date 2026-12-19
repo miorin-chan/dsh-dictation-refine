@@ -7,15 +7,24 @@ Das Glossar gilt nur für die manuelle Vorschau.
 Bei der manuellen Prüfung bestätigst du Änderungen an chinesischen Datumsangaben und Verneinungen einzeln.
 Das Plugin sendet keine Nachrichten.
 
-Wähle für neue Qwen-Transkripte **Original** oder **Regeln** und klicke auf **Übernehmen**.
+Änderungen an Qwen-Modus, Regeln und Schaltern werden automatisch gespeichert.
+Wähle für **DSH** Anbieter und Modell und stimme bei Bedarf der Übermittlung zu.
+Gib für die Wartezeit eine ganze Zahl von 500 bis 15000 ms ein.
+Verlasse zum Speichern das Feld oder drücke die Eingabetaste.
 Bei asynchroner Verarbeitung erscheint unter **Apple** (lokal) und **DSH** der Schalter **Automatisch überarbeiten**.
-Er ist standardmäßig eingeschaltet. Speichere Änderungen mit **Übernehmen**.
-Schaltest du ihn aus, wird das Original direkt eingefügt.
+Er ist standardmäßig eingeschaltet. Schaltest du ihn aus, wird das Original direkt eingefügt.
 Erst wenn du die Taste neben dem Mikrofon drückst, überarbeitet das Modell dieses Diktat.
-Bei Fehlern bleibt das Original erhalten. Mit derselben Taste kannst du es erneut versuchen.
-Nach jedem erfolgreichen Versuch erscheint nur bei prüfenswerten Änderungen ein Warnsymbol.
-Tippe zum Vergleichen darauf oder fahre mit der Maus darüber.
-Du kannst auch sofort senden.
+Bei Fehlern bleibt das Original erhalten.
+Mit derselben Taste kannst du es erneut versuchen.
+
+**Überarbeitung rückgängig machen** erscheint neben dem Mikrofon nur,
+wenn die automatische oder manuelle Überarbeitung den Text ändert.
+Ein Klick stellt das Original dieses Diktats wieder her.
+Mit **Überarbeitung wiederherstellen** holst du die Überarbeitung zurück.
+Du kannst beliebig oft wechseln, ohne das Modell erneut aufzurufen.
+Eine gelbe Markierung auf der Rückgängig-Taste weist auf prüfenswerte Änderungen hin.
+Fahre zum Vergleichen mit der Maus über die Taste oder fokussiere sie.
+Ein Klick macht die Überarbeitung rückgängig.
 
 Das Laden der Modellliste kann Netzwerkzugriff erfordern.
 Bei jeder Überarbeitung sendet **DSH** das vollständige Originaltranskript an den gewählten Anbieter.
