@@ -4,6 +4,7 @@
 
 Refine a dictation on demand with Qwen, SenseVoice or cloud recognition.
 Qwen also supports automatic refinement.
+Sideby Note and ACP editors built with the shared dictation component follow the same settings.
 You can also preview edits to an unsent draft from any source.
 Draft previews work without a voice engine, microphone or model.
 
@@ -132,7 +133,9 @@ Disabling this plugin leaves the recognizer and its models available.
 ## Setup
 
 Targets DeepSeek Harness `0.3.0-rc.4` on the `0.3.0` release line.
-Run `pnpm install --frozen-lockfile` in the source checkout.
+For a local source build, first run `pnpm --dir ../../packages/dsh-voice-dictation install --frozen-lockfile`,
+then `pnpm install --frozen-lockfile` in this checkout.
+The packaged plugin includes the shared client code.
 In **Plugins → Add plugin**, select the directory.
 When upgrading from the combined package, update Qwen in place first so the old glossary is released.
 Dictation refine reuses that storage and imports the old cleanup preference when available.

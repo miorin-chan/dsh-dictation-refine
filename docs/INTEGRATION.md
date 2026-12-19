@@ -5,6 +5,15 @@ DSH Desktop `0.3.0-rc.4` 直接返回识别器的最终转写。
 模型只处理听写本段原文。千问支持自动和手动润色，其他识别引擎只支持手动润色。
 普通编辑不会获得模型润色凭据。
 
+## 输入框接入
+
+`@miorin/dsh-voice-dictation` 在构建时内联到各插件。
+边记部和 ACP 为每个编辑器创建 `createVoiceDictation`，用 `transcribe` 和 `insert` 将本次转写绑定到实际插入的范围。
+组件根据完整草稿快照判断本次操作是否仍然有效。
+原生输入框由 `recordingActions` 适配原生修订号和选区，复用同一包内的 `trackTranscription` 与 `createRefinementStore`。
+三个入口共用下文的识别器路由、凭据校验和版本切换。
+配置、授权、模型调用和凭据签发仍由口述整理后台负责。
+
 ## 千问接入
 
 `miorin/speech/transform` 是可选的 Cordis 事件约定。

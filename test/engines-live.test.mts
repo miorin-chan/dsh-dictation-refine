@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { createVoiceDictation, insertTranscript } from '@miorin/dsh-voice-dictation'
 import * as review from '../index.js'
 import { cleanTranscript } from '../lib/cleanup.js'
 import { noticeStore, recordingActions } from '../lib/voice-insertion.js'
@@ -292,16 +293,49 @@ test('desktop services keep the provider and the review plugin independent acros
   assert.deepEqual(languages, ['zh', 'auto'])
   assert.equal(inputs.length, 8)
   assert.deepEqual(await (await call(retry, independentBody)).json(), { text: edited, dictationAdvisories: result.dictationAdvisories })
+  // Exercise the same plain-text editor adapter as Sideby Note and ACP against the owner routes.
+  const baseURI = 'http://localhost/'
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { baseURI } })
+  t.after(() => { Reflect.deleteProperty(globalThis, 'document') })
+  const browser = t.mock.method(globalThis, 'fetch', (url: URL, init: RequestInit) =>
+    handler.fetch(new Request(url, init), connection.browserPeer))
+  let note = '前文后文'
+  const dictation = createVoiceDictation({
+    getDraft: () => note,
+    insertText(text, options) {
+      const inserted = insertTranscript(note, text, options.range!, 280)
+      if (inserted.kind === 'inserted') note = inserted.text
+      return inserted
+    },
+  })
+  const native = { transcribe: t.mock.fn(async () => ({ ok: true as const, value: raw })) }
+  const transcript = await dictation.transcribe(native, request, t.signal)
+  assert.ok(transcript.ok)
+  dictation.insert(transcript.value.text, { range: { start: 2, end: 2 } })
+  assert.equal(dictation.getSnapshot()?.kind, 'refine')
+  await dictation.apply()
+  assert.equal(note, `前文${edited}后文`)
+  assert.deepEqual(dictation.getSnapshot(), { kind: 'undo', warning: true })
+  await dictation.apply()
+  assert.equal(note, `前文${raw.text}后文`)
+  await dictation.apply()
+  assert.equal(note, `前文${edited}后文`)
+  assert.equal(browser.mock.callCount(), 2)
+  assert.equal(native.transcribe.mock.callCount(), 0)
   assert.equal((await call(preference, { action: 'set', enabled: false })).status, 200)
   assert.equal((await call(retry, independentBody)).status, 409)
   assert.equal((await call(retry, body)).status, 409)
-  assert.deepEqual(inputs, Array(9).fill(raw.text))
+  assert.deepEqual(inputs, Array(10).fill(raw.text))
   await removeOnly()
   assert.equal(speech.listProviders().length, 0)
   assert.equal((await call(glossary, list)).status, 200)
   await both.dispose()
   assert.equal((await call(route, request)).status, 404)
   assert.equal((await call(retry, body)).status, 404)
+  assert.deepEqual(await dictation.transcribe(native, request, t.signal), { ok: true, value: raw })
+  assert.equal(native.transcribe.mock.callCount(), 1)
+  assert.equal(dictation.getSnapshot(), undefined)
+  browser.mock.restore()
   const restored = await mountVoice()
   const again = await ctx.plugin(review)
   assert.equal((await (await call(preference)).json()).enabled, false)

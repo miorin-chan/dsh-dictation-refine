@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { LocaleNamespaceMap, PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { noticeStore, recordingActions, withManualRefinement } from '../lib/voice-insertion.js'
+import { noticeStore, recordingActions } from '../lib/voice-insertion.js'
 import type { UI } from './settings.js'
 
 const ns = 'dsh-dictation-refine-warning'
@@ -70,7 +70,7 @@ function followVoice(ctx: Context, select: (id: string) => void, ui?: UI) {
     }
     native = entry
     component = function Recording(props: VoiceProps) {
-      const scoped = useMemo(() => recordingActions(props.inputActions, withManualRefinement(props.transcribe), store),
+      const scoped = useMemo(() => recordingActions(props.inputActions, props.transcribe, store),
         [props.sessionId, props.inputActions, props.transcribe])
       const { inputActions, onActiveChange } = props
       const activityChanged = useCallback((active: boolean) => {
