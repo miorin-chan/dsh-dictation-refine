@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-dictation-refine",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "description": "Refine dictated drafts with glossary terms; automatic cleanup works only with Qwen, while manual refinement works for any draft.",
   "type": "module",
