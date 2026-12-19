@@ -1,8 +1,16 @@
 import type { InputActions } from '@deepseek-ai/dsh-client-ui-conversation/client'
 
 export interface Difference { before: string; after: string }
-interface Retry { revision: number; start: number; end: number; text: string; ticket: string; running?: AbortController; failed?: boolean }
-export type Notice = { revision: number; items: Difference[] } | Retry
+interface Insertion { revision: number; start: number; end: number }
+interface Retry extends Insertion { text: string; ticket: string; running?: AbortController; failed?: boolean }
+interface Versions extends Insertion {
+  original: string
+  refined: string
+  showing: 'original' | 'refined'
+  items: Difference[]
+}
+// Earlier engines can supply advisory snippets without the original needed for undo.
+export type Notice = { revision: number; items: Difference[] } | Retry | Versions
 type Transcribe = (request: unknown, signal: AbortSignal) => Promise<unknown>
 type RetryRequest = (text: string, ticket: string, signal: AbortSignal) => Promise<Response>
 
@@ -10,6 +18,16 @@ const requestRetry: RetryRequest = (text, ticket, signal) => fetch(new URL('api/
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, ticket }),
   cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
 })
+
+// Keep detect coordinates, not clipboard offsets. The editor places its caret after inserted text.
+function insertedRange(actions: InputActions, start: number, text: string) {
+  const { draftRev: revision, start: caret, end } = actions.captureInsertion()
+  if (caret === end && end === start + text.length) return { start, end, revision }
+}
+
+function versions(range: Insertion, original: string, refined: string, items: Difference[]): Versions {
+  return { ...range, original, refined, showing: 'refined', items }
+}
 
 // An input facade belongs to one retained session. Never put speech in a global last-result endpoint.
 export function noticeStore(request: RetryRequest = requestRetry) {
@@ -21,6 +39,17 @@ export function noticeStore(request: RetryRequest = requestRetry) {
     if (notice) notices.set(actions, notice)
     else if (!notices.delete(actions)) return
     for (const listener of listeners) listener()
+  }
+  function toggle(actions: InputActions, notice: Versions) {
+    if (notices.get(actions) !== notice) return
+    const { revision, start, end } = notice
+    const showing = notice.showing === 'refined' ? 'original' : 'refined'
+    const text = notice[showing]
+    if (actions.captureInsertion().draftRev !== revision || !actions.insertText(text, { start, end, draftRev: revision })) {
+      return publish(actions)
+    }
+    const range = insertedRange(actions, start, text)
+    publish(actions, range && { ...notice, ...range, showing })
   }
   async function retry(actions: InputActions, notice: Retry) {
     if (notice.running || notices.get(actions) !== notice) return
@@ -40,8 +69,8 @@ export function noticeStore(request: RetryRequest = requestRetry) {
       // A successful no-op is final. Do not rewrite the selection or create an extra undo step.
       if (value.text === text || actions.captureInsertion().draftRev !== revision
         || !actions.insertText(value.text, { start, end, draftRev: revision })) return publish(actions)
-      const items = differences(value.dictationAdvisories)
-      publish(actions, items.length ? { revision: actions.captureInsertion().draftRev, items } : undefined)
+      const range = insertedRange(actions, start, value.text)
+      publish(actions, range && versions(range, text, value.text, differences(value.dictationAdvisories)))
     } catch {
       if (notices.get(actions) === pending) {
         publish(actions, actions.captureInsertion().draftRev === revision ? { ...notice, failed: true } : undefined)
@@ -51,7 +80,7 @@ export function noticeStore(request: RetryRequest = requestRetry) {
   return {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
     read: (actions: InputActions) => notices.get(actions),
-    publish, retry,
+    publish, retry, toggle,
   }
 }
 
@@ -65,6 +94,22 @@ function differences(value: unknown) {
   return items
 }
 
+// Preview the first change with enough shared context to locate it, even far into a long transcript.
+export function changePreview(original: string, refined: string): Difference {
+  let at = 0
+  while (at < original.length && original[at] === refined[at]) at++
+  if (at && /[\uD800-\uDBFF]/.test(original[at - 1])) at--
+  const clip = (text: string) => {
+    let start = text.length <= 72 ? 0 : Math.max(0, Math.min(at - 20, text.length - 72))
+    if (start && /[\uDC00-\uDFFF]/.test(text[start])) start--
+    let end = Math.min(text.length, start + 72)
+    if (end < text.length && /[\uDC00-\uDFFF]/.test(text[end])) end++
+    const excerpt = text.slice(start, end).replace(/\r\n?|\n/g, '↵').replace(/\t/g, '⇥').replace(/^ +| +$/g, spaces => '·'.repeat(spaces.length))
+    return (start ? '…' : '') + excerpt + (end < text.length ? '…' : '')
+  }
+  return { before: clip(original), after: clip(refined) }
+}
+
 function resultWithHints(result: unknown) {
   if (!result || typeof result !== 'object' || !('ok' in result) || result.ok !== true || !('value' in result)) return
   const value = result.value
@@ -73,6 +118,10 @@ function resultWithHints(result: unknown) {
     return { text: value.text, ticket: value.dictationRetry }
   }
   const items = differences('dictationAdvisories' in value && value.dictationAdvisories)
+  if ('dictationOriginal' in value && typeof value.dictationOriginal === 'string' && value.dictationOriginal.trim()) {
+    if (value.text === value.dictationOriginal) return
+    return { text: value.text, original: value.dictationOriginal, items }
+  }
   if (items.length) return { text: value.text, items }
 }
 
@@ -99,10 +148,10 @@ export function recordingActions(actions: InputActions, transcribe: Transcribe, 
         try {
           if (!match || current?.aborted || text !== match.text) store.publish(actions)
           else {
-            const { draftRev: revision, end } = actions.captureInsertion()
-            if (match.items) store.publish(actions, { revision, items: match.items })
-            // The native edit places the caret at the end of the inserted span. Reject ambiguous ranges.
-            else if (end === span.start + text.length) store.publish(actions, { revision, start: span.start, end, text, ticket: match.ticket })
+            const range = insertedRange(actions, span.start, text)
+            if (range && match.original) store.publish(actions, versions(range, match.original, text, match.items))
+            else if (range && match.ticket) store.publish(actions, { ...range, text, ticket: match.ticket })
+            else if (match.items?.length) store.publish(actions, { revision: actions.captureInsertion().draftRev, items: match.items })
             else store.publish(actions)
           }
         } catch { /* The editor has already committed the insertion. Never offer a duplicate retry. */ }

@@ -78,13 +78,13 @@ test('without voice input there is no extra toolbar entry and all resources rele
   }
 })
 
-test('the recorder shares a single adjacent control between retry, progress and passive notices', async t => {
+test('the recorder shares one adjacent control for refinement, progress, undo, redo and warning badges', async t => {
   const activity = 'conversation.input.activity'
   let fail = false
   const ticket = 'a'.repeat(64)
   const edited = { text: '先提交', dictationAdvisories: [{ before: '先别提交', after: '先提交' }] }
   const actions = { hooks: {}, createRecording() {}, async transcribe() {
-    return { ok: true, value: fail ? { text: '先别提交', dictationRetry: ticket } : edited }
+    return { ok: true, value: fail ? { text: '先别提交', dictationRetry: ticket } : { ...edited, dictationOriginal: '先别提交' } }
   } }
   const native = { component() {}, locale: 'voice-input', options: { priority: 0 }, inject: () => actions }
   let original: typeof native | undefined
@@ -139,12 +139,19 @@ test('the recorder shares a single adjacent control between retry, progress and 
   assert.equal(recording.props.inputActions.insertText(value.text, inputActions.captureInsertion()), true)
   const tooltip = action()
   assert.equal(tooltip.type, 'Tooltip')
-  assert.ok(tooltip.props.portal && tooltip.props.openOnClick)
+  assert.ok(tooltip.props.portal && !tooltip.props.openOnClick)
   assert.match(tooltip.props.label, /先别提交 → 先提交/)
   const button = tooltip.props.children
   assert.equal(button.type, 'Button')
   assert.equal(button.props.type, 'button')
-  assert.equal(button.props.children.type, 'IconWarningTriangleOutlineRegular')
+  assert.equal(button.props.children.type, 'svg')
+  assert.equal(button.props.children.props.children[1].type, 'circle')
+  assert.match(button.props['aria-label'], /undo.*title/)
+  button.props.onClick()
+  assert.match(action().props.label, /^redo/)
+  assert.equal(action().props.children.props.children.props.children[1], false)
+  action().props.children.props.onClick()
+  assert.equal(action().props.label, tooltip.props.label)
   let prevent = false
   button.props.onMouseDown({ preventDefault() { prevent = true } })
   assert.ok(prevent)
@@ -176,8 +183,12 @@ test('the recorder shares a single adjacent control between retry, progress and 
   fetch.mock.mockImplementation(async () => Response.json(edited))
   action().props.children.props.onClick()
   await new Promise(resolve => setImmediate(resolve))
-  assert.equal(action().props.children.props.children.type, 'IconWarningTriangleOutlineRegular')
+  assert.equal(action().props.children.props.children.props.children[1].type, 'circle')
   assert.equal(action().props.label, tooltip.props.label)
+  action().props.children.props.onClick()
+  assert.match(action().props.label, /^redo/)
+  action().props.children.props.onClick()
+  assert.equal(fetch.mock.callCount(), 2)
   recording.props.onActiveChange(true)
   assert.equal(action(), null)
   demoted = true
@@ -209,7 +220,7 @@ test('every language has matching keys, placeholders and working entry points in
         assert.deepEqual(placeholders(copy), placeholders(labels.en[key]), `${namespace} ${language} ${key}`)
       }
       if (namespace === ns + '-warning') {
-        for (const key of ['title', 'before', 'after', 'retry', 'busy', 'failed']) assert.ok(translation[key], key)
+        for (const key of ['title', 'before', 'after', 'retry', 'busy', 'failed', 'undo', 'redo']) assert.ok(translation[key], key)
         continue
       }
       if (namespace === ns) {

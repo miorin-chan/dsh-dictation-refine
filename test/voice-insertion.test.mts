@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { noticeStore, recordingActions } from '../lib/voice-insertion.js'
+import { changePreview, noticeStore, recordingActions } from '../lib/voice-insertion.js'
 
 const text = '先提交。'
 const items = [{ before: '先别提交', after: '先提交' }]
@@ -19,6 +19,7 @@ function editor() {
     },
     submit() { sent = draft; draft = ''; caret = 0; rev++ },
     draft: () => draft,
+    move: (at: number) => { caret = at },
     sent: () => sent,
   }
 }
@@ -78,10 +79,23 @@ test('retry after failure sends and replaces only the accepted dictation, preser
   await store.retry(actions, again)
   assert.deepEqual(requests, [[original, ticket], [original, ticket]])
   assert.equal(actions.draft(), `前文👋${text}后文`)
-  assert.deepEqual(store.read(actions), { revision: 3, items })
+  for (let i = 0; i < 3; i++) {
+    const undo = store.read(actions)!
+    assert.ok('showing' in undo && undo.showing === 'refined')
+    assert.deepEqual(undo.items, items)
+    actions.move(0)
+    store.toggle(actions, undo)
+    store.toggle(actions, undo)
+    assert.equal(actions.draft(), `前文👋${original}后文`)
+    const redo = store.read(actions)!
+    assert.ok('showing' in redo && redo.showing === 'original')
+    store.toggle(actions, redo)
+    assert.equal(actions.draft(), `前文👋${text}后文`)
+  }
+  assert.equal(requests.length, 2)
 })
 
-test('unchanged text, ordinary cleanup and revoked settings all clear the control without a warning', async t => {
+test('only changed results offer undo, even without a warning', async t => {
   for (const next of [original, '然后先别提交。', undefined]) {
     const store = noticeStore(async () => next ? Response.json({ text: next }) : new Response(null, { status: 409 }))
     const actions = await insertFailure(store, t.signal)
@@ -90,8 +104,52 @@ test('unchanged text, ordinary cleanup and revoked settings all clear the contro
     await store.retry(actions, retry)
     assert.equal(actions.draft(), `前文👋${next ?? original}后文`)
     assert.equal(actions.captureInsertion().draftRev, next && next !== original ? 3 : 2)
+    const notice = store.read(actions)
+    if (next && next !== original) {
+      assert.ok(notice && 'showing' in notice && notice.showing === 'refined')
+      assert.deepEqual(notice.items, [])
+      store.toggle(actions, notice)
+      assert.equal(actions.draft(), `前文👋${original}后文`)
+    } else assert.equal(notice, undefined)
+  }
+})
+
+test('automatic refinement restores only the accepted span and drops stale actions', async t => {
+  for (const event of ['edit', 'send', 'next', 'unmount']) {
+    const actions = editor(), other = editor(), store = noticeStore()
+    const before = '今天，今天去🌊\n两天', after = '今天去🌊，两天。'
+    const voice = recordingActions(actions, async () => ({ ok: true, value: { text: after, dictationOriginal: before } }), store)
+    await voice.transcribe({}, t.signal)
+    const stale = actions.captureInsertion()
+    actions.insertText('前后', stale)
+    assert.equal(voice.inputActions.insertText(after, stale), false)
+    assert.equal(store.read(actions), undefined)
+    actions.move(1)
+    assert.ok(voice.inputActions.insertText(after, actions.captureInsertion()))
+    const undo = store.read(actions)!
+    assert.ok('showing' in undo && !undo.items.length)
+    store.toggle(other, undo)
+    assert.equal(other.draft(), '')
+    store.toggle(actions, undo)
+    assert.equal(actions.draft(), `前${before}后`)
+    const redo = store.read(actions)!
+    assert.ok('showing' in redo && redo.showing === 'original')
+    if (event === 'edit') actions.insertText('补充', actions.captureInsertion())
+    if (event === 'send') actions.submit()
+    if (event === 'next' || event === 'unmount') store.publish(actions)
+    const draft = actions.draft()
+    store.toggle(actions, redo)
+    assert.equal(actions.draft(), draft)
     assert.equal(store.read(actions), undefined)
   }
+})
+
+test('the comparison preview includes late changes without exposing the entire long draft', () => {
+  const prefix = '讲话🌊'.repeat(1200)
+  const { before, after } = changePreview(prefix + '🚄', prefix + '🚆')
+  assert.ok(before.endsWith('🚄') && after.endsWith('🚆'))
+  assert.ok(before.length <= 80 && after.length <= 80 && before.isWellFormed() && after.isWellFormed())
+  assert.deepEqual(changePreview('前\n后', '前后。'), { before: '前↵后', after: '前后。' })
 })
 
 test('late results cannot replace edits, sent text, the next recording or an unmounted editor', async t => {
@@ -161,6 +219,10 @@ test('cancellation, a newer request, mismatched text and malformed fields cannot
   insert()
   for (const dictationAdvisories of [0, [null], [{ before: text, after: text }], [{ before: text, after: '长'.repeat(81) }]]) {
     await voice.transcribe({ ok: true, value: { text, dictationAdvisories } }, t.signal)
+    insert()
+  }
+  for (const dictationOriginal of [false, '', '  ', text, {}]) {
+    await voice.transcribe({ ok: true, value: { text, dictationOriginal } }, t.signal)
     insert()
   }
 })

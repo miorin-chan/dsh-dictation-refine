@@ -211,21 +211,32 @@ test('the owner must confirm each new route and stale saves cannot re-enable a p
   })
   const instruction = '然后，然后先别提交，等我确认'
   const notices: unknown[] = []
-  const tracked = () => f.ctx.bail('miorin/speech/transform', t.signal, items => notices.push(items))!
+  let edits = 0
+  const mark = () => { edits++ }
+  const tracked = () => f.ctx.bail('miorin/speech/transform', t.signal, items => notices.push(items), undefined, mark)!
   assert.equal(await tracked()(instruction), '然后先别提交，等我确认。')
+  assert.equal(edits, 1)
   assert.deepEqual(notices, [])
   assert.equal(await tracked()(instruction), '然后先提交，等我确认。')
+  assert.equal(edits, 2)
   assert.deepEqual(notices, [[{ before: '然后先别提交', after: '然后先提交' }]])
-  const broken = f.ctx.bail('miorin/speech/transform', t.signal, () => { throw Error('bad receiver') })!
+  const broken = f.ctx.bail('miorin/speech/transform', t.signal, () => { throw Error('bad receiver') }, undefined, mark)!
   assert.equal(await broken(instruction), '然后先提交，等我确认。')
+  assert.equal(edits, 3)
+  const badMarker = f.ctx.bail('miorin/speech/transform', t.signal, items => notices.push(items), undefined,
+    () => { throw Error('bad marker') })!
+  assert.equal(await badMarker(instruction), '然后先提交，等我确认。')
+  assert.equal(notices.length, 2)
   assert.doesNotMatch(JSON.stringify([...f.records]), /提交/)
   assert.equal((await call()).last, 'polished')
-  const pending = capture()
+  const pending = tracked()
   await f.run({ action: 'set', enabled: false })
   assert.equal(await pending(text), text)
   await f.run({ action: 'set', enabled: true })
   assert.equal((await call()).preferences.mode, 'rules')
-  assert.deepEqual(inputs, [text, instruction, instruction, instruction])
+  assert.equal(await tracked()(raw), clean)
+  assert.equal(edits, 3)
+  assert.deepEqual(inputs, [text, instruction, instruction, instruction, instruction])
 })
 
 test('the owner can stop automatic sends offline without authorizing a different model', async t => {
@@ -252,10 +263,12 @@ test('manual mode defers either model without cleaning text or reporting a failu
     const preferences = { ...defaults(true), mode, autoPolish: false, provider: 'local', model: 'edit' }
     f.records.set('automatic', { enabled: true, preferences, revision: 4, consent: 'full-transcript' })
     const tickets: string[] = []
-    const transform = f.ctx.bail('miorin/speech/transform', t.signal, undefined, ticket => tickets.push(ticket))!
+    let edits = 0
+    const transform = f.ctx.bail('miorin/speech/transform', t.signal, undefined, ticket => tickets.push(ticket), () => { edits++ })!
     assert.equal(transform(raw), raw)
     assert.match(tickets[0], /^[a-f0-9]{64}$/)
     assert.equal(transform('   '), '   ')
+    assert.equal(edits, 0)
     assert.equal(tickets.length, 1)
     assert.equal(f.ctx.bail('miorin/speech/transform', t.signal)!(raw), raw)
     assert.deepEqual(await f.tool({ action: 'list' }), {
@@ -314,8 +327,9 @@ test('only a failed original can be retried against the same confirmed settings,
   const preferences = { ...defaults(true), mode: 'provider', provider: 'fixture', model: 'edit' }
   f.records.set('automatic', { enabled: true, preferences, revision: 2, consent: 'full-transcript' })
   const tickets: string[] = [], inputs: string[] = [], hints: unknown[] = []
+  let edits = 0
   const run = (signal = t.signal) => f.ctx.bail('miorin/speech/transform', signal,
-    items => hints.push(items), ticket => tickets.push(ticket))!(raw)
+    items => hints.push(items), ticket => tickets.push(ticket), () => { edits++ })!(raw)
   const retry = async (body: unknown, status: number) => {
     const res = await route.fetch(new Request('http://localhost' + route.path, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -364,7 +378,9 @@ test('only a failed original can be retried against the same confirmed settings,
   const changed = await retry(body, 200)
   assert.equal(changed.text, output)
   assert.equal(changed.dictationAdvisories.length, 1)
+  assert.equal(edits, 0)
   assert.equal(await run(), output)
+  assert.equal(edits, 1)
   assert.deepEqual(hints, [changed.dictationAdvisories])
   assert.equal((await f.tool({ action: 'list' })).last, 'polished')
   assert.equal(f.writes(), 0)

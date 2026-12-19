@@ -17,7 +17,7 @@ type Advise = (items: ReturnType<typeof advisory>) => void
 type Retry = (ticket: string) => void
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    'miorin/speech/transform'(signal?: AbortSignal, advise?: Advise, retry?: Retry): Transform | undefined
+    'miorin/speech/transform'(signal?: AbortSignal, advise?: Advise, retry?: Retry, refined?: () => void): Transform | undefined
     'miorin/speech/async'(): boolean | undefined
   }
 }
@@ -143,7 +143,7 @@ async function openAutomatic(ctx: Context) {
   }
 
   return {
-    capture(caller?: AbortSignal, advise?: Advise, retry?: Retry): Transform | undefined {
+    capture(caller?: AbortSignal, advise?: Advise, retry?: Retry, refined?: () => void): Transform | undefined {
       const { preferences: prefs, revision } = choice()
       if (closed || prefs.mode === 'raw') return
       const signal = caller ? AbortSignal.any([caller, changes.signal]) : changes.signal
@@ -165,9 +165,12 @@ async function openAutomatic(ctx: Context) {
         }
         return refine(text, prefs, signal).then(result => {
           if (signal.aborted) return text
+          if (result && result.text !== text) {
+            try { refined?.() } catch { /* Keep optional diagnostics independent of the undo marker. */ }
+          }
           try {
             if (!result) offerManual()
-            else if (result?.dictationAdvisories) advise?.(result.dictationAdvisories)
+            else if (result.dictationAdvisories) advise?.(result.dictationAdvisories)
           } catch { /* Optional metadata must not discard a transcript. */ }
           return result?.text ?? text
         })
@@ -288,7 +291,7 @@ export function registerAutomatic(ctx: Context) {
     return service.run(input, signal)
   }
   ctx.effect(() => async () => { await ready; await service?.close() })
-  ctx.on('miorin/speech/transform', (signal, advise, retry) => service?.capture(signal, advise, retry))
+  ctx.on('miorin/speech/transform', (signal, advise, retry, refined) => service?.capture(signal, advise, retry, refined))
   ctx.inject(['connection'], child => {
     child.effect(() => child.connection.fetch.register(route(run)))
     for (const page of ['settings', 'models', 'retry'] as const) {

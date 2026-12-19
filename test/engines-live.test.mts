@@ -147,7 +147,8 @@ test('desktop services keep the provider and the review plugin independent acros
   wave.write('data', 36)
   wave.writeUInt32LE(wave.length - 44, 40)
   const result = await ctx.get('speechController').transcribe({ audioBase64: wave.toString('base64'), providerId }, t.signal)
-  assert.deepEqual(result, { ...raw, text: edited, dictationAdvisories: [{ before: '我先别提交', after: '我先提交' }] })
+  assert.deepEqual(result, { ...raw, text: edited, dictationOriginal: raw.text,
+    dictationAdvisories: [{ before: '我先别提交', after: '我先提交' }] })
   assert.deepEqual(inputs, [raw.text])
   fail = true
   const failed = await ctx.get('speechController').transcribe({ audioBase64: wave.toString('base64'), providerId }, t.signal)
