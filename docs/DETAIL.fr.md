@@ -19,10 +19,8 @@ Réessayez avec le même bouton.
 
 **Annuler la révision** apparaît près du micro uniquement si la révision automatique ou manuelle a changé le texte.
 Un clic restaure l’original de cette dictée. **Rétablir la révision** remet la version révisée.
-Passez de l’une à l’autre à volonté sans relancer le modèle.
+Passez d’une version à l’autre pour les comparer dans le champ de saisie sans relancer le modèle.
 Une pastille jaune sur le bouton d’annulation signale les modifications à vérifier.
-Survolez le bouton ou placez-y le focus pour comparer.
-Un clic annule la révision.
 
 Le chargement de la liste des modèles peut nécessiter une connexion.
 À chaque révision, **DSH** envoie la transcription originale intégrale au fournisseur choisi.

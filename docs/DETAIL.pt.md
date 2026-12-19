@@ -18,10 +18,8 @@ Use o mesmo botão para tentar de novo.
 
 **Desfazer revisão** aparece ao lado do microfone somente se a revisão automática ou manual alterar o texto.
 Clique para restaurar o original deste ditado e depois em **Refazer revisão** para recuperar a revisão.
-Você pode alternar entre as versões sem chamar o modelo outra vez.
+Alterne entre as versões para compará-las no campo de texto sem chamar o modelo outra vez.
 Uma marca amarela no botão de desfazer indica mudanças que merecem atenção.
-Passe o cursor sobre o botão ou dê foco a ele pelo teclado para comparar.
-Clicar desfaz a revisão.
 
 Carregar a lista de modelos pode exigir acesso à rede.
 A cada revisão, o **DSH** envia a transcrição original completa ao provedor escolhido.

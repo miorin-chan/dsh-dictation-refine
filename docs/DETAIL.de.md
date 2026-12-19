@@ -21,10 +21,8 @@ Mit derselben Taste kannst du es erneut versuchen.
 wenn die automatische oder manuelle Überarbeitung den Text ändert.
 Ein Klick stellt das Original dieses Diktats wieder her.
 Mit **Überarbeitung wiederherstellen** holst du die Überarbeitung zurück.
-Du kannst beliebig oft wechseln, ohne das Modell erneut aufzurufen.
+Wechsle zwischen beiden Versionen, um sie direkt im Eingabefeld zu vergleichen, ohne das Modell erneut aufzurufen.
 Eine gelbe Markierung auf der Rückgängig-Taste weist auf prüfenswerte Änderungen hin.
-Fahre zum Vergleichen mit der Maus über die Taste oder fokussiere sie.
-Ein Klick macht die Überarbeitung rückgängig.
 
 Das Laden der Modellliste kann Netzwerkzugriff erfordern.
 Bei jeder Überarbeitung sendet **DSH** das vollständige Originaltranskript an den gewählten Anbieter.

@@ -83,8 +83,10 @@ test('the recorder shares one adjacent control for refinement, progress, undo, r
   let fail = false
   const ticket = 'a'.repeat(64)
   const edited = { text: '先提交', dictationAdvisories: [{ before: '先别提交', after: '先提交' }] }
+  let result: { text: string, dictationOriginal?: string, dictationAdvisories?: typeof edited.dictationAdvisories } =
+    { ...edited, dictationOriginal: '先别提交' }
   const actions = { hooks: {}, createRecording() {}, async transcribe() {
-    return { ok: true, value: fail ? { text: '先别提交', dictationRetry: ticket } : { ...edited, dictationOriginal: '先别提交' } }
+    return { ok: true, value: fail ? { text: '先别提交', dictationRetry: ticket } : result }
   } }
   const native = { component() {}, locale: 'voice-input', options: { priority: 0 }, inject: () => actions }
   let original: typeof native | undefined
@@ -140,15 +142,16 @@ test('the recorder shares one adjacent control for refinement, progress, undo, r
   const tooltip = action()
   assert.equal(tooltip.type, 'Tooltip')
   assert.ok(tooltip.props.portal && !tooltip.props.openOnClick)
-  assert.match(tooltip.props.label, /先别提交 → 先提交/)
+  assert.equal(tooltip.props.label, 'undo')
   const button = tooltip.props.children
   assert.equal(button.type, 'Button')
   assert.equal(button.props.type, 'button')
   assert.equal(button.props.children.type, 'svg')
   assert.equal(button.props.children.props.children[1].type, 'circle')
-  assert.match(button.props['aria-label'], /undo.*title/)
+  assert.equal(button.props['aria-label'], 'undo · title')
   button.props.onClick()
-  assert.match(action().props.label, /^redo/)
+  assert.equal(action().props.label, 'redo')
+  assert.equal(action().props.children.props['aria-label'], 'redo')
   assert.equal(action().props.children.props.children.props.children[1], false)
   action().props.children.props.onClick()
   assert.equal(action().props.label, tooltip.props.label)
@@ -157,6 +160,21 @@ test('the recorder shares one adjacent control for refinement, progress, undo, r
   assert.ok(prevent)
   draftRev++
   assert.equal(action(), null)
+  const prefix = '讲话🌊'.repeat(1200)
+  result = { text: prefix + '。', dictationOriginal: prefix }
+  await recording.props.transcribe({}, t.signal)
+  recording.props.inputActions.insertText(result.text, inputActions.captureInsertion())
+  assert.equal(action().props.label, 'undo')
+  assert.equal(action().props.children.props['aria-label'], 'undo')
+  assert.equal(action().props.children.props.children.props.children[1], false)
+  action().props.children.props.onClick()
+  assert.equal(action().props.label, 'redo')
+  result = edited
+  await recording.props.transcribe({}, t.signal)
+  recording.props.inputActions.insertText(result.text, inputActions.captureInsertion())
+  assert.equal(action().props.openOnClick, true)
+  assert.match(action().props.label, /先别提交 → 先提交/)
+  recording.props.onActiveChange(true)
   fail = true
   const failed = await recording.props.transcribe({}, t.signal)
   assert.equal(action(), null)
@@ -186,7 +204,7 @@ test('the recorder shares one adjacent control for refinement, progress, undo, r
   assert.equal(action().props.children.props.children.props.children[1].type, 'circle')
   assert.equal(action().props.label, tooltip.props.label)
   action().props.children.props.onClick()
-  assert.match(action().props.label, /^redo/)
+  assert.equal(action().props.label, 'redo')
   action().props.children.props.onClick()
   assert.equal(fetch.mock.callCount(), 2)
   recording.props.onActiveChange(true)

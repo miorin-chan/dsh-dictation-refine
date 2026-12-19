@@ -7,7 +7,7 @@ interface Versions extends Insertion {
   original: string
   refined: string
   showing: 'original' | 'refined'
-  items: Difference[]
+  warning: boolean
 }
 // Earlier engines can supply advisory snippets without the original needed for undo.
 export type Notice = { revision: number; items: Difference[] } | Retry | Versions
@@ -26,7 +26,7 @@ function insertedRange(actions: InputActions, start: number, text: string) {
 }
 
 function versions(range: Insertion, original: string, refined: string, items: Difference[]): Versions {
-  return { ...range, original, refined, showing: 'refined', items }
+  return { ...range, original, refined, showing: 'refined', warning: items.length > 0 }
 }
 
 // An input facade belongs to one retained session. Never put speech in a global last-result endpoint.
@@ -92,22 +92,6 @@ function differences(value: unknown) {
       && pair.before.length <= 80 && pair.after.length <= 80) items.push({ before: pair.before, after: pair.after })
   }
   return items
-}
-
-// Preview the first change with enough shared context to locate it, even far into a long transcript.
-export function changePreview(original: string, refined: string): Difference {
-  let at = 0
-  while (at < original.length && original[at] === refined[at]) at++
-  if (at && /[\uD800-\uDBFF]/.test(original[at - 1])) at--
-  const clip = (text: string) => {
-    let start = text.length <= 72 ? 0 : Math.max(0, Math.min(at - 20, text.length - 72))
-    if (start && /[\uDC00-\uDFFF]/.test(text[start])) start--
-    let end = Math.min(text.length, start + 72)
-    if (end < text.length && /[\uDC00-\uDFFF]/.test(text[end])) end++
-    const excerpt = text.slice(start, end).replace(/\r\n?|\n/g, '↵').replace(/\t/g, '⇥').replace(/^ +| +$/g, spaces => '·'.repeat(spaces.length))
-    return (start ? '…' : '') + excerpt + (end < text.length ? '…' : '')
-  }
-  return { before: clip(original), after: clip(refined) }
 }
 
 function resultWithHints(result: unknown) {

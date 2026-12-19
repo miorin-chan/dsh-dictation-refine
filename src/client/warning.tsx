@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { LocaleNamespaceMap, PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { changePreview, noticeStore, recordingActions } from '../lib/voice-insertion.js'
+import { noticeStore, recordingActions } from '../lib/voice-insertion.js'
 import type { UI } from './settings.js'
 
 const ns = 'dsh-dictation-refine-warning'
@@ -83,21 +83,25 @@ function followVoice(ctx: Context, ui?: UI) {
     if (!notice || notice.revision !== revision) return null
     const retry = 'ticket' in notice
     const versions = 'showing' in notice
-    const passive = !retry && !versions
+    const passive = 'items' in notice
     const redo = versions && notice.showing === 'original'
-    const warning = !retry && !redo && notice.items.length > 0
+    const warning = versions && !redo && notice.warning
     const busy = retry && !!notice.running
-    const action = versions ? t(redo ? 'redo' : 'undo') : retry ? t(busy ? 'busy' : notice.failed ? 'failed' : 'retry') : t('title')
-    const label = versions && warning ? `${action} · ${t('title')}` : action
-    const items = retry ? [] : versions && !notice.items.length ? [changePreview(notice.original, notice.refined)] : notice.items
-    const summary = items.map(({ before, after }) => `${before || '∅'} → ${after || '∅'}`).join('\n')
-    const description = items.map(({ before, after }) => `${t('before')} ${before || '∅'} · ${t('after')} ${after || '∅'}`).join('\n')
+    const label = versions ? t(redo ? 'redo' : 'undo') : retry ? t(busy ? 'busy' : notice.failed ? 'failed' : 'retry') : t('title')
+    let hint = label
+    let accessibleLabel = warning ? `${label} · ${t('title')}` : label
+    // Only standalone warnings lack an original that can be compared in the editor.
+    if (passive) {
+      for (const { before, after } of notice.items) {
+        hint += `\n${before || '∅'} → ${after || '∅'}`
+        accessibleLabel += ` · ${t('before')} ${before || '∅'} · ${t('after')} ${after || '∅'}`
+      }
+    }
     const Icon = retry ? notice.failed ? ui?.IconRefreshOutlineRegular : ui?.IconSparkleRegular : ui?.IconWarningTriangleOutlineRegular
     const StateDot = ui?.StateDot
     const Tooltip = ui?.Tooltip
     const Button = ui?.Button
-    const hint = summary ? `${label}\n${summary}` : label
-    const props = { 'aria-label': description ? `${label} · ${description}` : label, title: Tooltip ? undefined : hint,
+    const props = { 'aria-label': accessibleLabel, title: Tooltip ? undefined : hint,
       'aria-busy': busy, 'aria-disabled': busy || (!passive && locked), disabled: !passive && locked,
       onClick: passive || busy || locked ? undefined : () => {
         if (versions) store.toggle(inputActions, notice)

@@ -19,10 +19,8 @@ Puedes reintentarlo con el mismo botón.
 
 **Deshacer revisión** aparece junto al micrófono solo si la revisión automática o manual cambia el texto.
 Pulsa para recuperar el original de este dictado y luego **Rehacer revisión** para recuperar la revisión.
-Puedes alternar entre ambas versiones sin volver a llamar al modelo.
+Alterna entre ambas versiones para compararlas en el campo de texto sin volver a llamar al modelo.
 Una marca amarilla en el botón de deshacer señala los cambios que conviene comprobar.
-Pasa el cursor sobre el botón o enfócalo con el teclado para comparar.
-Al pulsarlo, deshaces la revisión.
 
 Cargar la lista de modelos puede requerir conexión.
 En cada revisión, **DSH** envía la transcripción original completa al proveedor elegido.

@@ -85,8 +85,7 @@ With a compatible Qwen build and the native voice control, one button changes wi
   You can switch back and forth without another model call.
   The surrounding draft stays intact.
 
-Hover over **Undo** or focus it to preview changes, including ordinary edits.
-Long previews may be shortened.
+Use **Undo** and **Redo** to compare both versions directly in the input box.
 A yellow badge flags specific changes worth checking, such as “do not submit → do submit”.
 Clicking the button undoes the edit immediately, even with a badge.
 Check important details before sending.

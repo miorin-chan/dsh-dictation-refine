@@ -18,9 +18,8 @@ Use the same button to retry.
 
 **Undo refinement** appears beside the microphone only if automatic or manual refinement changes the text.
 Click to restore just this dictation, then **Redo refinement** to restore the edit.
-Switch back and forth without another model call.
+Switch back and forth to compare both versions in the input box without another model call.
 A yellow badge on the undo button flags changes worth checking.
-Hover or focus to compare. Clicking undoes the edit.
 
 Each **DSH** refinement sends the full original transcript to the selected provider.
 With automatic refinement off, DSH sends the transcript only when you request refinement or retry.
