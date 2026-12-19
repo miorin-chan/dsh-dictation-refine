@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
+import os from 'node:os'
+import { defaults } from '../lib/preferences.js'
+import { polish } from '../lib/polish.js'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import * as plugin from '../index.js'
@@ -66,7 +69,7 @@ async function fixture(t: import('node:test').TestContext, legacy?: unknown, bef
     return JSON.parse(String(result))
   }
   return {
-    run, tool, start, mounted, routes, tools, records,
+    ctx, run, tool, start, mounted, routes, tools, records,
     capture: () => ctx.bail('miorin/speech/transform'),
     writes: () => writes, closed: () => closed,
     legacy: (value: unknown) => { legacy = value },
@@ -141,4 +144,73 @@ test('failed settings writes keep prior behavior and disposal revokes an outstan
   await f.mounted.dispose()
   assert.equal(f.capture(), undefined)
   assert.equal(pending(raw), raw)
+})
+
+test('the owner must confirm each new route and stale saves cannot re-enable a provider', async t => {
+  t.mock.method(os, 'platform', () => 'linux')
+  const f = await fixture(t, true)
+  const settings = f.routes.get('/api/dictation-refine/settings')!
+  const call = async (body?: unknown, status = 200) => {
+    const response = await settings.fetch(new Request('http://localhost' + settings.path, body ? {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    } : undefined))
+    assert.equal(response.status, status)
+    return response.json()
+  }
+  assert.deepEqual((await call()).preferences, defaults(true))
+  const preferences = { ...defaults(true), mode: 'provider', provider: 'local', model: 'edit' }
+  const first = { preferences, revision: 0 }
+  await call({ ...first, consent: true }, 400)
+  f.ctx.on('miorin/speech/async', () => true)
+  let calls = 0
+  f.ctx.provide('llm', {
+    listProviders: () => [{ id: 'local', name: 'Local' }],
+    listModels: async () => ['edit', 'other'].map(id => ({ provider: 'local', id, name: id })),
+    async prepareCall(config: unknown) {
+      return { config, async *stream() {
+        calls++
+        yield { type: 'text-delta', index: 0, text: '我想看看语音识别。' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      } }
+    },
+  })
+  await call(first, 400)
+  await call({ ...first, preferences: { ...preferences, mode: 'apple' } }, 400)
+  await call({ ...first, preferences: { ...preferences, mode: 'rules', timeoutMs: 0 } }, 400)
+  assert.equal((await call({ ...first, consent: true })).revision, 1)
+  await call({ ...first, consent: true }, 409)
+  await call({ preferences: { ...preferences, model: 'other' }, revision: 1 }, 400)
+  const capture = () => f.ctx.bail('miorin/speech/transform', t.signal)!
+  const text = '那个，我想看看语音识别。'
+  assert.equal(await capture()(text), '我想看看语音识别。')
+  assert.equal((await call()).last, 'polished')
+  assert.equal(await capture()('别提交。'), '别提交。')
+  assert.equal((await call()).last, 'protected')
+  const pending = capture()
+  await f.run({ action: 'set', enabled: false })
+  assert.equal(await pending(text), text)
+  await f.run({ action: 'set', enabled: true })
+  assert.equal((await call()).preferences.mode, 'rules')
+  assert.equal(calls, 1)
+})
+
+test('model failures, timeout, cancellation and changed content never replace a protected instruction', async t => {
+  const text = '嗯，我想看看语音识别。'
+  const p = { ...defaults(true), mode: 'apple' as const }
+  let result = ''
+  const report = (state: string) => { result = state }
+  assert.equal(await polish(text, p, async base => base, t.signal, report), '我想看看语音识别。')
+  assert.equal(result, 'rules')
+  assert.equal(await polish(text, p, async () => '我想看看。', t.signal, report), '我想看看语音识别。')
+  assert.equal(result, 'rejected')
+  assert.equal(await polish(text, { ...p, fallback: 'raw' }, async () => { throw Error() }, t.signal, report), text)
+  assert.equal(result, 'failed')
+  const deadline = new AbortController()
+  t.mock.method(AbortSignal, 'timeout', () => deadline.signal)
+  assert.equal(await polish(text, p, async () => {
+    deadline.abort()
+    return new Promise<string>(() => {})
+  }, t.signal, report), '我想看看语音识别。')
+  assert.equal(result, 'timeout')
+  await assert.rejects(polish(text, p, async () => 'never', AbortSignal.abort(), report), { name: 'AbortError' })
 })

@@ -3,17 +3,25 @@ import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import type { DomainTableSpec } from '@deepseek-ai/dsh-storage-domain'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
-import { cleanTranscript } from '../lib/cleanup.js'
+import { applyRules } from '../lib/cleanup.js'
+import { appleAvailable, polishApple } from '../lib/apple.js'
+import { listModels, listProviders, polishProvider } from '../lib/provider.js'
+import { defaults, isPreferences, type Preferences, type SettingsSnapshot } from '../lib/preferences.js'
+import { polish } from '../lib/polish.js'
 
-type Transform = (text: string) => string
+type Transform = (text: string) => string | Promise<string>
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    'miorin/speech/transform'(): Transform | undefined
+    'miorin/speech/transform'(signal?: AbortSignal): Transform | undefined
+    'miorin/speech/async'(): boolean | undefined
   }
 }
 
 type Preference = { enabled: boolean }
+type RecordValue = Preference & { preferences?: Preferences; revision?: number }
 type Operation = { action: 'list' } | ({ action: 'set' } & Preference)
+class Conflict extends Error {}
+class Invalid extends Error {}
 
 function isPreference(value: unknown): value is Preference {
   return !!value && typeof value === 'object' && 'enabled' in value && typeof value.enabled === 'boolean'
@@ -32,7 +40,12 @@ function operation(input: unknown): Operation {
 const valueSchema = {
   parse(value: unknown) {
     if (!isPreference(value)) throw new TypeError('Invalid dictation preference')
-    return { enabled: value.enabled }
+    if (!('preferences' in value)) return { enabled: value.enabled }
+    if (!isPreferences(value.preferences) || value.enabled !== (value.preferences.mode !== 'raw') ||
+        !('revision' in value) || typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 1) {
+      throw new TypeError('Invalid dictation settings')
+    }
+    return { enabled: value.enabled, preferences: value.preferences, revision: value.revision }
   },
   safeParse(value: unknown) {
     try { return { success: true, data: this.parse(value) } }
@@ -54,17 +67,20 @@ function legacyPreference(ctx: Context): Preference | undefined {
 async function openAutomatic(ctx: Context) {
   const domain = await ctx.storageDomain.open({
     name: 'dictation_refine', version: 1,
-    tables: { choices: { valueSchema: valueSchema as DomainTableSpec<string, Preference>['valueSchema'] } },
+    tables: { choices: { valueSchema: valueSchema as DomainTableSpec<string, RecordValue>['valueSchema'] } },
   })
   const choices = domain.table('choices')
   const key = 'automatic'
   let closed = false
   let editing = 0
   let migration: Promise<void> | undefined
+  let changes = new AbortController()
+  let last: SettingsSnapshot['last']
+  const asyncSupported = () => ctx.bail('miorin/speech/async') === true
 
   // The other plugin can start before or after this one. Copy at most once,
   // when first available, and serialize any explicit edit behind that copy.
-  function current() {
+  function current(): RecordValue {
     const saved = choices.get(key)
     if (saved) return saved
     const old = legacyPreference(ctx)
@@ -76,28 +92,78 @@ async function openAutomatic(ctx: Context) {
     return old ?? { enabled: false }
   }
 
+  function choice() {
+    const saved = current()
+    return { preferences: saved.preferences ?? defaults(saved.enabled), revision: saved.revision ?? 0 }
+  }
+
+  async function save(next: Preferences, expected: number, signal: AbortSignal) {
+    if (editing || closed) throw new Conflict()
+    editing++
+    try {
+      if (migration) await migration
+      signal.throwIfAborted()
+      if (closed || choice().revision !== expected) throw new Conflict()
+      await choices.put(key, { enabled: next.mode !== 'raw', preferences: next, revision: expected + 1 })
+      changes.abort()
+      changes = new AbortController()
+      last = undefined
+    } finally { editing-- }
+  }
+
   return {
-    capture(): Transform | undefined {
-      if (closed || !current().enabled) return
-      return text => !closed && current().enabled ? cleanTranscript(text) : text
+    capture(caller?: AbortSignal): Transform | undefined {
+      const { preferences: prefs } = choice()
+      if (closed || prefs.mode === 'raw') return
+      const signal = caller ? AbortSignal.any([caller, changes.signal]) : changes.signal
+      const report = (status: SettingsSnapshot['last']) => { if (!signal.aborted) last = status }
+      return text => {
+        if (signal.aborted || closed) return text
+        if (prefs.mode === 'rules' || !caller || !asyncSupported()) {
+          const result = applyRules(text, prefs.rules)
+          report(prefs.mode === 'rules' ? result === text ? 'unchanged' : 'rules' : 'failed')
+          return prefs.mode !== 'rules' && prefs.fallback === 'raw' ? text : result
+        }
+        return polish(text, prefs, prefs.mode === 'apple' ? polishApple :
+          (input, instructions, stop) => polishProvider(ctx, prefs.provider, prefs.model, input, instructions, stop), signal, report)
+      }
     },
     async run(input: Operation, signal: AbortSignal): Promise<Preference> {
       signal.throwIfAborted()
-      if (input.action === 'list') return current()
-      // A newly activated provider may expose a legacy value during this write.
-      // A concurrent read must not queue an import behind the user's choice.
-      editing++
-      try {
-        if (migration) await migration
-        signal.throwIfAborted()
-        if (closed) throw new Error('Dictation refine is disabled')
-        await choices.put(key, { enabled: input.enabled })
-        return current()
-      } finally { editing-- }
+      const { preferences, revision } = choice()
+      if (input.action === 'set' && (revision === 0 || input.enabled !== (preferences.mode !== 'raw'))) {
+        // A generic on-switch can never opt the profile into an external provider.
+        const mode = input.enabled ? preferences.mode === 'raw' ? 'rules' : preferences.mode : 'raw'
+        await save({ ...preferences, mode }, revision, signal)
+      }
+      return { enabled: current().enabled }
+    },
+    async settings(request: Request): Promise<SettingsSnapshot> {
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(7500)])
+      const update = request.method === 'POST'
+      const body = update ? await request.json().catch(() => null) : undefined
+      if (update && (!isPreferences(body?.preferences) || !Number.isSafeInteger(body.revision))) throw new Invalid()
+      const apple = await appleAvailable(signal).catch(() => false)
+      const supported = asyncSupported()
+      if (update) {
+        const next: Preferences = body.preferences
+        const { preferences: prev, revision } = choice()
+        if (body.revision !== revision) throw new Conflict()
+        if (next.mode === 'apple' && (!supported || !apple)) throw new Invalid()
+        if (next.mode === 'provider') {
+          const changed = prev.mode !== 'provider' || prev.provider !== next.provider || prev.model !== next.model
+          if (!supported || (changed && body.consent !== true)) throw new Invalid()
+          const models = await listModels(ctx, next.provider, signal)
+          if (!models.some(m => m.id === next.model)) throw new Invalid()
+        }
+        await save(next, revision, signal)
+      }
+      return { ...choice(), appleAvailable: apple, asyncSupported: supported, providers: listProviders(ctx), last }
     },
     migrate: current,
     async close() {
       closed = true
+      changes.abort()
       await domain.close()
     },
   }
@@ -127,7 +193,7 @@ function route(run: Run): ConnectionFetchRoute {
 function tool(ctx: Context, run: Run): ToolDefinition {
   return {
     name: 'dictation_cleanup',
-    description: 'Check automatic cleanup of Chinese hesitations, false starts and spaced English initials when an engine calls the optional text interface at transcription time, currently only Qwen. Changing this profile setting requires full access. Manual draft refinement works for any draft.',
+    description: 'Check if automatic dictation processing is enabled. Turning it on from off selects local rules only. Select model processing explicitly in plugin settings. Changes require full access.',
     parameters: {
       type: 'object', required: ['action'], additionalProperties: false,
       properties: {
@@ -158,9 +224,32 @@ export function registerAutomatic(ctx: Context) {
     return service.run(input, signal)
   }
   ctx.effect(() => async () => { await ready; await service?.close() })
-  ctx.on('miorin/speech/transform', () => service?.capture())
+  ctx.on('miorin/speech/transform', signal => service?.capture(signal))
   ctx.inject(['connection'], child => {
     child.effect(() => child.connection.fetch.register(route(run)))
+    for (const page of ['settings', 'models'] as const) {
+      child.effect(() => child.connection.fetch.register({
+        path: `/api/dictation-refine/${page}`, methods: page === 'models' ? ['GET'] : ['GET', 'POST'], requestBody: 'buffered',
+        async fetch(request) {
+          const headers = { 'Cache-Control': 'no-store' }
+          if (request.method === 'POST' && request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') {
+            return Response.json({ error: 'invalid' }, { headers, status: 415 })
+          }
+          try {
+            await ready
+            if (!service) throw new Error()
+            const value = page === 'settings' ? await service.settings(request) : {
+              models: await listModels(ctx, new URL(request.url).searchParams.get('provider') ?? '',
+                AbortSignal.any([request.signal, AbortSignal.timeout(7500)])),
+            }
+            return Response.json(value, { headers })
+          } catch (error) {
+            const status = error instanceof Conflict ? 409 : error instanceof Invalid ? 400 : 503
+            return Response.json({ error: status === 409 ? 'stale' : status === 400 ? 'invalid' : 'unavailable' }, { headers, status })
+          }
+        },
+      }))
+    }
   })
   ctx.inject(['tools', 'sandboxPolicy'], child => {
     child.effect(() => child.tools.register(tool(child, run)))

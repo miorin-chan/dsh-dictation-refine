@@ -33,7 +33,7 @@ export async function polish(original: string, prefs: Preferences, call: Model, 
       report(result ? 'rejected' : 'failed')
       return fallback
     }
-    report(result === base ? 'unchanged' : 'polished')
+    report(result === original ? 'unchanged' : result === base ? 'rules' : 'polished')
     return result
   } catch {
     if (signal.aborted) return original

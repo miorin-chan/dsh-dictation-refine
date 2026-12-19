@@ -58,6 +58,7 @@ test('desktop services keep the provider and the review plugin independent acros
   const list = { action: 'list', workspaceId: null }
   const mountVoice = () => ctx.plugin(qwen, {
     runtimeDirectory: audio ? join(engine, '.mlx-runtime') : join(directory, 'empty'),
+    ...(audio && process.env.DSH_HOME && { dataRoot: join(process.env.DSH_HOME, 'speech-to-text', 'qwen3-asr') }),
     // Force a different fallback so a reset cannot be mistaken for migration.
     modelDirectory: join(directory, 'external'),
   })
