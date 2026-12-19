@@ -8,7 +8,7 @@ import { choices, modes, needsConsent, pendingPreferences, rulePanel, rules, sav
 
 export type UI = typeof import('@deepseek-ai/dsh-client-ui-primitives')
 type Props = { t: TranslateNS<'dsh-dictation-refine'> }
-type State = 'loading' | 'saving' | 'unavailable' | 'saveFailed' | 'conflict' | 'saved'
+type State = 'loading' | 'saving' | 'unavailable' | 'saveFailed' | 'conflict' | 'saved' | 'restartRequired'
 type Save = NonNullable<ReturnType<typeof saveRequest>>
 const scope = 'dsh-dictation-refine'
 const styles = `
@@ -92,13 +92,19 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
         if (controller.signal.aborted) return
         if (response.status === 409) { setState('conflict'); return }
         const data = await response.json()
-        if (!response.ok || !snapshot(data)) throw new Error()
-        if (!controller.signal.aborted) {
-          setSaved(data)
-          setDraft(data.preferences)
+        if (controller.signal.aborted) return
+        if (response.ok && data?.preferences && data.retrySupported !== true) {
+          setSaved(undefined)
+          setDraft(undefined)
           setConsent(false)
-          setState(body ? 'saved' : undefined)
+          setState('restartRequired')
+          return
         }
+        if (!response.ok || !snapshot(data)) throw new Error()
+        setSaved(data)
+        setDraft(data.preferences)
+        setConsent(false)
+        setState(body ? 'saved' : undefined)
       } catch {
         if (!controller.signal.aborted) setState(body ? 'saveFailed' : 'unavailable')
       } finally {
@@ -115,7 +121,8 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
     const busy = state === 'loading' || state === 'saving'
     const reload = (label: string) => <Button size="sm" variant="outline" disabled={busy} onClick={() => void request()}>{label}</Button>
     if (!saved || !draft) return <KnobsPanel scope={scope} heading={t('title')} keepHeadingInAggregate
-      headingAction={!busy ? reload(t('retry')) : undefined} feedback={{ tone: busy ? 'status' : 'alert', text: t(state ?? 'unavailable') }} />
+      headingAction={!busy && state !== 'restartRequired' ? reload(t('retry')) : undefined}
+      feedback={{ tone: busy ? 'status' : 'alert', text: t(state ?? 'unavailable') }} />
 
     const locked = busy || state === 'conflict' || state === 'unavailable'
     const original = saved.preferences
@@ -176,11 +183,6 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
             control={<span className={KNOBS_INPUT_GROUP_CLASS}><Input type="number" inputMode="numeric" className="dr-time" id={`${id}-time`}
               value={Number.isNaN(draft.timeoutMs) ? '' : draft.timeoutMs} disabled={locked} min={500} max={15000} step={1}
               aria-describedby={`${id}-range`} aria-invalid={!validTimeout(draft.timeoutMs)} onChange={e => edit({ timeoutMs: e.target.valueAsNumber })} /></span>} />
-          <KnobRow title={t('fallback')} description={<span id={`${id}-fallback-${draft.fallback}-panel`} role="tabpanel"
-            aria-labelledby={`${id}-fallback-${draft.fallback}`}>{t('fallbackHint')}</span>} wrap="wide"
-            control={<SegmentedControl id={`${id}-fallback`} label={t('fallback')} disabled={locked}
-              options={(['raw', 'rules'] as const).map(value => ({ value, label: t(value) }))} value={draft.fallback}
-              onChange={fallback => edit({ fallback })} />} />
           {needsConsent(original, draft) && validModel && <Checkbox className="dr-consent" disabled={locked}
             checked={consent} onChange={setConsent} label={t('consent', { provider: draft.provider, model: draft.model })} />}
         </KnobsPanel>}

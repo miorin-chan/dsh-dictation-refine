@@ -40,7 +40,7 @@ If you use the voice bundle, check which build of each plugin it loads.
 Model refinement also requires a Qwen build that supports asynchronous processing.
 
 In **Plugins → Dictation refine → After Qwen transcription**, choose a mode and click **Apply**.
-The saved profile setting affects only new Qwen transcripts before insertion.
+The profile setting applies to new Qwen transcripts.
 Automatic processing happens before insertion.
 You cannot undo just the refinement to recover the original.
 You can still review drafts from SenseVoice, cloud recognition, typing or paste manually.
@@ -54,28 +54,44 @@ You can still review drafts from SenseVoice, cloud recognition, typing or paste 
 
 Chinese hesitations, repeated openings and spaced English initials are enabled by default in **Basic rules**.
 Opening fillers and spacing between Chinese and English are optional.
-Rules apply only in **Rules** mode and when selected as the fallback.
+These settings apply only in **Rules** mode.
+Manual preview remains independent.
 
 Both model modes receive the original, including commands, numbers, dates and negations.
-Review the draft before sending.
-With a compatible Qwen build and the native voice control, a warning icon may appear beside Send.
-Hover, focus or tap it to compare changes such as “do not submit → do submit”.
-You can type or send immediately. The notice clears when the draft changes.
-It can miss or misinterpret changes.
-If either text exceeds 4096 UTF-16 code units, refinement still works but no notice appears.
+Set **Maximum wait** to 500–15000 milliseconds (default 3000).
+Click **Refresh** beside **Last result** to check what happened.
+
+### Beside the dictation button
+
+With a compatible Qwen build and the native voice control, one spot beside the microphone serves two purposes.
+
+- If the model times out, fails or returns blank text, the original transcript goes into the draft unchanged.
+  A refinement button appears only after that insertion.
+  Click it to retry just that passage with the same model.
+  Success replaces only that passage.
+  If the retry fails, you can try again.
+- After successful automatic refinement or a retry, a warning appears in that spot only
+  for specific changes worth checking.
+  Hover, focus or tap it to compare wording such as “do not submit → do submit”.
+  Otherwise the spot stays empty.
+
+You can edit or send immediately, even during a retry.
+Editing, sending or starting another recording clears the control and prevents late results from changing the draft.
+Review important details before sending as warnings can miss changes.
+If either text exceeds 4096 UTF-16 code units, refinement still works but no warning appears.
+
+### Provider access
 
 For **DSH**, choose a provider, then a model from its list.
 Loading the list may require network access.
 Confirm consent when selecting this mode or changing provider or model.
 If you previously approved sending filtered text, processing defaults to **Raw** until you approve the new scope.
 In every workspace in this profile the provider receives the full original transcript and editing instructions.
+Each retry sends that passage again and may incur another charge.
 The text may contain sensitive information.
 The plugin excludes audio, existing drafts, chat history and glossary entries.
 Use **Raw**, **Rules** or **Apple** to keep transcript processing on the DSH host.
 
-Set **Maximum wait** to 500–15000 milliseconds (default 3000).
-If the model times out, fails or returns blank text, **Fallback** selects **Raw** or **Rules** (default).
-Click **Refresh** beside **Last result** to check what happened.
 Disabling this plugin leaves the recognizer and its models available.
 
 ## Setup

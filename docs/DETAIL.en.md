@@ -8,11 +8,13 @@ The plugin never sends a message.
 
 For new Qwen transcripts, choose **Raw** or **Rules** and click **Apply**.
 With async support, **Apple** (on device) or **DSH** can refine the full original transcript directly.
-Automatic edits need no individual confirmation.
-You can undo the entire insertion but cannot restore just the original transcript.
-If a warning icon appears next to Send, hover over it or tap it to see changes, or ignore it.
+If automatic refinement fails, the original text stays in the draft.
+Use the button beside the microphone to retry.
+After either attempt succeeds, a warning appears only for changes worth checking.
+Hover or tap to compare, or send right away.
 
 Loading the model list may use the network. With your consent, **DSH** automatically sends each full transcript
 to your chosen provider before inserting it into the draft.
+Retrying sends the same transcript to the approved model again.
 Text may contain sensitive data. Audio stays local.
-Refinement may use the network and incur charges.
+Each attempt may use the network and incur charges.

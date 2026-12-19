@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import type { DomainTableSpec } from '@deepseek-ai/dsh-storage-domain'
@@ -6,15 +7,16 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { applyRules } from '../lib/cleanup.js'
 import { appleAvailable, polishApple } from '../lib/apple.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
-import { defaults, isPreferences, type Preferences, type SettingsSnapshot } from '../lib/preferences.js'
+import { defaults, isPreferences, parseStoredPreferences, type Preferences, type SettingsSnapshot } from '../lib/preferences.js'
 import { polish } from '../lib/polish.js'
 import { advisory } from '../lib/advisory.js'
 
 type Transform = (text: string) => string | Promise<string>
 type Advise = (items: ReturnType<typeof advisory>) => void
+type Retry = (ticket: string) => void
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    'miorin/speech/transform'(signal?: AbortSignal, advise?: Advise): Transform | undefined
+    'miorin/speech/transform'(signal?: AbortSignal, advise?: Advise, retry?: Retry): Transform | undefined
     'miorin/speech/async'(): boolean | undefined
   }
 }
@@ -43,11 +45,12 @@ const valueSchema = {
   parse(value: unknown) {
     if (!isPreference(value)) throw new TypeError('Invalid dictation preference')
     if (!('preferences' in value)) return { enabled: value.enabled }
-    if (!isPreferences(value.preferences) || value.enabled !== (value.preferences.mode !== 'raw') ||
+    const preferences = parseStoredPreferences(value.preferences)
+    if (!preferences || value.enabled !== (preferences.mode !== 'raw') ||
         !('revision' in value) || typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 1) {
       throw new TypeError('Invalid dictation settings')
     }
-    return { enabled: value.enabled, preferences: value.preferences, revision: value.revision,
+    return { enabled: value.enabled, preferences, revision: value.revision,
       ...('consent' in value && value.consent === 'full-transcript' && { consent: value.consent }) }
   },
   safeParse(value: unknown) {
@@ -119,33 +122,60 @@ async function openAutomatic(ctx: Context) {
     } finally { editing-- }
   }
 
+  // Authenticate the failed transcript and settings revision without retaining any speech on the host.
+  const secret = randomBytes(32)
+  function ticketFor(text: string, revision: number) {
+    return createHmac('sha256', secret).update(JSON.stringify([revision, text])).digest()
+  }
+
+  async function refine(text: string, prefs: Preferences, signal: AbortSignal) {
+    const result = await polish(text, prefs, prefs.mode === 'apple' ? polishApple :
+      (input, instructions, stop) => polishProvider(ctx, prefs.provider, prefs.model, input, instructions, stop), signal)
+    if (signal.aborted || result.status === 'cancelled') return
+    last = result.status
+    if (result.status === 'timeout' || result.status === 'failed') return
+    let items: ReturnType<typeof advisory> = []
+    if (result.status === 'polished') {
+      try { items = advisory(text, result.text) } catch { /* Hints never determine which text to keep. */ }
+    }
+    return { text: result.text, ...(items.length > 0 && { dictationAdvisories: items }) }
+  }
+
   return {
-    capture(caller?: AbortSignal, advise?: Advise): Transform | undefined {
-      const { preferences: prefs } = choice()
+    capture(caller?: AbortSignal, advise?: Advise, retry?: Retry): Transform | undefined {
+      const { preferences: prefs, revision } = choice()
       if (closed || prefs.mode === 'raw') return
       const signal = caller ? AbortSignal.any([caller, changes.signal]) : changes.signal
-      const report = (status: SettingsSnapshot['last']) => { if (!signal.aborted) last = status }
       return text => {
         if (signal.aborted || closed) return text
-        if (prefs.mode === 'rules' || !caller || !asyncSupported()) {
+        if (prefs.mode === 'rules') {
           const result = applyRules(text, prefs.rules)
-          report(prefs.mode === 'rules' ? result === text ? 'unchanged' : 'rules' : 'failed')
-          return prefs.mode !== 'rules' && prefs.fallback === 'raw' ? text : result
-        }
-        let edited = false
-        return polish(text, prefs, prefs.mode === 'apple' ? polishApple :
-          (input, instructions, stop) => polishProvider(ctx, prefs.provider, prefs.model, input, instructions, stop), signal,
-          status => { edited = status === 'polished'; report(status) }).then(result => {
-          if (signal.aborted) return text
-          if (edited && advise) {
-            try {
-              const items = advisory(text, result)
-              if (items.length) advise(items)
-            } catch { /* Optional hints must never discard a completed edit. */ }
-          }
+          last = result === text ? 'unchanged' : 'rules'
           return result
+        }
+        if (!caller || !asyncSupported()) { last = 'failed'; return text }
+        return refine(text, prefs, signal).then(result => {
+          if (signal.aborted) return text
+          try {
+            if (!result && text.trim()) retry?.(ticketFor(text, revision).toString('hex'))
+            else if (result?.dictationAdvisories) advise?.(result.dictationAdvisories)
+          } catch { /* Optional metadata must not discard a transcript. */ }
+          return result?.text ?? text
         })
       }
+    },
+    async retry(request: Request) {
+      const body = await request.json().catch(() => null)
+      if (typeof body?.text !== 'string' || !body.text.trim() || typeof body.ticket !== 'string'
+        || !/^[a-f0-9]{64}$/.test(body.ticket)) throw new Invalid()
+      const { preferences: prefs, revision } = choice()
+      if (closed || editing || (prefs.mode !== 'apple' && prefs.mode !== 'provider') || !asyncSupported()
+        || !timingSafeEqual(ticketFor(body.text, revision), Buffer.from(body.ticket, 'hex'))) throw new Conflict()
+      const signal = AbortSignal.any([request.signal, changes.signal])
+      const result = await refine(body.text, prefs, signal)
+      if (signal.aborted) throw new Conflict()
+      if (!result) throw new Error('Refinement failed')
+      return result
     },
     async run(input: Operation, signal: AbortSignal): Promise<Preference> {
       signal.throwIfAborted()
@@ -181,7 +211,7 @@ async function openAutomatic(ctx: Context) {
         }
         await save(next, revision, signal)
       }
-      return { ...choice(), appleAvailable: apple, asyncSupported: supported, providers: listProviders(ctx), last }
+      return { ...choice(), retrySupported: true, appleAvailable: apple, asyncSupported: supported, providers: listProviders(ctx), last }
     },
     migrate: current,
     async close() {
@@ -248,12 +278,12 @@ export function registerAutomatic(ctx: Context) {
     return service.run(input, signal)
   }
   ctx.effect(() => async () => { await ready; await service?.close() })
-  ctx.on('miorin/speech/transform', (signal, advise) => service?.capture(signal, advise))
+  ctx.on('miorin/speech/transform', (signal, advise, retry) => service?.capture(signal, advise, retry))
   ctx.inject(['connection'], child => {
     child.effect(() => child.connection.fetch.register(route(run)))
-    for (const page of ['settings', 'models'] as const) {
+    for (const page of ['settings', 'models', 'retry'] as const) {
       child.effect(() => child.connection.fetch.register({
-        path: `/api/dictation-refine/${page}`, methods: page === 'models' ? ['GET'] : ['GET', 'POST'], requestBody: 'buffered',
+        path: `/api/dictation-refine/${page}`, methods: page === 'models' ? ['GET'] : page === 'retry' ? ['POST'] : ['GET', 'POST'], requestBody: 'buffered',
         async fetch(request) {
           const headers = { 'Cache-Control': 'no-store' }
           if (request.method === 'POST' && request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') {
@@ -262,7 +292,7 @@ export function registerAutomatic(ctx: Context) {
           try {
             await ready
             if (!service) throw new Error()
-            const value = page === 'settings' ? await service.settings(request) : {
+            const value = page === 'retry' ? await service.retry(request) : page === 'settings' ? await service.settings(request) : {
               models: await listModels(ctx, new URL(request.url).searchParams.get('provider') ?? '',
                 AbortSignal.any([request.signal, AbortSignal.timeout(7500)])),
             }

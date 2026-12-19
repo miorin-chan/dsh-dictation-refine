@@ -4,7 +4,6 @@ export interface Preferences {
   mode: 'raw' | 'rules' | 'apple' | 'provider'
   rules: RuleOptions
   timeoutMs: number
-  fallback: 'raw' | 'rules'
   provider: string
   model: string
 }
@@ -13,6 +12,7 @@ export const results = ['rules', 'polished', 'timeout', 'failed', 'unchanged'] a
 
 export interface SettingsSnapshot {
   preferences: Preferences
+  retrySupported: true
   renewConsent?: boolean
   appleAvailable: boolean
   asyncSupported: boolean
@@ -25,7 +25,7 @@ export function defaults(enabled: boolean): Preferences {
   return {
     mode: enabled ? 'rules' : 'raw',
     rules: { pauses: true, repeats: true, initials: true, spacing: false, fillers: false },
-    timeoutMs: 3000, fallback: 'rules', provider: '', model: '',
+    timeoutMs: 3000, provider: '', model: '',
   }
 }
 
@@ -34,13 +34,20 @@ function identifier(value: unknown): value is string {
 }
 
 export function isPreferences(value: unknown): value is Preferences {
-  if (!value || typeof value !== 'object') return false
-  const { mode, rules, timeoutMs, fallback, provider, model } = value as Partial<Preferences>
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const { mode, rules, timeoutMs, provider, model } = value as Partial<Preferences>
   return (mode === 'raw' || mode === 'rules' || mode === 'apple' || mode === 'provider')
     && identifier(provider) && identifier(model) && (mode !== 'provider' || !!(provider && model))
-    && (fallback === 'raw' || fallback === 'rules') && typeof timeoutMs === 'number'
-    && Number.isInteger(timeoutMs) && timeoutMs >= 500 && timeoutMs <= 15000
-    && !!rules && typeof rules === 'object' && Object.keys(rules).length === 5
+    && typeof timeoutMs === 'number' && Number.isInteger(timeoutMs) && timeoutMs >= 500 && timeoutMs <= 15000
+    && !!rules && typeof rules === 'object' && !Array.isArray(rules) && Object.keys(rules).length === 5
     && [rules.pauses, rules.repeats, rules.initials, rules.spacing, rules.fillers].every(v => typeof v === 'boolean')
-    && Object.keys(value).length === 6
+    && Object.keys(value).length === 5
+}
+
+// Accept the retired option only when reading a previously saved profile.
+export function parseStoredPreferences(value: unknown): Preferences | undefined {
+  if (isPreferences(value)) return value
+  if (!value || typeof value !== 'object' || Array.isArray(value) || !('fallback' in value)) return
+  const { fallback, ...preferences } = value
+  if ((fallback === 'rules' || fallback === 'raw') && isPreferences(preferences)) return preferences
 }

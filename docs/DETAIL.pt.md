@@ -9,12 +9,13 @@ O plugin não envia mensagens.
 Para novas transcrições do Qwen, escolha **Original** ou **Regras** e clique em **Aplicar**.
 Com o processamento assíncrono,
 o modelo local da **Apple** ou o **DSH** pode revisar diretamente a transcrição original completa.
-As alterações automáticas dispensam a confirmação individual.
-Você pode desfazer a inserção inteira, mas não restaurar apenas o texto original.
-Se aparecer um ícone de aviso ao lado de Enviar, passe o cursor sobre ele ou toque nele para ver as alterações.
-Você também pode ignorá-lo.
+Se a revisão automática falhar, o original é mantido.
+Use o botão ao lado do microfone para tentar de novo.
+Após uma revisão bem-sucedida, inclusive na nova tentativa, só aparecem avisos sobre mudanças que merecem atenção.
+Passe o cursor sobre o ícone ou toque nele para comparar, ou envie diretamente.
 
 Carregar a lista de modelos pode exigir acesso à rede. Com a sua autorização,
 o **DSH** envia automaticamente cada transcrição completa ao provedor escolhido antes de inseri-la no rascunho.
+Tentar de novo reenvia o mesmo texto ao modelo autorizado.
 O texto pode conter dados sensíveis. O áudio fica no dispositivo.
-A revisão pode exigir acesso à rede e gerar cobranças.
+Cada tentativa pode exigir acesso à rede e gerar cobranças.

@@ -7,16 +7,18 @@ const items = [{ before: '先别提交', after: '先提交' }]
 const response = { ok: true, value: { text, dictationAdvisories: items } }
 
 function editor() {
-  let rev = 0, draft = '', sent: string | undefined
+  let rev = 0, draft = '', sent: string | undefined, caret = 0
   return {
-    captureInsertion: () => ({ draftRev: rev, start: draft.length, end: draft.length }),
-    insertText(value: string, span: { draftRev: number }) {
+    captureInsertion: () => ({ draftRev: rev, start: caret, end: caret }),
+    insertText(value: string, span: { draftRev: number; start: number; end: number }) {
       if (span.draftRev !== rev) return false
-      draft += value
+      draft = draft.slice(0, span.start) + value + draft.slice(span.end)
+      caret = span.start + value.length
       rev++
       return true
     },
-    submit() { sent = draft; draft = ''; rev++ },
+    submit() { sent = draft; draft = ''; caret = 0; rev++ },
+    draft: () => draft,
     sent: () => sent,
   }
 }
@@ -41,6 +43,78 @@ test('only the accepted insertion gets a notice, other sessions and ordinary edi
   assert.ok(voice.inputActions.insertText(text, actions.captureInsertion()))
   assert.equal(store.read(actions), undefined)
   assert.equal(notifications, 1)
+})
+
+const original = '然后，然后先别提交。'
+const ticket = 'c'.repeat(64)
+const failed = { ok: true, value: { text: original, dictationRetry: ticket } }
+async function insertFailure(store: ReturnType<typeof noticeStore>, signal: AbortSignal) {
+  const actions = editor()
+  const voice = recordingActions(actions, async () => failed, store)
+  const stale = actions.captureInsertion()
+  await voice.transcribe({}, signal)
+  actions.insertText('前文👋选区后文', stale)
+  assert.equal(voice.inputActions.insertText(original, stale), false)
+  assert.equal(store.read(actions), undefined)
+  const start = '前文👋'.length
+  assert.ok(voice.inputActions.insertText(original, { draftRev: 1, start, end: start + 2 }))
+  assert.equal(actions.draft(), `前文👋${original}后文`)
+  return actions
+}
+
+test('retry after failure sends and replaces only the accepted dictation, preserving both sides and its warning', async t => {
+  const requests: string[][] = []
+  const store = noticeStore(async (value, proof) => {
+    requests.push([value, proof])
+    return requests.length === 1 ? new Response(null, { status: 503 }) : Response.json(response.value)
+  })
+  const actions = await insertFailure(store, t.signal)
+  const retry = store.read(actions)!
+  assert.ok('ticket' in retry)
+  await store.retry(actions, retry)
+  const again = store.read(actions)!
+  assert.ok('ticket' in again && again.failed)
+  assert.equal(actions.draft(), `前文👋${original}后文`)
+  await store.retry(actions, again)
+  assert.deepEqual(requests, [[original, ticket], [original, ticket]])
+  assert.equal(actions.draft(), `前文👋${text}后文`)
+  assert.deepEqual(store.read(actions), { revision: 3, items })
+})
+
+test('unchanged text, ordinary cleanup and revoked settings all clear the control without a warning', async t => {
+  for (const next of [original, '然后先别提交。', undefined]) {
+    const store = noticeStore(async () => next ? Response.json({ text: next }) : new Response(null, { status: 409 }))
+    const actions = await insertFailure(store, t.signal)
+    const retry = store.read(actions)!
+    assert.ok('ticket' in retry)
+    await store.retry(actions, retry)
+    assert.equal(actions.draft(), `前文👋${next ?? original}后文`)
+    assert.equal(actions.captureInsertion().draftRev, next && next !== original ? 3 : 2)
+    assert.equal(store.read(actions), undefined)
+  }
+})
+
+test('late results cannot replace edits, sent text, the next recording or an unmounted editor', async t => {
+  for (const event of ['edit', 'send', 'replace', 'unmount']) {
+    const request = Promise.withResolvers<Response>()
+    let signal: AbortSignal | undefined
+    const store = noticeStore(async (_text, _ticket, stop) => { signal = stop; return request.promise })
+    const actions = await insertFailure(store, t.signal)
+    const retry = store.read(actions)!
+    assert.ok('ticket' in retry)
+    const work = store.retry(actions, retry)
+    if (event === 'edit') actions.insertText('补充', actions.captureInsertion())
+    if (event === 'send') actions.submit()
+    if (event === 'replace') store.publish(actions, { revision: 2, items })
+    if (event === 'unmount') store.publish(actions)
+    const draft = actions.draft()
+    request.resolve(Response.json(response.value))
+    await work
+    assert.equal(actions.draft(), draft)
+    assert.ok(signal?.aborted)
+    assert.deepEqual(store.read(actions), event === 'replace' ? { revision: 2, items } : undefined)
+    if (event === 'send') assert.equal(actions.sent(), `前文👋${original}后文`)
+  }
 })
 
 test('a conflict keeps the hint for a deliberate retry only', async t => {

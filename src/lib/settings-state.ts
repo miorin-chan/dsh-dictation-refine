@@ -1,13 +1,12 @@
-import { results, type Preferences, type SettingsSnapshot } from './preferences.js'
+import { isPreferences, results, type Preferences, type SettingsSnapshot } from './preferences.js'
 
 export type Choice = SettingsSnapshot['providers'][number]
 export type Catalog = { provider: string, models: Choice[] }
 export const modes = ['raw', 'rules', 'apple', 'provider'] as const
 export const rules = ['pauses', 'repeats', 'initials', 'spacing', 'fillers'] as const
 
-export function rulePanel({ mode, fallback }: Preferences) {
+export function rulePanel({ mode }: Preferences) {
   if (mode === 'rules') return 'basic'
-  if ((mode === 'apple' || mode === 'provider') && fallback === 'rules') return 'fallbackRules'
 }
 
 export function choices(value: unknown): value is Choice[] {
@@ -22,13 +21,10 @@ export function validTimeout(value: number) {
 export function snapshot(value: unknown): value is SettingsSnapshot {
   if (!value || typeof value !== 'object') return false
   const s = value as SettingsSnapshot
-  const p = s.preferences
-  return Number.isSafeInteger(s.revision) && s.revision >= 0 && typeof s.appleAvailable === 'boolean' && typeof s.asyncSupported === 'boolean'
+  return s.retrySupported === true && isPreferences(s.preferences)
+    && Number.isSafeInteger(s.revision) && s.revision >= 0 && typeof s.appleAvailable === 'boolean' && typeof s.asyncSupported === 'boolean'
     && choices(s.providers) && (s.last === undefined || results.includes(s.last))
     && (s.renewConsent === undefined || typeof s.renewConsent === 'boolean')
-    && modes.includes(p?.mode) && rules.every(key => typeof p.rules?.[key] === 'boolean') && validTimeout(p.timeoutMs)
-    && (p.fallback === 'raw' || p.fallback === 'rules') && typeof p.provider === 'string' && typeof p.model === 'string'
-    && (p.mode !== 'provider' || !!(p.provider && p.model))
 }
 
 export function unavailable(s: SettingsSnapshot, mode: Preferences['mode']) {
@@ -49,7 +45,6 @@ export function pendingPreferences(saved: Preferences, draft: Preferences): Pref
     ...draft,
     rules: rulePanel(draft) ? draft.rules : saved.rules,
     timeoutMs: modelMode ? draft.timeoutMs : saved.timeoutMs,
-    fallback: modelMode ? draft.fallback : saved.fallback,
     provider: draft.mode === 'provider' ? draft.provider : saved.provider,
     model: draft.mode === 'provider' ? draft.model : saved.model,
   }
@@ -57,7 +52,7 @@ export function pendingPreferences(saved: Preferences, draft: Preferences): Pref
 
 export function saveRequest(s: SettingsSnapshot, draft: Preferences, catalog: Catalog | undefined, consent: boolean) {
   const next = pendingPreferences(s.preferences, draft)
-  if (!validTimeout(next.timeoutMs) || unavailable(s, next.mode)) return
+  if (s.retrySupported !== true || !isPreferences(next) || unavailable(s, next.mode)) return
   if (next.mode === 'provider' && (!s.providers.some(item => item.id === next.provider)
     || catalog?.provider !== next.provider || !catalog.models.some(item => item.id === next.model))) return
   const confirm = needsConsent(s.preferences, next)

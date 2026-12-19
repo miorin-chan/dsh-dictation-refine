@@ -240,41 +240,103 @@ test('model editing receives the whole transcript and keeps completed output ind
     ['长口述'.repeat(1500) + '结尾', '整理后'.repeat(1500) + '结尾。'],
   ]) {
     for (const rules of [prefs.rules, { ...prefs.rules, spacing: true, fillers: true }]) {
-      const inputs: string[] = [], statuses: string[] = []
+      const inputs: string[] = []
       const result = await polish(original, { ...prefs, mode: 'apple', rules }, async (input, prompt) => {
         inputs.push(input)
         instructions.add(prompt)
         return output
-      }, t.signal, state => statuses.push(state))
+      }, t.signal)
       assert.deepEqual(inputs, [original])
-      assert.equal(result, output)
-      assert.deepEqual(statuses, [output === original ? 'unchanged' : 'polished'])
+      assert.deepEqual(result, { text: output, status: output === original ? 'unchanged' : 'polished' })
     }
   }
   assert.equal(instructions.size, 1)
 })
 
-test('empty output, model failure and timeout use the configured fallback while cancellation preserves the original', async t => {
+test('empty output, failure, cancellation and timeout always keep the exact transcript', async t => {
   const text = '嗯，我想看看语音识别。'
   const p = { ...defaults(true), mode: 'apple' as const }
-  let result = ''
-  const report = (state: string) => { result = state }
   for (const call of [async () => '', async () => ' \n ', async () => { throw Error() }]) {
-    assert.equal(await polish(text, p, call, t.signal, report), '我想看看语音识别。')
-    assert.equal(result, 'failed')
-    assert.equal(await polish(text, { ...p, fallback: 'raw' }, call, t.signal, report), text)
-    assert.equal(result, 'failed')
+    assert.deepEqual(await polish(text, p, call, t.signal), { text, status: 'failed' })
   }
   const caller = new AbortController()
-  result = ''
-  assert.equal(await polish(text, p, async () => { caller.abort(); return 'late' }, caller.signal, report), text)
-  assert.equal(result, '')
+  assert.deepEqual(await polish(text, p, async () => { caller.abort(); return 'late' }, caller.signal), { text, status: 'cancelled' })
   const deadline = new AbortController()
   t.mock.method(AbortSignal, 'timeout', () => deadline.signal)
-  assert.equal(await polish(text, p, async () => {
+  assert.deepEqual(await polish(text, p, async () => {
     deadline.abort()
     return new Promise<string>(() => {})
-  }, t.signal, report), '我想看看语音识别。')
-  assert.equal(result, 'timeout')
-  await assert.rejects(polish(text, p, async () => 'never', AbortSignal.abort(), report), { name: 'AbortError' })
+  }, t.signal), { text, status: 'timeout' })
+  await assert.rejects(polish(text, p, async () => 'never', AbortSignal.abort()), { name: 'AbortError' })
+})
+
+test('only a failed original can be retried against the same confirmed settings, without rules or speech history', async t => {
+  const f = await fixture(t)
+  const route = f.routes.get('/api/dictation-refine/retry')!
+  assert.deepEqual(route.methods, ['POST'])
+  const preferences = { ...defaults(true), mode: 'provider', provider: 'fixture', model: 'edit' }
+  f.records.set('automatic', { enabled: true, preferences, revision: 2, consent: 'full-transcript' })
+  const tickets: string[] = [], inputs: string[] = [], hints: unknown[] = []
+  const run = (signal = t.signal) => f.ctx.bail('miorin/speech/transform', signal,
+    items => hints.push(items), ticket => tickets.push(ticket))!(raw)
+  const retry = async (body: unknown, status: number) => {
+    const res = await route.fetch(new Request('http://localhost' + route.path, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+    }))
+    assert.equal(res.status, status)
+    assert.equal(res.headers.get('cache-control'), 'no-store')
+    return res.json()
+  }
+  assert.equal(await run(), raw)
+  assert.deepEqual(tickets, [])
+  f.ctx.on('miorin/speech/async', () => true)
+  let output = ' '
+  const started = Promise.withResolvers<void>()
+  f.ctx.provide('llm', {
+    listProviders: () => [{ id: 'fixture', name: 'Fixture' }],
+    listModels: async () => [{ provider: 'fixture', id: 'edit', name: 'Edit' }],
+    async prepareCall(config: unknown) {
+      return { config, async *stream(request: { messages: { content: { text: string }[] }[] }) {
+        inputs.push(request.messages[0].content[0].text)
+        if (output === 'wait') { started.resolve(); await new Promise(() => {}) }
+        yield { type: 'text-delta', index: 0, text: output }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      } }
+    },
+  })
+  assert.equal(await run(AbortSignal.abort()), raw)
+  assert.deepEqual(tickets, [])
+  assert.equal(await run(), raw)
+  const ticket = tickets[0]
+  assert.match(ticket, /^[a-f0-9]{64}$/)
+  assert.equal((await f.tool({ action: 'list' })).last, 'failed')
+  assert.deepEqual(hints, [])
+  await retry({ text: raw }, 400)
+  await retry({ text: clean, ticket }, 409)
+  await retry({ text: raw, ticket: 'f'.repeat(64) }, 409)
+  assert.deepEqual(inputs, [raw])
+  const body = { text: raw, ticket }
+  await retry(body, 503)
+  output = clean
+  assert.deepEqual(await retry(body, 200), { text: clean })
+  output = raw
+  assert.deepEqual(await retry(body, 200), { text: raw })
+  assert.equal(await run(), raw)
+  assert.equal(tickets.length, 1)
+  output = '我不想检查 DSH。'
+  const changed = await retry(body, 200)
+  assert.equal(changed.text, output)
+  assert.equal(changed.dictationAdvisories.length, 1)
+  assert.equal(await run(), output)
+  assert.deepEqual(hints, [changed.dictationAdvisories])
+  assert.equal((await f.tool({ action: 'list' })).last, 'polished')
+  assert.equal(f.writes(), 0)
+  assert.ok(inputs.every(value => value === raw))
+  output = 'wait'
+  const pending = retry(body, 409)
+  await started.promise
+  await f.run({ action: 'set', enabled: false })
+  await pending
+  await retry(body, 409)
+  assert.doesNotMatch(JSON.stringify([...f.records]), /检查|ticket/)
 })

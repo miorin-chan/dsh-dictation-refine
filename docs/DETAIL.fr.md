@@ -10,13 +10,14 @@ Le module n’envoie aucun message.
 Pour les nouvelles transcriptions Qwen, choisissez **Brut** ou **Règles**, puis **Appliquer**.
 Avec le traitement asynchrone,
 le modèle local d’**Apple** ou **DSH** peut réviser directement la transcription originale complète.
-Les changements automatiques ne demandent aucune confirmation individuelle.
-Vous pouvez annuler toute l’insertion, mais pas rétablir le texte original séparément.
-Si une icône d’alerte apparaît près du bouton d’envoi, survolez-la ou touchez-la pour voir les changements.
-Vous pouvez aussi l’ignorer.
+En cas d’échec de la révision automatique, le texte original est conservé.
+Réessayez avec le bouton près du micro.
+Après une révision réussie, y compris après un nouvel essai, seules les modifications à vérifier sont signalées.
+Survolez ou touchez l’icône pour comparer, ou envoyez directement.
 
 Le chargement de la liste des modèles peut nécessiter une connexion.
 Avec votre accord, **DSH** transmet automatiquement chaque transcription intégrale au
 fournisseur choisi avant son insertion dans le brouillon.
+Réessayer renvoie le même texte au modèle autorisé.
 Le texte peut contenir des données sensibles. L’audio reste sur l’appareil.
-La révision peut nécessiter une connexion et entraîner des frais.
+Chaque essai peut nécessiter une connexion et entraîner des frais.

@@ -115,12 +115,14 @@ test('desktop services keep the provider and the review plugin independent acros
   assert.equal((await transcribe()).text, cleaned)
   const inputs: string[] = []
   const edited = '我想查看 DSH 的识别结果。我先提交。'
+  let fail = false
   ctx.provide('llm', {
     listProviders: () => [{ id: 'fixture', name: 'Fixture' }],
     listModels: async () => [{ provider: 'fixture', id: 'edit', name: 'Edit' }],
     async prepareCall(config: unknown) {
       return { config, async *stream(request: { messages: { content: { text: string }[] }[] }) {
         inputs.push(request.messages[0].content[0].text)
+        if (fail) throw Error('offline')
         yield { type: 'text-delta', index: 0, text: edited }
         yield { type: 'finish', reason: { kind: 'stop' } }
       } }
@@ -147,7 +149,19 @@ test('desktop services keep the provider and the review plugin independent acros
   const result = await ctx.get('speechController').transcribe({ audioBase64: wave.toString('base64'), providerId }, t.signal)
   assert.deepEqual(result, { ...raw, text: edited, dictationAdvisories: [{ before: '我先别提交', after: '我先提交' }] })
   assert.deepEqual(inputs, [raw.text])
+  fail = true
+  const failed = await ctx.get('speechController').transcribe({ audioBase64: wave.toString('base64'), providerId }, t.signal)
+  assert.match(failed.dictationRetry, /^[a-f0-9]{64}$/)
+  assert.deepEqual(failed, { ...raw, dictationRetry: failed.dictationRetry })
+  const retry = 'dictation-refine/retry'
+  const body = { text: failed.text, ticket: failed.dictationRetry }
+  assert.equal((await call(retry, body, { principal: { kind: 'guest' } })).status, 403)
+  assert.equal((await call(retry, body)).status, 503)
+  fail = false
+  assert.deepEqual(await (await call(retry, body)).json(), { text: edited, dictationAdvisories: result.dictationAdvisories })
+  assert.deepEqual(inputs, Array(4).fill(raw.text))
   assert.equal((await call(preference, { action: 'set', enabled: false })).status, 200)
+  assert.equal((await call(retry, body)).status, 409)
   assert.deepEqual(await transcribe(), raw)
   assert.deepEqual(storage.get('qwen3_asr').table('choices').get('voice'), choice)
   await voice.dispose()
@@ -155,11 +169,32 @@ test('desktop services keep the provider and the review plugin independent acros
   assert.equal((await call('qwen3-asr/models')).status, 404)
   assert.equal((await call(glossary, list)).status, 200)
   await both.dispose()
+  assert.equal((await call(retry, body)).status, 404)
   const restored = await mountVoice()
   const again = await ctx.plugin(review)
   assert.equal((await (await call(preference)).json()).enabled, false)
   assert.equal(speech.resolve({ audio: new Uint8Array() }).provider.active.model.id, choice.model)
   await again.dispose()
+  // Simulate a profile that had enabled every rule as a model fallback before this upgrade.
+  const old = await storage.open({ name: 'dictation_refine', version: 1,
+    tables: { choices: { valueSchema: { parse: (row: unknown) => row } } } })
+  const previous = { ...preferences, mode: 'provider', provider: 'fixture', model: 'edit',
+    rules: { ...preferences.rules, fillers: true, spacing: true } }
+  await old.table('choices').put('automatic', { enabled: true, preferences: { ...previous, fallback: 'rules' },
+    revision: 9, consent: 'full-transcript' })
+  await old.close()
+  const upgraded = await ctx.plugin(review)
+  const snapshot = await (await call(settings)).json()
+  assert.equal(snapshot.revision, 9)
+  assert.equal(snapshot.retrySupported, true)
+  assert.deepEqual(snapshot.preferences, previous)
+  fail = true
+  const fresh = speech.resolve({ audio: new Uint8Array(44) })
+  t.mock.method(fresh.provider.active, 'transcribe', async () => raw)
+  const recovered = await speech.transcribe(fresh, t.signal)
+  assert.equal(recovered.text, raw.text)
+  assert.match(recovered.dictationRetry, /^[a-f0-9]{64}$/)
+  await upgraded.dispose()
   await restored.dispose()
   assert.equal(speech.listProviders().length, 0)
 })

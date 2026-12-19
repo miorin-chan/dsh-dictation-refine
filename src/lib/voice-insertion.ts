@@ -1,35 +1,78 @@
 import type { InputActions } from '@deepseek-ai/dsh-client-ui-conversation/client'
 
 export interface Difference { before: string; after: string }
-export interface Notice { revision: number; items: Difference[] }
+interface Retry { revision: number; start: number; end: number; text: string; ticket: string; running?: AbortController; failed?: boolean }
+export type Notice = { revision: number; items: Difference[] } | Retry
 type Transcribe = (request: unknown, signal: AbortSignal) => Promise<unknown>
+type RetryRequest = (text: string, ticket: string, signal: AbortSignal) => Promise<Response>
+
+const requestRetry: RetryRequest = (text, ticket, signal) => fetch(new URL('api/dictation-refine/retry', document.baseURI), {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, ticket }),
+  cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+})
 
 // An input facade belongs to one retained session. Never put speech in a global last-result endpoint.
-export function noticeStore() {
+export function noticeStore(request: RetryRequest = requestRetry) {
   const notices = new WeakMap<InputActions, Notice>()
   const listeners = new Set<() => void>()
   function publish(actions: InputActions, notice?: Notice) {
+    const previous = notices.get(actions)
+    if (previous && 'ticket' in previous) previous.running?.abort()
     if (notice) notices.set(actions, notice)
     else if (!notices.delete(actions)) return
     for (const listener of listeners) listener()
   }
+  async function retry(actions: InputActions, notice: Retry) {
+    if (notice.running || notices.get(actions) !== notice) return
+    const { revision, start, end, text, ticket } = notice
+    if (actions.captureInsertion().draftRev !== revision) return publish(actions)
+    const running = new AbortController()
+    const pending = { ...notice, running }
+    publish(actions, pending)
+    try {
+      const response = await request(text, ticket, running.signal)
+      if (running.signal.aborted) return
+      if (response.status === 409) return publish(actions)
+      if (!response.ok) throw new Error('Retry failed')
+      const value = await response.json()
+      if (running.signal.aborted) return
+      if (typeof value?.text !== 'string' || !value.text.trim()) throw new Error('No text')
+      // A successful no-op is final. Do not rewrite the selection or create an extra undo step.
+      if (value.text === text || actions.captureInsertion().draftRev !== revision
+        || !actions.insertText(value.text, { start, end, draftRev: revision })) return publish(actions)
+      const items = differences(value.dictationAdvisories)
+      publish(actions, items.length ? { revision: actions.captureInsertion().draftRev, items } : undefined)
+    } catch {
+      if (notices.get(actions) === pending) {
+        publish(actions, actions.captureInsertion().draftRev === revision ? { ...notice, failed: true } : undefined)
+      }
+    }
+  }
   return {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
     read: (actions: InputActions) => notices.get(actions),
-    publish,
+    publish, retry,
   }
+}
+
+function differences(value: unknown) {
+  const items: Difference[] = []
+  if (!Array.isArray(value)) return items
+  for (const pair of value.slice(0, 3)) {
+    if (typeof pair?.before === 'string' && typeof pair.after === 'string' && pair.before !== pair.after
+      && pair.before.length <= 80 && pair.after.length <= 80) items.push({ before: pair.before, after: pair.after })
+  }
+  return items
 }
 
 function resultWithHints(result: unknown) {
   if (!result || typeof result !== 'object' || !('ok' in result) || result.ok !== true || !('value' in result)) return
   const value = result.value
-  if (!value || typeof value !== 'object' || !('text' in value) || typeof value.text !== 'string'
-    || !('dictationAdvisories' in value) || !Array.isArray(value.dictationAdvisories)) return
-  const items: Difference[] = []
-  for (const pair of value.dictationAdvisories.slice(0, 3)) {
-    if (typeof pair?.before === 'string' && typeof pair.after === 'string' && pair.before !== pair.after
-      && pair.before.length <= 80 && pair.after.length <= 80) items.push({ before: pair.before, after: pair.after })
+  if (!value || typeof value !== 'object' || !('text' in value) || typeof value.text !== 'string' || !value.text.trim()) return
+  if ('dictationRetry' in value && typeof value.dictationRetry === 'string' && /^[a-f0-9]{64}$/.test(value.dictationRetry)) {
+    return { text: value.text, ticket: value.dictationRetry }
   }
+  const items = differences('dictationAdvisories' in value && value.dictationAdvisories)
   if (items.length) return { text: value.text, items }
 }
 
@@ -54,9 +97,14 @@ export function recordingActions(actions: InputActions, transcribe: Transcribe, 
         const match = pending
         pending = undefined
         try {
-          if (match && !current?.aborted && text === match.text) {
-            store.publish(actions, { revision: actions.captureInsertion().draftRev, items: match.items })
-          } else store.publish(actions)
+          if (!match || current?.aborted || text !== match.text) store.publish(actions)
+          else {
+            const { draftRev: revision, end } = actions.captureInsertion()
+            if (match.items) store.publish(actions, { revision, items: match.items })
+            // The native edit places the caret at the end of the inserted span. Reject ambiguous ranges.
+            else if (end === span.start + text.length) store.publish(actions, { revision, start: span.start, end, text, ticket: match.ticket })
+            else store.publish(actions)
+          }
         } catch { /* The editor has already committed the insertion. Never offer a duplicate retry. */ }
         return true
       },

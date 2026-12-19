@@ -16,7 +16,10 @@ type Entry = { name: string, id?: string, key?: string, locale?: string }
 type Module = { id: string, factory(load: (key: string) => unknown): { apply(ctx: unknown): void } }
 type Labels = Record<string, Record<string, string>>
 const registrations: Module[] = []
-runInNewContext(code, { window: { __ModuleLoader__: { load: (item: Module) => registrations.push(item) } } })
+const browser = { window: { __ModuleLoader__: { load: (item: Module) => registrations.push(item) } },
+  AbortController, AbortSignal, URL, document: { baseURI: 'http://fixture/' },
+  fetch: async (_url: URL, _init: RequestInit): Promise<Response> => { throw Error('Unexpected network call') } }
+runInNewContext(code, browser)
 
 function mount(ui?: Record<string, unknown>) {
   const plugin = registrations[0].factory(key => key === primitives ? ui : require(key))
@@ -50,7 +53,7 @@ const types = new URL('lib/types/client/', import.meta.resolve(primitives + '/pa
 const declarations = await Promise.all(['index.d.ts', 'icons/index.d.ts'].map(path => readFile(new URL(path, types), 'utf8')))
 const controls = Object.fromEntries(declarations.flatMap(file => Array.from(file.matchAll(/export (?:declare const |\{ )(\w+)/g), hit => [hit[1], hit[1]])))
 
-test('settings, the optional draft button and independent warning all release on disposal', () => {
+test('without voice input there is no extra toolbar entry and all resources release on disposal', () => {
   assert.equal(registrations.length, 1)
   assert.equal(registrations[0].id, manifest.name)
   assert.equal(manifest.name, '@miorin/' + ns)
@@ -62,38 +65,37 @@ test('settings, the optional draft button and independent warning all release on
     'IconChevronDownOutlineRegular', 'SegmentedControl', 'StateDot']) {
     assert.ok(controls[key], key)
   }
-  for (const [ui, expected] of [[controls, 3], [{ ...controls, Switch: undefined }, 3],
-    [{ ...controls, Checkbox: undefined }, 2], [undefined, 2]] as const) {
+  for (const [ui, expected] of [[controls, 2], [{ ...controls, Switch: undefined }, 2],
+    [{ ...controls, Checkbox: undefined }, 1], [undefined, 1]] as const) {
     const { entries, dispose } = mount(ui)
     assert.equal(entries.size, expected)
     const bySlot = new Map([...entries].map(entry => [entry.name, entry]))
     assert.equal(bySlot.get('plugins.bundle.config')?.key, manifest.name)
-    assert.equal(bySlot.get('conversation.composer.dock')?.id, expected === 3 ? ns + '-draft' : undefined)
-    const warning = bySlot.get('conversation.input.right')
-    assert.equal(warning?.id, ns + '-warning')
-    assert.equal(warning?.locale, ns + '-warning')
+    assert.equal(bySlot.get('conversation.composer.dock')?.id, expected === 2 ? ns + '-draft' : undefined)
+    assert.equal(bySlot.has('conversation.input.right'), false)
     dispose()
   }
 })
 
-test('a registered native recorder delegates to the same editor and leaves a passive notice only until the draft changes', async t => {
+test('the recorder shares a single adjacent control between retry, progress and passive notices', async t => {
   const activity = 'conversation.input.activity'
-  const right = 'conversation.input.right'
+  let fail = false
+  const ticket = 'a'.repeat(64)
+  const edited = { text: '先提交', dictationAdvisories: [{ before: '先别提交', after: '先提交' }] }
   const actions = { hooks: {}, createRecording() {}, async transcribe() {
-    return { ok: true, value: { text: '先提交', dictationAdvisories: [{ before: '先别提交', after: '先提交' }] } }
+    return { ok: true, value: fail ? { text: '先别提交', dictationRetry: ticket } : edited }
   } }
   const native = { component() {}, locale: 'voice-input', options: { priority: 0 }, inject: () => actions }
   let original: typeof native | undefined
   let delegate: typeof native | undefined
   let demoted = false, registered = 0
   let reconcile: (() => void) | undefined
-  let warning: Function | undefined
   const effects: (() => void)[] = []
-  const react = { ...require('react'), useMemo: (read: Function) => read(), useEffect: (run: Function) => run(),
+  const react = { ...require('react'), useCallback: (fn: Function) => fn, useMemo: (read: Function) => read(), useEffect: (run: Function) => run(),
     useSyncExternalStore: (_subscribe: Function, read: Function) => read() }
   const plugin = registrations[0].factory(key => key === primitives ? controls : key === 'react' ? react : require(key))
   plugin.apply({
-    effect: (install: Function) => effects.push(install()), locale: { register: () => () => {} },
+    effect: (install: Function) => effects.push(install()), locale: { register: () => () => {}, bind: () => (key: string) => key },
     slots: {
       inject: (_name: string, install: Function) => effects.push(install()),
       subscribe(name: string, listener: () => void) {
@@ -104,7 +106,7 @@ test('a registered native recorder delegates to the same editor and leaves a pas
       entriesOfSlot: () => [delegate && !demoted ? delegate : original].filter(Boolean),
       entries: () => [original, delegate].filter(Boolean),
       register(options: Entry & { priority: number, inject: () => typeof actions }, component: Function) {
-        if (options.name === right) warning = component
+        assert.notEqual(options.name, 'conversation.input.right')
         if (options.name !== activity) return () => {}
         assert.equal(options.priority, -1)
         assert.equal(options.inject(), actions)
@@ -122,17 +124,19 @@ test('a registered native recorder delegates to the same editor and leaves a pas
   reconcile!()
   reconcile!()
   assert.equal(registered, 1)
-  let draftRev = 0
-  const inputActions = { captureInsertion: () => ({ draftRev }), insertText() { draftRev++; return true } }
-  const props = { inputActions, sessionId: 'test', t: (key: string) => key,
+  let draftRev = 0, end = 0
+  const inputActions = { captureInsertion: () => ({ draftRev, end, start: end }),
+    insertText(text: string, span: { start: number }) { end = span.start + text.length; draftRev++; return true } }
+  const props = { inputActions, sessionId: 'test', t: (key: string) => key, onActiveChange() {},
     useInput: (read: Function) => read({ draftRev }), ...actions }
-  const recording = (delegate!.component as Function)(props)
+  const [recording, control] = (delegate!.component as Function)(props).props.children
+  const action = () => control.type(control.props)
   assert.equal(recording.type, native.component)
   assert.equal(recording.props.createRecording, actions.createRecording)
   const { value } = await recording.props.transcribe({}, t.signal)
-  assert.equal(warning!(props), null)
-  assert.equal(recording.props.inputActions.insertText(value.text, { draftRev }), true)
-  const tooltip = warning!(props)
+  assert.equal(action(), null)
+  assert.equal(recording.props.inputActions.insertText(value.text, inputActions.captureInsertion()), true)
+  const tooltip = action()
   assert.equal(tooltip.type, 'Tooltip')
   assert.ok(tooltip.props.portal && tooltip.props.openOnClick)
   assert.match(tooltip.props.label, /先别提交 → 先提交/)
@@ -144,7 +148,37 @@ test('a registered native recorder delegates to the same editor and leaves a pas
   button.props.onMouseDown({ preventDefault() { prevent = true } })
   assert.ok(prevent)
   draftRev++
-  assert.equal(warning!(props), null)
+  assert.equal(action(), null)
+  fail = true
+  const failed = await recording.props.transcribe({}, t.signal)
+  assert.equal(action(), null)
+  recording.props.inputActions.insertText(failed.value.text, inputActions.captureInsertion())
+  const retry = action().props.children
+  assert.equal(retry.props.children.type, 'IconSparkleRegular')
+  assert.equal(retry.props.type, 'button')
+  const request = Promise.withResolvers<Response>()
+  const fetch = t.mock.method(browser, 'fetch', () => request.promise)
+  retry.props.onClick()
+  retry.props.onClick()
+  assert.equal(fetch.mock.callCount(), 1)
+  const [url, init] = fetch.mock.calls[0].arguments
+  assert.equal(url.pathname, '/api/dictation-refine/retry')
+  assert.deepEqual(JSON.parse(String(init.body)), { text: failed.value.text, ticket })
+  assert.equal(action().props.children.props.children.type, 'StateDot')
+  assert.equal(action().props.children.props.children.props.state, 'ongoing')
+  assert.equal(action().props.children.props['aria-disabled'], true)
+  assert.equal(action().props.children.props.onClick, undefined)
+  request.resolve(new Response(null, { status: 503 }))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(action().props.children.props.children.type, 'IconRefreshOutlineRegular')
+  assert.equal(action().props.label, 'failed')
+  fetch.mock.mockImplementation(async () => Response.json(edited))
+  action().props.children.props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(action().props.children.props.children.type, 'IconWarningTriangleOutlineRegular')
+  assert.equal(action().props.label, tooltip.props.label)
+  recording.props.onActiveChange(true)
+  assert.equal(action(), null)
   demoted = true
   reconcile!()
   reconcile!()
@@ -174,22 +208,26 @@ test('every language has matching keys, placeholders and working entry points in
         assert.deepEqual(placeholders(copy), placeholders(labels.en[key]), `${namespace} ${language} ${key}`)
       }
       if (namespace === ns + '-warning') {
-        for (const key of ['title', 'before', 'after']) assert.ok(translation[key], key)
+        for (const key of ['title', 'before', 'after', 'retry', 'busy', 'failed']) assert.ok(translation[key], key)
         continue
       }
       if (namespace === ns) {
         for (const key of ['cleanup', 'detail', 'support', 'glossManage', 'cancel', 'remove', 'loading', 'manualHint',
-          'raw', 'rules', 'apple', 'provider', 'privacy', 'consent', 'renewConsent', 'conflict', 'last', 'refresh', 'fallbackRules',
+          'raw', 'rules', 'apple', 'provider', 'privacy', 'consent', 'renewConsent', 'conflict', 'last', 'refresh', 'restartRequired',
           'lastPolished', 'lastUnchanged', 'lastFailed', 'lastTimeout', 'lastRules']) {
           assert.ok(translation[key], key)
         }
         assert.doesNotMatch(translation.detail, /512/)
         assert.equal(translation.lastRejected, undefined)
         assert.equal(translation.lastProtected, undefined)
+        assert.equal(translation.fallback, undefined)
+        assert.equal(translation.fallbackHint, undefined)
+        assert.equal(translation.fallbackRules, undefined)
         if (language === 'zh') {
           assert.match(translation.privacy, /敏感/)
           assert.match(translation.consent, /完整/)
-          assert.match(translation.fallbackHint, /空白/)
+          assert.match(translation.detail, /听写/)
+          assert.match(translation.detail, /原文/)
         }
         assert.deepEqual(placeholders(translation.consent), ['{model}', '{provider}'])
         continue
@@ -206,8 +244,8 @@ test('every language has matching keys, placeholders and working entry points in
 
 const saved: SettingsSnapshot = {
   preferences: { mode: 'rules', rules: { pauses: true, repeats: true, initials: true, spacing: false, fillers: false },
-    fallback: 'rules', timeoutMs: 3000, provider: '', model: '' },
-  revision: 7, appleAvailable: true, asyncSupported: true, providers: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }],
+    timeoutMs: 3000, provider: '', model: '' },
+  revision: 7, retrySupported: true, appleAvailable: true, asyncSupported: true, providers: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }],
 }
 const catalog = { provider: 'a', models: [{ id: 'x', name: 'X' }, { id: 'y', name: 'Y' }] }
 const target = { ...saved.preferences, mode: 'provider' as const, provider: 'a', model: 'x' }
@@ -239,18 +277,42 @@ test('switching away retains a pending provider in the editor only and returning
   }
 })
 
-test('only show and save rules when they run directly or on model failure', () => {
+test('only the independent rules mode displays or saves changes to the rules', () => {
   const rules = { ...saved.preferences.rules, spacing: true }
   for (const mode of ['raw', 'rules', 'apple', 'provider'] as const) {
-    for (const fallback of ['raw', 'rules'] as const) {
-      const draft = { ...target, mode, fallback, rules }
-      const model = mode === 'provider' || mode === 'apple'
-      const heading = mode === 'rules' ? 'basic' : model && fallback === 'rules' ? 'fallbackRules' : undefined
-      assert.equal(rulePanel(draft), heading)
-      const request = saveRequest(saved, draft, catalog, true)
-      assert.deepEqual(request?.preferences.rules, heading ? rules : saved.preferences.rules)
-      assert.equal(request?.preferences.fallback, model ? fallback : saved.preferences.fallback)
-    }
+    const draft = { ...target, mode, rules, timeoutMs: 6000 }
+    assert.equal(rulePanel(draft), mode === 'rules' ? 'basic' : undefined)
+    const request = saveRequest(saved, draft, catalog, true)
+    assert.ok(request)
+    assert.deepEqual(request.preferences.rules, mode === 'rules' ? rules : saved.preferences.rules)
+    assert.equal(request.preferences.timeoutMs, mode === 'provider' || mode === 'apple' ? 6000 : saved.preferences.timeoutMs)
+    assert.ok(!('fallback' in request.preferences))
+  }
+})
+
+test('only stored settings can contain a recognized legacy fallback', async () => {
+  const { defaults, isPreferences, parseStoredPreferences } = await import('../lib/preferences.js')
+  assert.deepEqual(defaults(true), saved.preferences)
+  assert.deepEqual(parseStoredPreferences(target), target)
+  for (const fallback of ['rules', 'raw']) {
+    const old = { ...target, fallback }
+    assert.deepEqual(parseStoredPreferences(old), target)
+    assert.equal(isPreferences(old), false)
+    assert.equal(snapshot({ ...saved, preferences: old }), false)
+    assert.equal(saveRequest(saved, old, catalog, true), undefined)
+    assert.equal(parseStoredPreferences({ ...old, extra: true }), undefined)
+    assert.equal(parseStoredPreferences({ ...old, model: '' }), undefined)
+  }
+  for (const fallback of [undefined, null, true, '', 'other']) {
+    assert.equal(parseStoredPreferences({ ...target, fallback }), undefined)
+  }
+})
+
+test('a mismatched host cannot enable settings or submit an authorized model request', () => {
+  for (const retrySupported of [undefined, false, 'true', 1]) {
+    const old = { ...saved, retrySupported }
+    assert.equal(snapshot(old), false)
+    assert.equal(saveRequest(old as SettingsSnapshot, target, catalog, true), undefined)
   }
 })
 
