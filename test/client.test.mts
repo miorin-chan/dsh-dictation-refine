@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import type { SettingsSnapshot } from '../src/lib/preferences.js'
 import { needsConsent } from '../lib/preferences.js'
-import { choices, pendingPreferences, rulePanel, saveRequest, snapshot, unavailable } from '../lib/settings-state.js'
+import { choices, pendingPreferences, rulePanel, saveRequest, settingsWriter, snapshot, unavailable } from '../lib/settings-state.js'
 
 const primitives = '@deepseek-ai/dsh-client-ui-primitives'
 const require = createRequire(import.meta.url)
@@ -266,6 +266,62 @@ const saved: SettingsSnapshot = {
 }
 const catalog = { provider: 'a', models: [{ id: 'x', name: 'X' }, { id: 'y', name: 'Y' }] }
 const target = { ...saved.preferences, mode: 'provider' as const, provider: 'a', model: 'x' }
+
+test('autosave sends only complete, authorized edits and does not re-save the returned snapshot', async () => {
+  const writes: unknown[] = []
+  const writer = settingsWriter(saved, async body => {
+    writes.push(body)
+    return { ...saved, preferences: body.preferences, revision: body.revision + 1 }
+  }, () => {})
+  await writer(saved.preferences, undefined, false)
+  await writer({ ...target, model: '' }, catalog, false)
+  await writer(target, undefined, true)
+  await writer(target, catalog, false)
+  assert.deepEqual(writes, [])
+  await writer(target, catalog, true)
+  await writer(target, catalog, false)
+  await writer({ ...target, timeoutMs: 400 }, catalog, false)
+  const manual = { ...target, autoPolish: false }
+  await writer(manual, undefined, false)
+  await writer(target, catalog, false)
+  assert.deepEqual(writes, [
+    { revision: 7, preferences: target, consent: 'full-transcript' },
+    { revision: 8, preferences: manual },
+  ])
+})
+
+test('autosave drains rapid edits on the returned revision even after the panel stops rendering', async () => {
+  const first = Promise.withResolvers<void>()
+  const writes: number[] = []
+  const apple = { ...saved.preferences, mode: 'apple' as const }
+  let final = apple
+  const submit = settingsWriter({ ...saved, preferences: apple }, async body => {
+    writes.push(body.revision)
+    if (writes.length === 1) await first.promise
+    return { ...saved, preferences: body.preferences, revision: body.revision + 1 }
+  }, next => { final = next.preferences })
+  const work = submit({ ...apple, timeoutMs: 700 }, undefined, false)
+  await submit({ ...apple, timeoutMs: 1200 }, undefined, false)
+  const latest = { ...apple, timeoutMs: 1200, autoPolish: false }
+  await submit(latest, undefined, false)
+  await submit({ ...latest, mode: 'raw' }, undefined, false)
+  assert.deepEqual(writes, [7])
+  first.resolve()
+  await work
+  assert.deepEqual(writes, [7, 8, 9])
+  assert.deepEqual(final, { ...latest, mode: 'raw' })
+})
+
+test('autosave stops on conflict instead of replaying pending changes on the wrong revision', async () => {
+  const write = Promise.withResolvers<SettingsSnapshot>()
+  let calls = 0
+  const submit = settingsWriter(saved, async () => { calls++; return write.promise }, () => assert.fail('unexpected commit'))
+  const work = submit({ ...saved.preferences, mode: 'raw' }, undefined, false)
+  await submit(saved.preferences, undefined, false)
+  write.reject(new Error('conflict'))
+  await assert.rejects(work, /conflict/)
+  assert.equal(calls, 1)
+})
 
 test('turning automatic refinement off keeps the selected model even offline, enabling it again needs consent', () => {
   const manual = { ...target, autoPolish: false }

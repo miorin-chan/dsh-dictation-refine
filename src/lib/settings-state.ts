@@ -34,7 +34,7 @@ export function unavailable(s: SettingsSnapshot, mode: Preferences['mode']) {
   if (mode === 'provider' && !s.providers.length) return 'needsProvider'
 }
 
-// Switching tabs keeps draft edits, but applying a mode only saves visible settings.
+// Never persist unfinished choices from a different tab.
 export function pendingPreferences(saved: Preferences, draft: Preferences): Preferences {
   const modelMode = draft.mode === 'apple' || draft.mode === 'provider'
   return {
@@ -57,4 +57,38 @@ export function saveRequest(s: SettingsSnapshot, draft: Preferences, catalog: Ca
   const confirm = needsConsent(s.preferences, next)
   if (confirm && !consent) return
   return { preferences: next, revision: s.revision, ...(confirm && { consent: 'full-transcript' as const }) }
+}
+
+type Save = NonNullable<ReturnType<typeof saveRequest>>
+
+// One writer per settings page. An accepted edit can finish after the page closes.
+// Merge rapid edits within a mode, but finish its changes before switching to another mode.
+export function settingsWriter(initial: SettingsSnapshot, send: (body: Save) => Promise<SettingsSnapshot>,
+  committed: (state: SettingsSnapshot, draft: Preferences) => void) {
+  type Edit = { draft: Preferences; catalog: Catalog | undefined; consent: boolean; projected: Preferences }
+  let saved = initial
+  const pending: Edit[] = []
+  let writing: Save | undefined
+  return async function submit(draft: Preferences, catalog: Catalog | undefined, consent: boolean) {
+    const merge = pending.at(-1)?.draft.mode === draft.mode
+    const preferences = pending.at(merge ? -2 : -1)?.projected ?? writing?.preferences ?? saved.preferences
+    const next = saveRequest({ ...saved, preferences }, draft, catalog, consent)
+    if (!next) return
+    if (merge) pending.pop()
+    pending.push({ draft, catalog, consent, projected: next.preferences })
+    if (writing) return
+    try {
+      while (pending.length) {
+        const edit = pending.shift()!
+        const body = saveRequest(saved, edit.draft, edit.catalog, edit.consent)
+        if (!body || JSON.stringify(body.preferences) === JSON.stringify(saved.preferences)) continue
+        writing = body
+        saved = await send(body)
+        committed(saved, edit.draft)
+      }
+    } finally {
+      writing = undefined
+      pending.length = 0
+    }
+  }
 }

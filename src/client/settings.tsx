@@ -3,13 +3,12 @@ import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KnobRow, KnobsPanel, KNOBS_INPUT_GROUP_CLASS, KNOBS_PREVIEW_CLASS } from '@miorin/dsh-plugin-knobs-ui'
 import { createGlossaryPanel } from '../lib/glossary-panel.js'
 import { needsConsent, type Preferences, type SettingsSnapshot } from '../lib/preferences.js'
-import { choices, modes, pendingPreferences, rulePanel, rules, saveRequest, snapshot, unavailable, validTimeout,
+import { choices, modes, rulePanel, rules, settingsWriter, snapshot, unavailable, validTimeout,
   type Catalog, type Choice } from '../lib/settings-state.js'
 
 export type UI = typeof import('@deepseek-ai/dsh-client-ui-primitives')
 type Props = { t: TranslateNS<'dsh-dictation-refine'> }
 type State = 'loading' | 'saving' | 'unavailable' | 'saveFailed' | 'conflict' | 'saved' | 'restartRequired'
-type Save = NonNullable<ReturnType<typeof saveRequest>>
 const scope = 'dsh-dictation-refine'
 const styles = `
 .dr-settings { display: grid; gap: 22px; min-width: 0; grid-template-columns: minmax(0, 1fr) }
@@ -30,7 +29,7 @@ const lastLabel = {
   rules: 'lastRules', polished: 'lastPolished', timeout: 'lastTimeout', failed: 'lastFailed', unchanged: 'lastUnchanged', manual: 'lastManual',
 } as const
 
-function useModels(provider: string, saved: SettingsSnapshot | undefined) {
+function useModels(provider: string) {
   const [catalog, setCatalog] = useState<Catalog>()
   const [failed, setFailed] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -53,7 +52,7 @@ function useModels(provider: string, saved: SettingsSnapshot | undefined) {
     }
     void load()
     return () => controller.abort()
-  }, [provider, attempt, saved])
+  }, [provider, attempt])
   return { catalog: catalog?.provider === provider ? catalog : undefined,
     failed: !!provider && failed === provider, retry: () => setAttempt(n => n + 1) }
 }
@@ -73,71 +72,110 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
       </Button>} />
   }
 
+  function Timeout({ value, locked, id, onChange }: {
+    value: number; locked: boolean; id: string; onChange: (value: number) => void
+  }) {
+    const [input, setInput] = useState<number>()
+    const current = input ?? value
+    return <Input type="number" inputMode="numeric" className="dr-time" id={`${id}-time`}
+      value={Number.isNaN(current) ? '' : current} disabled={locked} min={500} max={15000} step={1}
+      aria-describedby={`${id}-range`} aria-invalid={!validTimeout(current)}
+      onChange={e => setInput(e.target.valueAsNumber)}
+      onKeyDown={e => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.blur() }
+      }}
+      onBlur={e => {
+        const next = e.currentTarget.valueAsNumber
+        setInput(undefined)
+        if (validTimeout(next) && next !== value) onChange(next)
+      }} />
+  }
+
   return function Automatic({ t }: Props) {
     const id = useId()
     const [saved, setSaved] = useState<SettingsSnapshot>()
-    const [draft, setDraft] = useState<Preferences>()
+    const [changes, setChanges] = useState<Preferences>()
     const [state, setState] = useState<State | undefined>('loading')
     const [consent, setConsent] = useState(false)
+    const writer = useRef<ReturnType<typeof settingsWriter> | undefined>(undefined)
     const active = useRef<AbortController | undefined>(undefined)
-    const request = useCallback(async (body?: Save) => {
+    const load = useCallback(async () => {
       if (active.current) return
       const controller = active.current = new AbortController()
-      setState(body ? 'saving' : 'loading')
+      setState('loading')
       try {
-        const response = await fetch(new URL('api/dictation-refine/settings', document.baseURI), {
-          ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+        const url = new URL('api/dictation-refine/settings', document.baseURI)
+        const response = await fetch(url, {
           cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
         })
-        if (controller.signal.aborted) return
-        if (response.status === 409) { setState('conflict'); return }
         const data = await response.json()
         if (controller.signal.aborted) return
+        setChanges(undefined)
+        setConsent(false)
         if (response.ok && data?.preferences && (data.retrySupported !== true || data.preferences.autoPolish === undefined)) {
           setSaved(undefined)
-          setDraft(undefined)
-          setConsent(false)
           setState('restartRequired')
           return
         }
         if (!response.ok || !snapshot(data)) throw new Error()
+        writer.current = settingsWriter(data, async body => {
+          setState('saving')
+          const result = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(30000) })
+          if (!result.ok) throw result
+          const next = await result.json()
+          if (!snapshot(next)) throw new Error('Invalid settings')
+          return next
+        }, (next, submitted) => {
+          setSaved(next)
+          setChanges(latest => latest === submitted ? undefined : latest)
+          setConsent(false)
+          setState('saved')
+        })
         setSaved(data)
-        setDraft(data.preferences)
-        setConsent(false)
-        setState(body ? 'saved' : undefined)
+        setState(undefined)
       } catch {
-        if (!controller.signal.aborted) setState(body ? 'saveFailed' : 'unavailable')
+        if (!controller.signal.aborted) setState('unavailable')
       } finally {
         if (controller === active.current) active.current = undefined
       }
     }, [])
     useEffect(() => {
-      void request()
+      void load()
       return () => { active.current?.abort(); active.current = undefined }
-    }, [request])
+    }, [load])
+    const draft = changes ?? saved?.preferences
     const provider = draft?.mode === 'provider' && saved?.asyncSupported && saved.providers.some(p => p.id === draft.provider)
       ? draft.provider : ''
-    const { catalog, failed, retry } = useModels(provider, saved)
+    const { catalog, failed, retry } = useModels(provider)
+    useEffect(() => {
+      if (!changes) return
+      void writer.current?.(changes, catalog, consent).catch(error => {
+        setConsent(false)
+        setChanges(undefined)
+        setState(error?.status === 409 ? 'conflict' : 'saveFailed')
+      })
+    }, [changes, catalog, consent])
     const busy = state === 'loading' || state === 'saving'
-    const reload = (label: string) => <Button size="sm" variant="outline" disabled={busy} onClick={() => void request()}>{label}</Button>
+    const reload = (label: string) => <Button size="sm" variant="outline" disabled={busy} onClick={() => void load()}>{label}</Button>
     if (!saved || !draft) return <KnobsPanel scope={scope} heading={t('title')} keepHeadingInAggregate
       headingAction={!busy && state !== 'restartRequired' ? reload(t('retry')) : undefined}
       feedback={{ tone: busy ? 'status' : 'alert', text: t(state ?? 'unavailable') }} />
 
-    const locked = busy || state === 'conflict' || state === 'unavailable'
+    const locked = state === 'loading' || state === 'conflict' || state === 'unavailable'
     const original = saved.preferences
-    const dirty = JSON.stringify(pendingPreferences(original, draft)) !== JSON.stringify(original)
+    const pending = needsConsent(original, draft)
     const modelMode = draft.mode === 'apple' || draft.mode === 'provider'
     const ruleHeading = rulePanel(draft)
     const edit = (patch: Partial<Preferences>) => {
       if (locked) return
       if ('provider' in patch || 'model' in patch || 'mode' in patch || 'autoPolish' in patch) setConsent(false)
-      setState(undefined)
-      setDraft({ ...draft, ...patch })
+      setState(previous => previous === 'saving' ? previous : undefined)
+      setChanges(previous => ({ ...(previous ?? original), ...patch }))
     }
     const selectMode = (mode: Preferences['mode']) => {
       if (unavailable(saved, mode)) return
-      edit({ mode, timeoutMs: validTimeout(draft.timeoutMs) ? draft.timeoutMs : original.timeoutMs })
+      edit({ mode })
     }
     const options = modes.map(value => {
       const reason = unavailable(saved, value)
@@ -146,9 +184,9 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
     })
     const warnings = [...new Set(options.filter(item => unavailable(saved, item.value)).map(item => item.title))]
     const validModel = catalog?.models.some(item => item.id === draft.model)
+    const unavailableModel = !!unavailable(saved, draft.mode) || (draft.mode === 'provider' && !validModel)
     const modelIssue = !saved.asyncSupported ? undefined : failed ? 'modelsFailed' : !provider ? draft.provider ? 'missingProvider' : undefined
       : !catalog ? 'modelsLoading' : !catalog.models.length ? 'noModels' : draft.model && !validModel ? 'missingModel' : undefined
-    const submission = dirty && !locked && saveRequest(saved, draft, catalog, consent)
     const source = original.mode === 'provider' ? `${t('provider')} · ${original.provider} / ${original.model}` : t(original.mode)
     const savedMode = original.mode === 'provider' || original.mode === 'apple'
       ? `${source} · ${t(original.autoPolish ? 'autoLabel' : 'manualLabel')}` : source
@@ -163,7 +201,7 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
         <KnobRow title={t('last')} description={<span role="status">{t(result ? lastLabel[result] : 'noLast')}</span>}
           indicator={<StateDot state={busy ? 'ongoing' : !result || result === 'unchanged' || result === 'manual' ? 'idle'
             : result === 'failed' || result === 'timeout' ? 'warning' : 'done'} />}
-          control={!dirty ? reload(t('refresh')) : undefined} />
+          control={!pending && !locked ? reload(t('refresh')) : undefined} />
       </KnobsPanel>
       <div className="dr-settings" id={`${id}-${draft.mode}-panel`} role="tabpanel" aria-labelledby={`${id}-${draft.mode}`}>
         {draft.mode === 'raw' && <KnobsPanel scope={scope}>
@@ -185,10 +223,9 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
                 {(failed || catalog?.models.length === 0) && <Button size="sm" variant="outline" disabled={locked} onClick={retry}>{t('retry')}</Button>}</>} />
           </>}
           <KnobRow title={t('timeout')} titleFor={`${id}-time`} description={t('range')} descriptionId={`${id}-range`} wrap="wide"
-            control={<span className={KNOBS_INPUT_GROUP_CLASS}><Input type="number" inputMode="numeric" className="dr-time" id={`${id}-time`}
-              value={Number.isNaN(draft.timeoutMs) ? '' : draft.timeoutMs} disabled={locked} min={500} max={15000} step={1}
-              aria-describedby={`${id}-range`} aria-invalid={!validTimeout(draft.timeoutMs)} onChange={e => edit({ timeoutMs: e.target.valueAsNumber })} /></span>} />
-          {needsConsent(original, draft) && validModel && <Checkbox className="dr-consent" disabled={locked}
+            control={<span className={KNOBS_INPUT_GROUP_CLASS}><Timeout value={draft.timeoutMs} id={id} locked={locked || unavailableModel}
+              onChange={timeoutMs => edit({ timeoutMs })} /></span>} />
+          {pending && validModel && <Checkbox className="dr-consent" disabled={locked || busy}
             checked={consent} onChange={setConsent} label={t(draft.autoPolish ? 'consent' : 'manualConsent',
               { provider: draft.provider, model: draft.model })} />}
         </KnobsPanel>}
@@ -204,13 +241,8 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
         </KnobsPanel>}
       </div>
       <KnobsPanel scope={scope} feedback={state ? { text: t(state), tone: problem ? 'alert' : 'status' } : undefined}>
-        <KnobRow title={t('current', { mode: savedMode })} description={dirty ? t('pending') : undefined}
-          control={state === 'conflict' || state === 'unavailable' ? reload(t('retry')) : <>
-            {dirty && <Button size="sm" variant="outline" disabled={busy} onClick={() => {
-              setDraft(original); setConsent(false); setState(undefined)
-            }}>{t('cancel')}</Button>}
-            <Button size="sm" variant="primary" disabled={!submission} onClick={() => submission && void request(submission)}>{t('apply')}</Button>
-          </>} />
+        <KnobRow title={t('current', { mode: savedMode })} description={pending && !busy ? t('pending') : undefined}
+          control={state === 'conflict' || state === 'unavailable' ? reload(t('retry')) : undefined} />
       </KnobsPanel>
     </>
   }
