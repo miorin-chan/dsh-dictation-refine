@@ -134,28 +134,3 @@ export function applyRules(text: string, options: RuleOptions): string {
   const joined = options.initials ? joinInitials(spoken) : spoken
   return options.spacing ? spaceMixedText(joined) : joined
 }
-
-const sensitive = /密码|密钥|验证码|身份证|手机号|银行卡|账号|凭证|凭据|令牌|私钥|隐私|机密|敏感|保密|password|token|secret|api\s*key/iu
-const instruction = /请|帮我|帮忙|务必|必须|需要|要是|假如|执行|运行|打开|关闭|关掉|删除|删掉|修改|提交|推送|发布|发送|安装|卸载|重启|上传|下载|转账|付款|忽略|指令|提示词|(?:^|[，,。！？!?])\s*(?:先|把|将|给我|你来)|\b(?:please|ignore|execute|delete|submit|send|run)\b/iu
-const quantities = /[零〇两二三四五六七八九十百万亿]|千(?!问)|一(?!下|些|直|起|样|般)|今天|明天|昨天|后天|下周|上周|本周|下月|上午|下午|今晚/u
-
-export function canPolish(text: string): boolean {
-  return canReviewTranscript(text) && text.length <= 512 && /\p{Script=Han}/u.test(text)
-    && !technical.test(text) && !sensitive.test(text) && !instruction.test(text) && !quantities.test(text)
-    && !preserveOpening.test(text) && !hasProhibition(text)
-}
-
-// Accept only surface edits. Keep the order of content words, uncertainty,
-// question boundaries and case-sensitive terms, including Chinese names.
-function polishContent(text: string): string {
-  return cleanSpeech(text, { pauses: true, repeats: true, fillers: true })
-    .replace(/[啊呀啦](?=[，,。！？!?]|$)/gu, '')
-    .replace(/？/gu, '?').replace(/[，,、。！!；;\s]/gu, '')
-}
-
-export function safePolish(original: string, candidate: string): boolean {
-  if (!canPolish(original) || !canPolish(candidate)) return false
-  if (candidate.replace(/\s/gu, '').length > original.replace(/\s/gu, '').length + 1) return false
-  const terms = (text: string) => text.match(/[A-Za-z]+/gu)?.join(' ')
-  return terms(original) === terms(candidate) && polishContent(original) === polishContent(candidate)
-}

@@ -22,6 +22,7 @@
     "index.js",
     "client.js",
     "lib/cleanup.js",
+    "lib/advisory.js",
     "lib/apple.js",
     "lib/preferences.js",
     "lib/provider.js",

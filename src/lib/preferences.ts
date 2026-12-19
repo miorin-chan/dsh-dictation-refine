@@ -9,12 +9,15 @@ export interface Preferences {
   model: string
 }
 
+export const results = ['rules', 'polished', 'timeout', 'failed', 'unchanged'] as const
+
 export interface SettingsSnapshot {
   preferences: Preferences
+  renewConsent?: boolean
   appleAvailable: boolean
   asyncSupported: boolean
   providers: { id: string; name: string }[]
-  last?: 'rules' | 'polished' | 'protected' | 'timeout' | 'failed' | 'rejected' | 'unchanged'
+  last?: typeof results[number]
   revision: number
 }
 

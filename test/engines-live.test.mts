@@ -113,6 +113,40 @@ test('desktop services keep the provider and the review plugin independent acros
   const both = await ctx.plugin(review)
   assert.equal((await (await call(preference)).json()).enabled, true)
   assert.equal((await transcribe()).text, cleaned)
+  const inputs: string[] = []
+  const edited = '我想查看 DSH 的识别结果。我先提交。'
+  ctx.provide('llm', {
+    listProviders: () => [{ id: 'fixture', name: 'Fixture' }],
+    listModels: async () => [{ provider: 'fixture', id: 'edit', name: 'Edit' }],
+    async prepareCall(config: unknown) {
+      return { config, async *stream(request: { messages: { content: { text: string }[] }[] }) {
+        inputs.push(request.messages[0].content[0].text)
+        yield { type: 'text-delta', index: 0, text: edited }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      } }
+    },
+  })
+  const settings = 'dictation-refine/settings'
+  const { preferences, revision } = await (await call(settings)).json()
+  assert.equal((await call(settings, { revision, consent: 'full-transcript',
+    preferences: { ...preferences, mode: 'provider', provider: 'fixture', model: 'edit' } })).status, 200)
+  // A second of silence exercises the actual desktop speech controller without a microphone or a model.
+  const wave = Buffer.alloc(32044)
+  wave.write('RIFF', 0)
+  wave.writeUInt32LE(wave.length - 8, 4)
+  wave.write('WAVEfmt ', 8)
+  wave.writeUInt32LE(16, 16)
+  wave.writeUInt16LE(1, 20)
+  wave.writeUInt16LE(1, 22)
+  wave.writeUInt32LE(16000, 24)
+  wave.writeUInt32LE(32000, 28)
+  wave.writeUInt16LE(2, 32)
+  wave.writeUInt16LE(16, 34)
+  wave.write('data', 36)
+  wave.writeUInt32LE(wave.length - 44, 40)
+  const result = await ctx.get('speechController').transcribe({ audioBase64: wave.toString('base64'), providerId }, t.signal)
+  assert.deepEqual(result, { ...raw, text: edited, dictationAdvisories: [{ before: '我先别提交', after: '我先提交' }] })
+  assert.deepEqual(inputs, [raw.text])
   assert.equal((await call(preference, { action: 'set', enabled: false })).status, 200)
   assert.deepEqual(await transcribe(), raw)
   assert.deepEqual(storage.get('qwen3_asr').table('choices').get('voice'), choice)

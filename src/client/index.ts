@@ -6,6 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { registerDraft } from '../lib/draft.js'
 import { LABELS } from './labels.js'
 import { createSettings, type UI } from './settings.js'
+import { registerWarning } from './warning.js'
 
 const NS = 'dsh-dictation-refine'
 const name = 'plugins.bundle.config'
@@ -22,4 +23,5 @@ export function apply(ctx: Context) {
   if (ui && ['Button', 'Checkbox', 'Modal', 'IconEditOutlineRegular'].every(key => ui[key as keyof UI])) {
     registerDraft(ctx, React, ui)
   }
+  registerWarning(ctx, ui)
 }

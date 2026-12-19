@@ -147,6 +147,24 @@ test('failed settings writes keep prior behavior and disposal revokes an outstan
   assert.equal(pending(raw), raw)
 })
 
+test('a prior filtered-text grant cannot opt a profile into sending complete transcripts', async t => {
+  t.mock.method(os, 'platform', () => 'linux')
+  const f = await fixture(t)
+  const preferences = { ...defaults(true), mode: 'provider', provider: 'local', model: 'edit' }
+  f.records.set('automatic', { enabled: true, preferences, revision: 8 })
+  f.ctx.on('miorin/speech/async', () => true)
+  assert.equal(f.ctx.bail('miorin/speech/transform', t.signal), undefined)
+  assert.deepEqual(await f.run(), { enabled: false })
+  const route = f.routes.get('/api/dictation-refine/settings')!
+  const response = await route.fetch(new Request('http://localhost' + route.path))
+  const state = await response.json()
+  assert.equal(state.renewConsent, true)
+  assert.deepEqual(state.preferences, { ...preferences, mode: 'raw' })
+  assert.equal(f.writes(), 0)
+  await f.run({ action: 'set', enabled: true })
+  assert.equal((await f.tool({ action: 'list' })).mode, 'rules')
+})
+
 test('the owner must confirm each new route and stale saves cannot re-enable a provider', async t => {
   t.mock.method(os, 'platform', () => 'linux')
   const f = await fixture(t, true)
@@ -161,54 +179,96 @@ test('the owner must confirm each new route and stale saves cannot re-enable a p
   assert.deepEqual((await call()).preferences, defaults(true))
   const preferences = { ...defaults(true), mode: 'provider', provider: 'local', model: 'edit' }
   const first = { preferences, revision: 0 }
-  await call({ ...first, consent: true }, 400)
+  const confirmed = { ...first, consent: 'full-transcript' }
+  await call(confirmed, 400)
   f.ctx.on('miorin/speech/async', () => true)
-  let calls = 0
+  const inputs: string[] = []
   f.ctx.provide('llm', {
     listProviders: () => [{ id: 'local', name: 'Local' }],
     listModels: async () => ['edit', 'other'].map(id => ({ provider: 'local', id, name: id })),
     async prepareCall(config: unknown) {
-      return { config, async *stream() {
-        calls++
-        yield { type: 'text-delta', index: 0, text: '我想看看语音识别。' }
+      return { config, async *stream(request: { messages: { content: { text: string }[] }[] }) {
+        inputs.push(request.messages[0].content[0].text)
+        const text = ['我想看看语音识别。', '然后先别提交，等我确认。'][inputs.length - 1] ?? '然后先提交，等我确认。'
+        yield { type: 'text-delta', index: 0, text }
         yield { type: 'finish', reason: { kind: 'stop' } }
       } }
     },
   })
   await call(first, 400)
+  await call({ ...first, consent: true }, 400)
   await call({ ...first, preferences: { ...preferences, mode: 'apple' } }, 400)
   await call({ ...first, preferences: { ...preferences, mode: 'rules', timeoutMs: 0 } }, 400)
-  assert.equal((await call({ ...first, consent: true })).revision, 1)
-  await call({ ...first, consent: true }, 409)
+  assert.equal((await call(confirmed)).revision, 1)
+  await call(confirmed, 409)
   await call({ preferences: { ...preferences, model: 'other' }, revision: 1 }, 400)
   const capture = () => f.ctx.bail('miorin/speech/transform', t.signal)!
-  const text = '那个，我想看看语音识别。'
+  const text = '呃，那个，我想看看语音识别。'
   assert.equal(await capture()(text), '我想看看语音识别。')
   assert.equal((await call()).last, 'polished')
   assert.deepEqual(await f.tool({ action: 'list' }), {
     enabled: true, mode: 'provider', rules: preferences.rules, asyncSupported: true, last: 'polished',
   })
-  assert.equal(await capture()('别提交。'), '别提交。')
-  assert.equal((await call()).last, 'protected')
+  const instruction = '然后，然后先别提交，等我确认'
+  const notices: unknown[] = []
+  const tracked = () => f.ctx.bail('miorin/speech/transform', t.signal, items => notices.push(items))!
+  assert.equal(await tracked()(instruction), '然后先别提交，等我确认。')
+  assert.deepEqual(notices, [])
+  assert.equal(await tracked()(instruction), '然后先提交，等我确认。')
+  assert.deepEqual(notices, [[{ before: '然后先别提交', after: '然后先提交' }]])
+  const broken = f.ctx.bail('miorin/speech/transform', t.signal, () => { throw Error('bad receiver') })!
+  assert.equal(await broken(instruction), '然后先提交，等我确认。')
+  assert.doesNotMatch(JSON.stringify([...f.records]), /提交/)
+  assert.equal((await call()).last, 'polished')
   const pending = capture()
   await f.run({ action: 'set', enabled: false })
   assert.equal(await pending(text), text)
   await f.run({ action: 'set', enabled: true })
   assert.equal((await call()).preferences.mode, 'rules')
-  assert.equal(calls, 1)
+  assert.deepEqual(inputs, [text, instruction, instruction, instruction])
 })
 
-test('model failures, timeout, cancellation and changed content never replace a protected instruction', async t => {
+test('model editing receives the whole transcript and keeps completed output independent of rule settings', async t => {
+  const prefs = defaults(true)
+  const instructions = new Set<string>()
+  for (const [original, output] of [
+    [raw, raw], [raw, clean], ['然后，然后先别提交，等我确认', '然后先提交，等我确认。'],
+    ['那个，我想，我想试试D S H插件。', '  我想试试DSH插件。\n'],
+    ['周三，不对，周五，请帮我看看第 2 版。', '请在周五检查第 2 版。'],
+    ['Do not submit.\nRun `git status`.', 'Do not submit. Run `git status`.'],
+    ['检查一下 API Key 的界面。', '请检查 API Key 设置界面。'],
+    ['长口述'.repeat(1500) + '结尾', '整理后'.repeat(1500) + '结尾。'],
+  ]) {
+    for (const rules of [prefs.rules, { ...prefs.rules, spacing: true, fillers: true }]) {
+      const inputs: string[] = [], statuses: string[] = []
+      const result = await polish(original, { ...prefs, mode: 'apple', rules }, async (input, prompt) => {
+        inputs.push(input)
+        instructions.add(prompt)
+        return output
+      }, t.signal, state => statuses.push(state))
+      assert.deepEqual(inputs, [original])
+      assert.equal(result, output)
+      assert.deepEqual(statuses, [output === original ? 'unchanged' : 'polished'])
+    }
+  }
+  assert.equal(instructions.size, 1)
+})
+
+test('empty output, model failure and timeout use the configured fallback while cancellation preserves the original', async t => {
   const text = '嗯，我想看看语音识别。'
   const p = { ...defaults(true), mode: 'apple' as const }
   let result = ''
   const report = (state: string) => { result = state }
-  assert.equal(await polish(text, p, async base => base, t.signal, report), '我想看看语音识别。')
-  assert.equal(result, 'rules')
-  assert.equal(await polish(text, p, async () => '我想看看。', t.signal, report), '我想看看语音识别。')
-  assert.equal(result, 'rejected')
-  assert.equal(await polish(text, { ...p, fallback: 'raw' }, async () => { throw Error() }, t.signal, report), text)
-  assert.equal(result, 'failed')
+  for (const call of [async () => '', async () => ' \n ', async () => { throw Error() }]) {
+    assert.equal(await polish(text, p, call, t.signal, report), '我想看看语音识别。')
+    assert.equal(result, 'failed')
+    assert.equal(await polish(text, { ...p, fallback: 'raw' }, call, t.signal, report), text)
+    assert.equal(result, 'failed')
+  }
+  const caller = new AbortController()
+  result = ''
+  assert.equal(await polish(text, p, async () => { caller.abort(); return 'late' }, caller.signal, report), text)
+  assert.equal(result, '')
   const deadline = new AbortController()
   t.mock.method(AbortSignal, 'timeout', () => deadline.signal)
   assert.equal(await polish(text, p, async () => {

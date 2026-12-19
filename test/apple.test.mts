@@ -41,7 +41,9 @@ test('the Swift program is fixed and only stdin receives the JSON request', asyn
   desktop(t)
   const inputs: string[] = []
   const commands: Array<{ file: string, args: string[] } & Pick<childProcess.SpawnOptions, 'env' | 'stdio'>> = []
-  const replies = ['true', JSON.stringify('  测试中文。  '), 'true', '"true"', '{}', 'malformed', '"discard"']
+  const original = text.repeat(24)
+  const output = '  测试中文。'.repeat(120) + '\n'
+  const replies = ['true', JSON.stringify(output), 'true', '"true"', '{}', 'malformed', '"discard"', '"   "']
   t.mock.method(childProcess, 'spawn', (file: string, args: string[], options: childProcess.SpawnOptions) => {
     const stdin = new PassThrough(), stdout = new PassThrough()
     const child = Object.assign(new EventEmitter(), { stdin, stdout })
@@ -57,14 +59,15 @@ test('the Swift program is fixed and only stdin receives the JSON request', asyn
     return child
   })
   assert.equal(await appleAvailable(signal), true)
-  assert.equal(await polishApple(text, instructions, signal), '测试中文。')
+  assert.equal(await polishApple(original, instructions, signal), output)
   assert.equal(await polishApple(text, instructions, signal), '')
   assert.equal(await appleAvailable(signal), false)
-  for (let i = 0; i < 3; i++) assert.equal(await polishApple(text, instructions, signal), '')
+  for (let i = 0; i < 4; i++) assert.equal(await polishApple(text, instructions, signal), '')
   assert.equal(inputs[0], '')
-  assert.deepEqual(JSON.parse(inputs[1]), { text, instructions })
+  assert.deepEqual(JSON.parse(inputs[1]), { text: original, instructions })
   for (const command of commands) assert.deepEqual(command, commands[0])
   assert.equal(commands[0].file, '/usr/bin/swift')
+  assert.doesNotMatch(commands[0].args.at(-1)!, /maximumResponseTokens/)
   assert.deepEqual(commands[0].stdio, ['pipe', 'pipe', 'ignore'])
   const serialized = JSON.stringify(commands[0])
   assert.ok(!serialized.includes('合成测试') && !serialized.includes(instructions))

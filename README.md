@@ -2,7 +2,7 @@
 
 [简体中文](README.zh.md)
 
-Refine an unsent draft from any input source and apply personal or workspace spellings.
+Refine each new Qwen transcript automatically or review an unsent draft from any source by hand.
 Manual refinement works without a voice engine, microphone or model.
 
 ## Refine a draft
@@ -41,31 +41,40 @@ Model refinement also requires a Qwen build that supports asynchronous processin
 
 In **Plugins → Dictation refine → After Qwen transcription**, choose a mode and click **Apply**.
 The saved profile setting affects only new Qwen transcripts before insertion.
-Automatic edits have no preview or undo.
+Automatic processing happens before insertion.
+You cannot undo just the refinement to recover the original.
 You can still review drafts from SenseVoice, cloud recognition, typing or paste manually.
 
 | Mode | What happens |
 | --- | --- |
 | **Raw** | Keeps the original transcript. This is the default for new profiles. |
 | **Rules** | Runs the selected rules locally. An existing enabled cleanup switch maps to this mode. |
-| **Apple** | Runs the rules, then uses the system model on the DSH host. Requires macOS 26 or later, Swift with Foundation Models and an available model supporting Simplified Chinese. |
-| **DSH** | Runs the rules, then sends eligible transcript text to the provider and model you choose. Network access and charges may apply. |
+| **Apple** | Edits the original with the system model on the DSH host. Requires macOS 26 or later, Swift with Foundation Models and an available model supporting Simplified Chinese. |
+| **DSH** | Sends the complete transcript to the provider and model you approve. Network access and charges may apply. |
 
 Chinese hesitations, repeated openings and spaced English initials are enabled by default in **Basic rules**.
 Opening fillers and spacing between Chinese and English are optional.
-Disabled rules do not constrain the model.
-When enabled, the spacing rule also runs on model output.
+Rules apply only in **Rules** mode and when selected as the fallback.
 
-Both model modes handle ordinary Chinese up to 512 UTF-16 code units.
-Protected text, such as detected commands, dates or denials, receives rules only.
+Both model modes receive the original, including commands, numbers, dates and negations.
+Review the draft before sending.
+With a compatible Qwen build and the native voice control, a warning icon may appear beside Send.
+Hover, focus or tap it to compare changes such as “do not submit → do submit”.
+You can type or send immediately. The notice clears when the draft changes.
+It can miss or misinterpret changes.
+If either text exceeds 4096 UTF-16 code units, refinement still works but no notice appears.
+
 For **DSH**, choose a provider, then a model from its list.
 Loading the list may require network access.
 Confirm consent when selecting this mode or changing provider or model.
-The plugin sends the current transcript after rules, without audio, chat history or glossary entries.
+If you previously approved sending filtered text, processing defaults to **Raw** until you approve the new scope.
+In every workspace in this profile the provider receives the full original transcript and editing instructions.
+The text may contain sensitive information.
+The plugin excludes audio, existing drafts, chat history and glossary entries.
 Use **Raw**, **Rules** or **Apple** to keep transcript processing on the DSH host.
 
 Set **Maximum wait** to 500–15000 milliseconds (default 3000).
-If the model times out, fails or returns an edit that fails checks, **Fallback** selects **Raw** or **Rules** (default).
+If the model times out, fails or returns blank text, **Fallback** selects **Raw** or **Rules** (default).
 Click **Refresh** beside **Last result** to check what happened.
 Disabling this plugin leaves the recognizer and its models available.
 

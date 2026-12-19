@@ -17,7 +17,7 @@ if #available(macOS 26.0, *) {
     do {
         let request = try JSONDecoder().decode(Request.self, from: input)
         let session = LanguageModelSession(model: model, instructions: request.instructions)
-        let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: 512)
+        let options = GenerationOptions(sampling: .greedy)
         let response = try await session.respond(to: request.text, options: options)
         FileHandle.standardOutput.write(try JSONEncoder().encode(response.content))
     } catch { exit(1) }
@@ -69,5 +69,5 @@ export async function polishApple(text: string, instructions: string, signal: Ab
   signal.throwIfAborted()
   if (!text.trim() || !instructions.trim()) return ''
   const response = await run(JSON.stringify({ text, instructions }), signal)
-  return typeof response === 'string' ? response.trim() : ''
+  return typeof response === 'string' && response.trim() ? response : ''
 }

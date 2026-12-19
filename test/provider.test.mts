@@ -79,14 +79,15 @@ test('refuses changed routes and unavailable models at preparation time', async 
 })
 
 test('sends only one request-only input and returns completed text without reasoning or duplicate deltas', async () => {
+  const edited = '  先看看语音输入。'.repeat(80)
   const { polish, requests, signal } = fixture([
     { type: 'reasoning-delta', index: 0, text: 'private' },
     { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'private' } },
     { type: 'block-start', index: 1, blockType: 'text' }, delta,
-    { type: 'block-end', index: 1, block: { type: 'text', text: 'edited' } },
-    { type: 'text-delta', index: 2, text: ' text' }, stop,
+    { type: 'block-end', index: 1, block: { type: 'text', text: edited } },
+    { type: 'text-delta', index: 2, text: ' 再决定。\n' }, stop,
   ])
-  assert.equal(await polish(), 'edited text')
+  assert.equal(await polish(), edited + ' 再决定。\n')
   assert.deepEqual(requests, [{ ...route, reasoningEffort: 'off', maxTokens: 512, signal,
     purpose: 'dictation-refine', system: instructions,
     messages: [{ role: 'user', content: [{ type: 'text', text: transcript }] }],

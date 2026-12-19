@@ -3,7 +3,7 @@ import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KnobRow, KnobsPanel, KNOBS_INPUT_GROUP_CLASS, KNOBS_PREVIEW_CLASS } from '@miorin/dsh-plugin-knobs-ui'
 import { createGlossaryPanel } from '../lib/glossary-panel.js'
 import type { Preferences, SettingsSnapshot } from '../lib/preferences.js'
-import { choices, modes, needsConsent, pendingPreferences, rules, saveRequest, snapshot, unavailable, validTimeout,
+import { choices, modes, needsConsent, pendingPreferences, rulePanel, rules, saveRequest, snapshot, unavailable, validTimeout,
   type Catalog, type Choice } from '../lib/settings-state.js'
 
 export type UI = typeof import('@deepseek-ai/dsh-client-ui-primitives')
@@ -27,8 +27,7 @@ const styles = `
 }
 `
 const lastLabel = {
-  rules: 'lastRules', polished: 'lastPolished', protected: 'lastProtected', timeout: 'lastTimeout',
-  failed: 'lastFailed', rejected: 'lastRejected', unchanged: 'lastUnchanged',
+  rules: 'lastRules', polished: 'lastPolished', timeout: 'lastTimeout', failed: 'lastFailed', unchanged: 'lastUnchanged',
 } as const
 
 function useModels(provider: string, saved: SettingsSnapshot | undefined) {
@@ -122,6 +121,7 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
     const original = saved.preferences
     const dirty = JSON.stringify(pendingPreferences(original, draft)) !== JSON.stringify(original)
     const modelMode = draft.mode === 'apple' || draft.mode === 'provider'
+    const ruleHeading = rulePanel(draft)
     const edit = (patch: Partial<Preferences>) => {
       if (locked) return
       if ('provider' in patch || 'model' in patch || 'mode' in patch) setConsent(false)
@@ -153,20 +153,13 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
             onChange={selectMode} disabled={locked} />} />
         <KnobRow title={t('last')} description={<span role="status">{t(result ? lastLabel[result] : 'noLast')}</span>}
           indicator={<StateDot state={busy ? 'ongoing' : !result || result === 'unchanged' ? 'idle'
-            : result === 'failed' || result === 'rejected' || result === 'timeout' ? 'warning' : 'done'} />}
+            : result === 'failed' || result === 'timeout' ? 'warning' : 'done'} />}
           control={!dirty ? reload(t('refresh')) : undefined} />
       </KnobsPanel>
       <div className="dr-settings" id={`${id}-${draft.mode}-panel`} role="tabpanel" aria-labelledby={`${id}-${draft.mode}`}>
-        {draft.mode !== 'raw' ? <KnobsPanel scope={scope} heading={t('basic')} keepHeadingInAggregate>
-          {rules.map(key => {
-            const change = (value: boolean) => edit({ rules: { ...draft.rules, [key]: value } })
-            const example = t(({ pauses: 'pauseHint', repeats: 'repeatHint', initials: 'initialHint',
-              spacing: 'spacingHint', fillers: 'fillerHint' } as const)[key])
-            return <KnobRow key={key} className="dr-rule" title={t(key)} description={example} descriptionId={`${id}-${key}`}
-              onTitleClick={!locked ? () => change(!draft.rules[key]) : undefined}
-              control={<Switch label={t(key)} checked={draft.rules[key]} disabled={locked} describedBy={`${id}-${key}`} onChange={change} />} />
-          })}
-        </KnobsPanel> : <KnobsPanel scope={scope}><p className={KNOBS_PREVIEW_CLASS}>{t('rawHint')}</p></KnobsPanel>}
+        {draft.mode === 'raw' && <KnobsPanel scope={scope}>
+          <p className={KNOBS_PREVIEW_CLASS}>{t(saved.renewConsent ? 'renewConsent' : 'rawHint')}</p>
+        </KnobsPanel>}
         {modelMode && <KnobsPanel scope={scope} heading={t('polish')} keepHeadingInAggregate>
           <p className={KNOBS_PREVIEW_CLASS}>{t('detail')}</p>
           {draft.mode === 'apple' ? <KnobRow title={t('appleModel')} description={t('appleHint')} /> : <>
@@ -190,6 +183,16 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
               onChange={fallback => edit({ fallback })} />} />
           {needsConsent(original, draft) && validModel && <Checkbox className="dr-consent" disabled={locked}
             checked={consent} onChange={setConsent} label={t('consent', { provider: draft.provider, model: draft.model })} />}
+        </KnobsPanel>}
+        {ruleHeading && <KnobsPanel scope={scope} heading={t(ruleHeading)} keepHeadingInAggregate>
+          {rules.map(key => {
+            const change = (value: boolean) => edit({ rules: { ...draft.rules, [key]: value } })
+            const example = t(({ pauses: 'pauseHint', repeats: 'repeatHint', initials: 'initialHint',
+              spacing: 'spacingHint', fillers: 'fillerHint' } as const)[key])
+            return <KnobRow key={key} className="dr-rule" title={t(key)} description={example} descriptionId={`${id}-${key}`}
+              onTitleClick={!locked ? () => change(!draft.rules[key]) : undefined}
+              control={<Switch label={t(key)} checked={draft.rules[key]} disabled={locked} describedBy={`${id}-${key}`} onChange={change} />} />
+          })}
         </KnobsPanel>}
       </div>
       <KnobsPanel scope={scope} feedback={state ? { text: t(state), tone: problem ? 'alert' : 'status' } : undefined}>

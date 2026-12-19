@@ -84,8 +84,8 @@ async function readText(stream: AsyncIterable<StreamChunk>, signal: AbortSignal)
         throw new Error('Unexpected model output')
     }
   }
-  const text = [...blocks.values()].join('').trim()
-  if (!stopped || open.size || !text) throw new Error('Incomplete model output')
+  const text = [...blocks.values()].join('')
+  if (!stopped || open.size || !text.trim()) throw new Error('Incomplete model output')
   return text
 }
 

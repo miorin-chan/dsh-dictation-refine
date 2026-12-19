@@ -3,12 +3,18 @@ Compara los textos, elige los cambios y pulsa **Aplicar al borrador**.
 Puedes deshacerlos antes de seguir editando.
 
 Puedes refinar borradores de cualquier origen. El glosario solo se usa en la vista previa manual.
-Las correcciones de fechas y negaciones en chino requieren confirmación.
+En la revisión manual, confirma cada corrección de fechas o negaciones en chino.
 El complemento no envía mensajes.
 
-En esta versión local, elige **Original** o **Reglas** y pulsa **Aplicar**.
-Los cambios automáticos solo afectan a las nuevas transcripciones de Qwen y no se pueden deshacer.
-Si Qwen admite el procesamiento asíncrono, puedes revisar el chino con el modelo local de **Apple** o con **DSH**.
-DSH requiere tu consentimiento para enviar el texto al proveedor y modelo elegidos.
-El audio permanece en el dispositivo.
-Puede requerir conexión y generar costes.
+Para nuevas transcripciones de Qwen, elige **Original** o **Reglas** y pulsa **Aplicar**.
+Con el procesamiento asíncrono,
+el modelo local de **Apple** o **DSH** puede revisar directamente la transcripción original completa.
+Los cambios automáticos no requieren confirmación individual.
+Puedes deshacer toda la inserción, pero no restaurar por separado el texto original.
+Si aparece un icono de aviso junto a Enviar, pasa el cursor sobre él o tócalo para ver los cambios.
+También puedes ignorarlo.
+
+Cargar la lista de modelos puede requerir conexión. Con tu autorización,
+**DSH** envía automáticamente cada transcripción completa al proveedor elegido antes de insertarla en el borrador.
+El texto puede contener datos sensibles. El audio permanece en el dispositivo.
+La revisión puede requerir conexión y generar costes.

@@ -3,12 +3,16 @@ Compare the proposed changes with the original, select the edits you want and ch
 You can undo before editing again.
 
 Review drafts from any source. The glossary applies only to manual previews.
-Try “周三，不对，周五。” to refine a change of date.
-Corrections to dates and negations need your confirmation.
+In manual review, confirm changes to dates and negations individually.
 The plugin never sends a message.
 
-In this local build, choose **Raw** or **Rules** and click **Apply** for new Qwen transcripts only.
-Automatic edits cannot be undone.
-Qwen builds with async support also allow Chinese refinement with an on-device **Apple** model or a **DSH** model.
-DSH requires consent to send transcript text to your chosen provider and model.
-Audio stays local. Network access and charges may apply.
+For new Qwen transcripts, choose **Raw** or **Rules** and click **Apply**.
+With async support, **Apple** (on device) or **DSH** can refine the full original transcript directly.
+Automatic edits need no individual confirmation.
+You can undo the entire insertion but cannot restore just the original transcript.
+If a warning icon appears next to Send, hover over it or tap it to see changes, or ignore it.
+
+Loading the model list may use the network. With your consent, **DSH** automatically sends each full transcript
+to your chosen provider before inserting it into the draft.
+Text may contain sensitive data. Audio stays local.
+Refinement may use the network and incur charges.

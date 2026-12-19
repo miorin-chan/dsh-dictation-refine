@@ -8,17 +8,19 @@ import { appleAvailable, polishApple } from '../lib/apple.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
 import { defaults, isPreferences, type Preferences, type SettingsSnapshot } from '../lib/preferences.js'
 import { polish } from '../lib/polish.js'
+import { advisory } from '../lib/advisory.js'
 
 type Transform = (text: string) => string | Promise<string>
+type Advise = (items: ReturnType<typeof advisory>) => void
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    'miorin/speech/transform'(signal?: AbortSignal): Transform | undefined
+    'miorin/speech/transform'(signal?: AbortSignal, advise?: Advise): Transform | undefined
     'miorin/speech/async'(): boolean | undefined
   }
 }
 
 type Preference = { enabled: boolean }
-type RecordValue = Preference & { preferences?: Preferences; revision?: number }
+type RecordValue = Preference & { preferences?: Preferences; revision?: number; consent?: 'full-transcript' }
 type Operation = { action: 'list' } | ({ action: 'set' } & Preference)
 class Conflict extends Error {}
 class Invalid extends Error {}
@@ -45,7 +47,8 @@ const valueSchema = {
         !('revision' in value) || typeof value.revision !== 'number' || !Number.isSafeInteger(value.revision) || value.revision < 1) {
       throw new TypeError('Invalid dictation settings')
     }
-    return { enabled: value.enabled, preferences: value.preferences, revision: value.revision }
+    return { enabled: value.enabled, preferences: value.preferences, revision: value.revision,
+      ...('consent' in value && value.consent === 'full-transcript' && { consent: value.consent }) }
   },
   safeParse(value: unknown) {
     try { return { success: true, data: this.parse(value) } }
@@ -94,7 +97,11 @@ async function openAutomatic(ctx: Context) {
 
   function choice() {
     const saved = current()
-    return { preferences: saved.preferences ?? defaults(saved.enabled), revision: saved.revision ?? 0 }
+    const preferences = saved.preferences ?? defaults(saved.enabled)
+    // Earlier consent covered only filtered, rule-edited text. Keep the target available for re-selection.
+    const effective = preferences.mode === 'provider' && saved.consent !== 'full-transcript'
+      ? { ...preferences, mode: 'raw' as const } : preferences
+    return { preferences: effective, revision: saved.revision ?? 0, ...(effective !== preferences && { renewConsent: true }) }
   }
 
   async function save(next: Preferences, expected: number, signal: AbortSignal) {
@@ -104,7 +111,8 @@ async function openAutomatic(ctx: Context) {
       if (migration) await migration
       signal.throwIfAborted()
       if (closed || choice().revision !== expected) throw new Conflict()
-      await choices.put(key, { enabled: next.mode !== 'raw', preferences: next, revision: expected + 1 })
+      await choices.put(key, { enabled: next.mode !== 'raw', preferences: next, revision: expected + 1,
+        ...(next.mode === 'provider' && { consent: 'full-transcript' as const }) })
       changes.abort()
       changes = new AbortController()
       last = undefined
@@ -112,7 +120,7 @@ async function openAutomatic(ctx: Context) {
   }
 
   return {
-    capture(caller?: AbortSignal): Transform | undefined {
+    capture(caller?: AbortSignal, advise?: Advise): Transform | undefined {
       const { preferences: prefs } = choice()
       if (closed || prefs.mode === 'raw') return
       const signal = caller ? AbortSignal.any([caller, changes.signal]) : changes.signal
@@ -124,8 +132,19 @@ async function openAutomatic(ctx: Context) {
           report(prefs.mode === 'rules' ? result === text ? 'unchanged' : 'rules' : 'failed')
           return prefs.mode !== 'rules' && prefs.fallback === 'raw' ? text : result
         }
+        let edited = false
         return polish(text, prefs, prefs.mode === 'apple' ? polishApple :
-          (input, instructions, stop) => polishProvider(ctx, prefs.provider, prefs.model, input, instructions, stop), signal, report)
+          (input, instructions, stop) => polishProvider(ctx, prefs.provider, prefs.model, input, instructions, stop), signal,
+          status => { edited = status === 'polished'; report(status) }).then(result => {
+          if (signal.aborted) return text
+          if (edited && advise) {
+            try {
+              const items = advisory(text, result)
+              if (items.length) advise(items)
+            } catch { /* Optional hints must never discard a completed edit. */ }
+          }
+          return result
+        })
       }
     },
     async run(input: Operation, signal: AbortSignal): Promise<Preference> {
@@ -136,7 +155,7 @@ async function openAutomatic(ctx: Context) {
         const mode = input.enabled ? preferences.mode === 'raw' ? 'rules' : preferences.mode : 'raw'
         await save({ ...preferences, mode }, revision, signal)
       }
-      return { enabled: current().enabled }
+      return { enabled: choice().preferences.mode !== 'raw' }
     },
     status() {
       const { preferences: { mode, rules } } = choice()
@@ -156,7 +175,7 @@ async function openAutomatic(ctx: Context) {
         if (next.mode === 'apple' && (!supported || !apple)) throw new Invalid()
         if (next.mode === 'provider') {
           const changed = prev.mode !== 'provider' || prev.provider !== next.provider || prev.model !== next.model
-          if (!supported || (changed && body.consent !== true)) throw new Invalid()
+          if (!supported || (changed && body.consent !== 'full-transcript')) throw new Invalid()
           const models = await listModels(ctx, next.provider, signal)
           if (!models.some(m => m.id === next.model)) throw new Invalid()
         }
@@ -229,7 +248,7 @@ export function registerAutomatic(ctx: Context) {
     return service.run(input, signal)
   }
   ctx.effect(() => async () => { await ready; await service?.close() })
-  ctx.on('miorin/speech/transform', signal => service?.capture(signal))
+  ctx.on('miorin/speech/transform', (signal, advise) => service?.capture(signal, advise))
   ctx.inject(['connection'], child => {
     child.effect(() => child.connection.fetch.register(route(run)))
     for (const page of ['settings', 'models'] as const) {
