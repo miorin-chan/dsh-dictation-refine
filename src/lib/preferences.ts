@@ -3,12 +3,13 @@ import type { RuleOptions } from './cleanup.js'
 export interface Preferences {
   mode: 'raw' | 'rules' | 'apple' | 'provider'
   rules: RuleOptions
+  autoPolish: boolean
   timeoutMs: number
   provider: string
   model: string
 }
 
-export const results = ['rules', 'polished', 'timeout', 'failed', 'unchanged'] as const
+export const results = ['rules', 'polished', 'timeout', 'failed', 'unchanged', 'manual'] as const
 
 export interface SettingsSnapshot {
   preferences: Preferences
@@ -25,7 +26,7 @@ export function defaults(enabled: boolean): Preferences {
   return {
     mode: enabled ? 'rules' : 'raw',
     rules: { pauses: true, repeats: true, initials: true, spacing: false, fillers: false },
-    timeoutMs: 3000, provider: '', model: '',
+    autoPolish: true, timeoutMs: 3000, provider: '', model: '',
   }
 }
 
@@ -35,19 +36,32 @@ function identifier(value: unknown): value is string {
 
 export function isPreferences(value: unknown): value is Preferences {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-  const { mode, rules, timeoutMs, provider, model } = value as Partial<Preferences>
+  const { mode, rules, autoPolish, timeoutMs, provider, model } = value as Partial<Preferences>
   return (mode === 'raw' || mode === 'rules' || mode === 'apple' || mode === 'provider')
     && identifier(provider) && identifier(model) && (mode !== 'provider' || !!(provider && model))
     && typeof timeoutMs === 'number' && Number.isInteger(timeoutMs) && timeoutMs >= 500 && timeoutMs <= 15000
     && !!rules && typeof rules === 'object' && !Array.isArray(rules) && Object.keys(rules).length === 5
     && [rules.pauses, rules.repeats, rules.initials, rules.spacing, rules.fillers].every(v => typeof v === 'boolean')
-    && Object.keys(value).length === 5
+    && typeof autoPolish === 'boolean' && Object.keys(value).length === 6
 }
 
-// Accept the retired option only when reading a previously saved profile.
+// Earlier profiles always ran the selected model automatically, with or without a fallback setting.
 export function parseStoredPreferences(value: unknown): Preferences | undefined {
   if (isPreferences(value)) return value
-  if (!value || typeof value !== 'object' || Array.isArray(value) || !('fallback' in value)) return
-  const { fallback, ...preferences } = value
-  if ((fallback === 'rules' || fallback === 'raw') && isPreferences(preferences)) return preferences
+  if (!value || typeof value !== 'object' || Array.isArray(value) || 'autoPolish' in value) return
+  const { fallback, ...previous } = value as Record<string, unknown>
+  if ('fallback' in value && fallback !== 'rules' && fallback !== 'raw') return
+  const preferences = { ...previous, autoPolish: true }
+  if (isPreferences(preferences)) return preferences
+}
+
+export function needsConsent(saved: Preferences, next: Preferences) {
+  return next.mode === 'provider' && (saved.mode !== 'provider' || next.provider !== saved.provider
+    || next.model !== saved.model || (next.autoPolish && !saved.autoPolish))
+}
+
+// Allow switching off automatic calls even when the saved model or its catalog is offline.
+export function disablesAutoPolish(saved: Preferences, next: Preferences) {
+  return (saved.mode === 'provider' || saved.mode === 'apple') && next.mode === saved.mode
+    && saved.autoPolish && !next.autoPolish && saved.provider === next.provider && saved.model === next.model
 }

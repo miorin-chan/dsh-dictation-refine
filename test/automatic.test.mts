@@ -207,7 +207,7 @@ test('the owner must confirm each new route and stale saves cannot re-enable a p
   assert.equal(await capture()(text), '我想看看语音识别。')
   assert.equal((await call()).last, 'polished')
   assert.deepEqual(await f.tool({ action: 'list' }), {
-    enabled: true, mode: 'provider', rules: preferences.rules, asyncSupported: true, last: 'polished',
+    enabled: true, mode: 'provider', autoPolish: true, rules: preferences.rules, asyncSupported: true, last: 'polished',
   })
   const instruction = '然后，然后先别提交，等我确认'
   const notices: unknown[] = []
@@ -226,6 +226,43 @@ test('the owner must confirm each new route and stale saves cannot re-enable a p
   await f.run({ action: 'set', enabled: true })
   assert.equal((await call()).preferences.mode, 'rules')
   assert.deepEqual(inputs, [text, instruction, instruction, instruction])
+})
+
+test('the owner can stop automatic sends offline without authorizing a different model', async t => {
+  t.mock.method(os, 'platform', () => 'linux')
+  const f = await fixture(t)
+  const preferences = { ...defaults(true), mode: 'provider', provider: 'offline', model: 'edit' }
+  f.records.set('automatic', { enabled: true, preferences, revision: 3, consent: 'full-transcript' })
+  const route = f.routes.get('/api/dictation-refine/settings')!
+  const save = (next: unknown) => route.fetch(new Request('http://localhost' + route.path, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ revision: 3, preferences: next }),
+  }))
+  const manual = { ...preferences, autoPolish: false }
+  assert.equal((await save({ ...manual, model: 'other' })).status, 400)
+  assert.equal((await save({ ...manual, autoPolish: 'false' })).status, 400)
+  assert.equal(f.writes(), 0)
+  assert.equal((await save(manual)).status, 200)
+  assert.deepEqual(f.records.get('automatic'), { enabled: true, preferences: manual, revision: 4, consent: 'full-transcript' })
+})
+
+test('manual mode defers either model without cleaning text or reporting a failure', async t => {
+  const f = await fixture(t)
+  f.ctx.on('miorin/speech/async', () => true)
+  for (const mode of ['apple', 'provider']) {
+    const preferences = { ...defaults(true), mode, autoPolish: false, provider: 'local', model: 'edit' }
+    f.records.set('automatic', { enabled: true, preferences, revision: 4, consent: 'full-transcript' })
+    const tickets: string[] = []
+    const transform = f.ctx.bail('miorin/speech/transform', t.signal, undefined, ticket => tickets.push(ticket))!
+    assert.equal(transform(raw), raw)
+    assert.match(tickets[0], /^[a-f0-9]{64}$/)
+    assert.equal(transform('   '), '   ')
+    assert.equal(tickets.length, 1)
+    assert.equal(f.ctx.bail('miorin/speech/transform', t.signal)!(raw), raw)
+    assert.deepEqual(await f.tool({ action: 'list' }), {
+      enabled: true, mode, autoPolish: false, rules: preferences.rules, asyncSupported: true, last: 'manual',
+    })
+  }
+  assert.equal(f.writes(), 0)
 })
 
 test('model editing receives the whole transcript and keeps completed output independent of rule settings', async t => {

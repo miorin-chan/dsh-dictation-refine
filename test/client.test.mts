@@ -4,7 +4,8 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import type { SettingsSnapshot } from '../src/lib/preferences.js'
-import { choices, needsConsent, pendingPreferences, rulePanel, saveRequest, snapshot, unavailable } from '../lib/settings-state.js'
+import { needsConsent } from '../lib/preferences.js'
+import { choices, pendingPreferences, rulePanel, saveRequest, snapshot, unavailable } from '../lib/settings-state.js'
 
 const primitives = '@deepseek-ai/dsh-client-ui-primitives'
 const require = createRequire(import.meta.url)
@@ -214,7 +215,8 @@ test('every language has matching keys, placeholders and working entry points in
       if (namespace === ns) {
         for (const key of ['cleanup', 'detail', 'support', 'glossManage', 'cancel', 'remove', 'loading', 'manualHint',
           'raw', 'rules', 'apple', 'provider', 'privacy', 'consent', 'renewConsent', 'conflict', 'last', 'refresh', 'restartRequired',
-          'lastPolished', 'lastUnchanged', 'lastFailed', 'lastTimeout', 'lastRules']) {
+          'lastPolished', 'lastUnchanged', 'lastFailed', 'lastTimeout', 'lastRules', 'lastManual',
+          'autoPolish', 'manualDetail', 'autoLabel', 'manualLabel', 'manualConsent']) {
           assert.ok(translation[key], key)
         }
         assert.doesNotMatch(translation.detail, /512/)
@@ -228,8 +230,12 @@ test('every language has matching keys, placeholders and working entry points in
           assert.match(translation.consent, /完整/)
           assert.match(translation.detail, /听写/)
           assert.match(translation.detail, /原文/)
+          assert.equal(translation.autoPolish, '是否自动润色')
+          assert.match(translation.manualDetail, /听写/)
+          assert.match(translation.manualDetail, /原文/)
         }
         assert.deepEqual(placeholders(translation.consent), ['{model}', '{provider}'])
+        assert.deepEqual(placeholders(translation.manualConsent), ['{model}', '{provider}'])
         continue
       }
       const { meta } = JSON.parse(await read(`locale/${language}.json`))
@@ -244,11 +250,27 @@ test('every language has matching keys, placeholders and working entry points in
 
 const saved: SettingsSnapshot = {
   preferences: { mode: 'rules', rules: { pauses: true, repeats: true, initials: true, spacing: false, fillers: false },
-    timeoutMs: 3000, provider: '', model: '' },
+    autoPolish: true, timeoutMs: 3000, provider: '', model: '' },
   revision: 7, retrySupported: true, appleAvailable: true, asyncSupported: true, providers: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }],
 }
 const catalog = { provider: 'a', models: [{ id: 'x', name: 'X' }, { id: 'y', name: 'Y' }] }
 const target = { ...saved.preferences, mode: 'provider' as const, provider: 'a', model: 'x' }
+
+test('turning automatic refinement off keeps the selected model even offline, enabling it again needs consent', () => {
+  const manual = { ...target, autoPolish: false }
+  const offline = { ...saved, preferences: target, providers: [] }
+  assert.deepEqual(saveRequest(offline, manual, undefined, false), { preferences: manual, revision: 7 })
+  assert.equal(saveRequest(offline, { ...manual, model: 'other' }, undefined, false), undefined)
+  assert.equal(saveRequest(saved, manual, catalog, false), undefined)
+  const prior = { ...saved, preferences: manual }
+  assert.equal(saveRequest(prior, target, catalog, false), undefined)
+  assert.deepEqual(saveRequest(prior, target, catalog, true), { preferences: target, revision: 7, consent: 'full-transcript' })
+  const apple = { ...saved.preferences, mode: 'apple' as const, autoPolish: false }
+  assert.deepEqual(saveRequest(saved, apple, undefined, false), { preferences: apple, revision: 7 })
+  for (const mode of ['rules', 'raw'] as const) {
+    assert.equal(pendingPreferences(manual, { ...target, mode }).autoPolish, false)
+  }
+})
 
 test('provider consent is specific to a new mode, provider or model and is omitted for other edits', () => {
   const prior = { ...saved, preferences: target }
@@ -294,8 +316,15 @@ test('only stored settings can contain a recognized legacy fallback', async () =
   const { defaults, isPreferences, parseStoredPreferences } = await import('../lib/preferences.js')
   assert.deepEqual(defaults(true), saved.preferences)
   assert.deepEqual(parseStoredPreferences(target), target)
+  const { autoPolish, ...legacy } = target
+  assert.equal(autoPolish, true)
+  assert.deepEqual(parseStoredPreferences(legacy), target)
+  assert.equal(snapshot({ ...saved, preferences: legacy }), false)
+  for (const autoPolish of [null, undefined, 1, 'false']) {
+    assert.equal(parseStoredPreferences({ ...legacy, autoPolish }), undefined)
+  }
   for (const fallback of ['rules', 'raw']) {
-    const old = { ...target, fallback }
+    const old = { ...legacy, fallback }
     assert.deepEqual(parseStoredPreferences(old), target)
     assert.equal(isPreferences(old), false)
     assert.equal(snapshot({ ...saved, preferences: old }), false)
@@ -304,7 +333,7 @@ test('only stored settings can contain a recognized legacy fallback', async () =
     assert.equal(parseStoredPreferences({ ...old, model: '' }), undefined)
   }
   for (const fallback of [undefined, null, true, '', 'other']) {
-    assert.equal(parseStoredPreferences({ ...target, fallback }), undefined)
+    assert.equal(parseStoredPreferences({ ...legacy, fallback }), undefined)
   }
 })
 
@@ -335,7 +364,7 @@ test('an unavailable mode, a stale provider list or a missing model cannot autho
 })
 
 test('settings validate result codes, catalogs and whole milliseconds at both bounds', () => {
-  for (const last of ['rules', 'polished', 'unchanged', 'failed', 'timeout', undefined]) assert.ok(snapshot({ ...saved, last }))
+  for (const last of ['rules', 'polished', 'unchanged', 'failed', 'timeout', 'manual', undefined]) assert.ok(snapshot({ ...saved, last }))
   for (const patch of [{ last: 'invented' }, { last: 'rejected' }, { last: 'protected' },
     { revision: -1 }, { providers: [null] }, { preferences: null }, { renewConsent: 'false' },
     { preferences: { ...target, rules: {} } }, { preferences: { ...target, model: '' } }]) {

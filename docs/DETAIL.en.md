@@ -7,14 +7,15 @@ In manual review, confirm changes to dates and negations individually.
 The plugin never sends a message.
 
 For new Qwen transcripts, choose **Raw** or **Rules** and click **Apply**.
-With async support, **Apple** (on device) or **DSH** can refine the full original transcript directly.
-If automatic refinement fails, the original text stays in the draft.
-Use the button beside the microphone to retry.
-After either attempt succeeds, a warning appears only for changes worth checking.
+With async support, choosing **Apple** (on device) or **DSH** shows **Refine automatically**, on by default.
+Click **Apply** to save changes. When automatic refinement is off, the original goes straight into the draft.
+The model refines that dictation only when you press the button beside the microphone.
+If refinement fails, the original stays in the draft.
+Use the same button to retry. After refinement, a warning appears only for changes worth checking.
 Hover or tap to compare, or send right away.
 
-Loading the model list may use the network. With your consent, **DSH** automatically sends each full transcript
-to your chosen provider before inserting it into the draft.
-Retrying sends the same transcript to the approved model again.
+Each **DSH** refinement sends the full original transcript to the selected provider.
+With automatic refinement off, DSH sends the transcript only when you press the button.
+Turning it back on requires fresh consent. Loading the model list may use the network.
 Text may contain sensitive data. Audio stays local.
 Each attempt may use the network and incur charges.

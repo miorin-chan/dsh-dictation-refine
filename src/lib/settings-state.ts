@@ -1,4 +1,4 @@
-import { isPreferences, results, type Preferences, type SettingsSnapshot } from './preferences.js'
+import { disablesAutoPolish, isPreferences, needsConsent, results, type Preferences, type SettingsSnapshot } from './preferences.js'
 
 export type Choice = SettingsSnapshot['providers'][number]
 export type Catalog = { provider: string, models: Choice[] }
@@ -34,16 +34,13 @@ export function unavailable(s: SettingsSnapshot, mode: Preferences['mode']) {
   if (mode === 'provider' && !s.providers.length) return 'needsProvider'
 }
 
-export function needsConsent(saved: Preferences, next: Preferences) {
-  return next.mode === 'provider' && (saved.mode !== 'provider' || next.provider !== saved.provider || next.model !== saved.model)
-}
-
 // Switching tabs keeps draft edits, but applying a mode only saves visible settings.
 export function pendingPreferences(saved: Preferences, draft: Preferences): Preferences {
   const modelMode = draft.mode === 'apple' || draft.mode === 'provider'
   return {
     ...draft,
     rules: rulePanel(draft) ? draft.rules : saved.rules,
+    autoPolish: modelMode ? draft.autoPolish : saved.autoPolish,
     timeoutMs: modelMode ? draft.timeoutMs : saved.timeoutMs,
     provider: draft.mode === 'provider' ? draft.provider : saved.provider,
     model: draft.mode === 'provider' ? draft.model : saved.model,
@@ -52,7 +49,9 @@ export function pendingPreferences(saved: Preferences, draft: Preferences): Pref
 
 export function saveRequest(s: SettingsSnapshot, draft: Preferences, catalog: Catalog | undefined, consent: boolean) {
   const next = pendingPreferences(s.preferences, draft)
-  if (s.retrySupported !== true || !isPreferences(next) || unavailable(s, next.mode)) return
+  if (s.retrySupported !== true || !isPreferences(next)) return
+  if (disablesAutoPolish(s.preferences, next)) return { preferences: next, revision: s.revision }
+  if (unavailable(s, next.mode)) return
   if (next.mode === 'provider' && (!s.providers.some(item => item.id === next.provider)
     || catalog?.provider !== next.provider || !catalog.models.some(item => item.id === next.model))) return
   const confirm = needsConsent(s.preferences, next)

@@ -2,8 +2,9 @@
 
 [简体中文](README.zh.md)
 
-Refine each new Qwen transcript automatically or review an unsent draft from any source by hand.
-Manual refinement works without a voice engine, microphone or model.
+Refine each Qwen transcript automatically or on demand.
+You can also preview edits to an unsent draft from any source.
+Draft previews work without a voice engine, microphone or model.
 
 ## Refine a draft
 
@@ -41,8 +42,6 @@ Model refinement also requires a Qwen build that supports asynchronous processin
 
 In **Plugins → Dictation refine → After Qwen transcription**, choose a mode and click **Apply**.
 The profile setting applies to new Qwen transcripts.
-Automatic processing happens before insertion.
-You cannot undo just the refinement to recover the original.
 You can still review drafts from SenseVoice, cloud recognition, typing or paste manually.
 
 | Mode | What happens |
@@ -57,7 +56,15 @@ Opening fillers and spacing between Chinese and English are optional.
 These settings apply only in **Rules** mode.
 Manual preview remains independent.
 
-Both model modes receive the original, including commands, numbers, dates and negations.
+**Apple** and **DSH** share the **Refine automatically** switch.
+It starts on, including for existing model users.
+With it on, the model refines each transcript before insertion.
+You cannot undo just that automatic edit.
+Turn it off and click **Apply** to keep the selected model and insert the original immediately.
+The model runs only when you click the refinement button.
+The switch has no effect on **Raw** or **Rules**.
+
+Each model call uses the original, including commands, numbers, dates and negations.
 Set **Maximum wait** to 500–15000 milliseconds (default 3000).
 Click **Refresh** beside **Last result** to check what happened.
 
@@ -65,17 +72,17 @@ Click **Refresh** beside **Last result** to check what happened.
 
 With a compatible Qwen build and the native voice control, one spot beside the microphone serves two purposes.
 
-- If the model times out, fails or returns blank text, the original transcript goes into the draft unchanged.
-  A refinement button appears only after that insertion.
-  Click it to retry just that passage with the same model.
+- When automatic refinement is off or the model times out, fails or returns blank text,
+  a refinement button appears once the original transcript is in the draft.
+  Click it to refine just that passage with the selected model.
   Success replaces only that passage.
-  If the retry fails, you can try again.
-- After successful automatic refinement or a retry, a warning appears in that spot only
+  If the call fails, the original stays intact and you can try again.
+- After successful automatic or manual refinement, a warning appears in that spot only
   for specific changes worth checking.
   Hover, focus or tap it to compare wording such as “do not submit → do submit”.
   Otherwise the spot stays empty.
 
-You can edit or send immediately, even during a retry.
+You can edit or send immediately, even during manual refinement.
 Editing, sending or starting another recording clears the control and prevents late results from changing the draft.
 Review important details before sending as warnings can miss changes.
 If either text exceeds 4096 UTF-16 code units, refinement still works but no warning appears.
@@ -84,10 +91,13 @@ If either text exceeds 4096 UTF-16 code units, refinement still works but no war
 
 For **DSH**, choose a provider, then a model from its list.
 Loading the list may require network access.
-Confirm consent when selecting this mode or changing provider or model.
+Confirm consent when selecting this mode, changing provider or model, or turning automatic refinement back on.
+Turning it off with the same provider and model needs no new consent.
 If you previously approved sending filtered text, processing defaults to **Raw** until you approve the new scope.
-In every workspace in this profile the provider receives the full original transcript and editing instructions.
-Each retry sends that passage again and may incur another charge.
+This setting covers all workspaces in the profile.
+Automatic refinement sends each new transcript to the provider.
+With it off, only clicking the refinement button sends the transcript.
+Each call, including retries, sends the full passage and editing instructions and may incur a charge.
 The text may contain sensitive information.
 The plugin excludes audio, existing drafts, chat history and glossary entries.
 Use **Raw**, **Rules** or **Apple** to keep transcript processing on the DSH host.

@@ -160,6 +160,25 @@ test('desktop services keep the provider and the review plugin independent acros
   fail = false
   assert.deepEqual(await (await call(retry, body)).json(), { text: edited, dictationAdvisories: result.dictationAdvisories })
   assert.deepEqual(inputs, Array(4).fill(raw.text))
+  const current = await (await call(settings)).json()
+  const manual = { ...current.preferences, autoPolish: false }
+  const saved = await (await call(settings, { preferences: manual, revision: current.revision })).json()
+  assert.deepEqual(saved.preferences, manual)
+  assert.equal((await call(retry, body)).status, 409)
+  const direct = await ctx.get('speechController').transcribe({ audioBase64: wave.toString('base64'), providerId }, t.signal)
+  assert.deepEqual(direct, { ...raw, dictationRetry: direct.dictationRetry })
+  assert.match(direct.dictationRetry, /^[a-f0-9]{64}$/)
+  assert.equal(inputs.length, 4)
+  assert.equal((await (await call(settings)).json()).last, 'manual')
+  const once = { text: direct.text, ticket: direct.dictationRetry }
+  assert.deepEqual(await (await call(retry, once)).json(), { text: edited, dictationAdvisories: result.dictationAdvisories })
+  assert.deepEqual(inputs, Array(5).fill(raw.text))
+  const restore = { preferences: current.preferences, revision: saved.revision }
+  assert.equal((await call(settings, restore)).status, 400)
+  assert.equal((await call(settings, { ...restore, consent: 'full-transcript' })).status, 200)
+  assert.equal((await call(retry, once)).status, 409)
+  assert.equal((await transcribe()).text, edited)
+  assert.equal(inputs.length, 6)
   assert.equal((await call(preference, { action: 'set', enabled: false })).status, 200)
   assert.equal((await call(retry, body)).status, 409)
   assert.deepEqual(await transcribe(), raw)
@@ -180,7 +199,9 @@ test('desktop services keep the provider and the review plugin independent acros
     tables: { choices: { valueSchema: { parse: (row: unknown) => row } } } })
   const previous = { ...preferences, mode: 'provider', provider: 'fixture', model: 'edit',
     rules: { ...preferences.rules, fillers: true, spacing: true } }
-  await old.table('choices').put('automatic', { enabled: true, preferences: { ...previous, fallback: 'rules' },
+  const { autoPolish, ...legacy } = previous
+  assert.equal(autoPolish, true)
+  await old.table('choices').put('automatic', { enabled: true, preferences: { ...legacy, fallback: 'rules' },
     revision: 9, consent: 'full-transcript' })
   await old.close()
   const upgraded = await ctx.plugin(review)

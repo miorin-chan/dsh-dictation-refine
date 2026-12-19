@@ -7,15 +7,17 @@ Na revisão manual, confirme cada correção de data ou negação em chinês.
 O plugin não envia mensagens.
 
 Para novas transcrições do Qwen, escolha **Original** ou **Regras** e clique em **Aplicar**.
-Com o processamento assíncrono,
-o modelo local da **Apple** ou o **DSH** pode revisar diretamente a transcrição original completa.
-Se a revisão automática falhar, o original é mantido.
-Use o botão ao lado do microfone para tentar de novo.
-Após uma revisão bem-sucedida, inclusive na nova tentativa, só aparecem avisos sobre mudanças que merecem atenção.
+Com o processamento assíncrono, ao escolher **Apple** (local) ou **DSH**, aparece a opção **Revisar automaticamente**.
+Ela vem ativada por padrão. Clique em **Aplicar** para salvar as alterações.
+Se você desativá-la, o original será inserido diretamente.
+O modelo só revisará esse ditado quando você pressionar o botão ao lado do microfone.
+Se a revisão falhar, o original é mantido. Use o mesmo botão para tentar de novo.
+Após a revisão, só aparecem avisos sobre mudanças que merecem atenção.
 Passe o cursor sobre o ícone ou toque nele para comparar, ou envie diretamente.
 
-Carregar a lista de modelos pode exigir acesso à rede. Com a sua autorização,
-o **DSH** envia automaticamente cada transcrição completa ao provedor escolhido antes de inseri-la no rascunho.
-Tentar de novo reenvia o mesmo texto ao modelo autorizado.
+Carregar a lista de modelos pode exigir acesso à rede.
+A cada revisão, o **DSH** envia a transcrição original completa ao provedor escolhido.
+Desativar a revisão automática interrompe os envios automáticos.
+Para reativá-la, você precisa autorizar de novo.
 O texto pode conter dados sensíveis. O áudio fica no dispositivo.
 Cada tentativa pode exigir acesso à rede e gerar cobranças.

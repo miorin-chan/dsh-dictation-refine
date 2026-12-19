@@ -8,17 +8,18 @@ Bei der manuellen Prüfung bestätigst du Änderungen an chinesischen Datumsanga
 Das Plugin sendet keine Nachrichten.
 
 Wähle für neue Qwen-Transkripte **Original** oder **Regeln** und klicke auf **Übernehmen**.
-Bei asynchroner Verarbeitung können **Apple** (lokal) oder **DSH** das vollständige
-Originaltranskript direkt überarbeiten.
-Schlägt die automatische Überarbeitung fehl, bleibt das Original erhalten.
-Über die Taste neben dem Mikrofon kannst du es erneut versuchen.
+Bei asynchroner Verarbeitung erscheint unter **Apple** (lokal) und **DSH** der Schalter **Automatisch überarbeiten**.
+Er ist standardmäßig eingeschaltet. Speichere Änderungen mit **Übernehmen**.
+Schaltest du ihn aus, wird das Original direkt eingefügt.
+Erst wenn du die Taste neben dem Mikrofon drückst, überarbeitet das Modell dieses Diktat.
+Bei Fehlern bleibt das Original erhalten. Mit derselben Taste kannst du es erneut versuchen.
 Nach jedem erfolgreichen Versuch erscheint nur bei prüfenswerten Änderungen ein Warnsymbol.
 Tippe zum Vergleichen darauf oder fahre mit der Maus darüber.
 Du kannst auch sofort senden.
 
 Das Laden der Modellliste kann Netzwerkzugriff erfordern.
-Mit deiner Zustimmung sendet **DSH** vor dem Einfügen jedes vollständige Transkript
-automatisch an den gewählten Anbieter.
-Ein erneuter Versuch sendet denselben Text nochmals an das bestätigte Modell.
+Bei jeder Überarbeitung sendet **DSH** das vollständige Originaltranskript an den gewählten Anbieter.
+Schaltest du die Automatik aus, endet der automatische Versand.
+Beim erneuten Einschalten musst du wieder zustimmen.
 Der Text kann sensible Daten enthalten. Audio bleibt lokal.
 Jeder Versuch kann Netzwerkzugriff erfordern und Kosten verursachen.

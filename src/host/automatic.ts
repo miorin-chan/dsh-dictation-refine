@@ -7,7 +7,8 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { applyRules } from '../lib/cleanup.js'
 import { appleAvailable, polishApple } from '../lib/apple.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
-import { defaults, isPreferences, parseStoredPreferences, type Preferences, type SettingsSnapshot } from '../lib/preferences.js'
+import { defaults, disablesAutoPolish, isPreferences, needsConsent, parseStoredPreferences,
+  type Preferences, type SettingsSnapshot } from '../lib/preferences.js'
 import { polish } from '../lib/polish.js'
 import { advisory } from '../lib/advisory.js'
 
@@ -122,7 +123,7 @@ async function openAutomatic(ctx: Context) {
     } finally { editing-- }
   }
 
-  // Authenticate the failed transcript and settings revision without retaining any speech on the host.
+  // Authenticate a manual request without retaining any speech on the host.
   const secret = randomBytes(32)
   function ticketFor(text: string, revision: number) {
     return createHmac('sha256', secret).update(JSON.stringify([revision, text])).digest()
@@ -154,10 +155,18 @@ async function openAutomatic(ctx: Context) {
           return result
         }
         if (!caller || !asyncSupported()) { last = 'failed'; return text }
+        const offerManual = () => {
+          if (retry && text.trim()) retry(ticketFor(text, revision).toString('hex'))
+        }
+        if (!prefs.autoPolish) {
+          last = 'manual'
+          try { offerManual() } catch { /* An older engine may only accept text. */ }
+          return text
+        }
         return refine(text, prefs, signal).then(result => {
           if (signal.aborted) return text
           try {
-            if (!result && text.trim()) retry?.(ticketFor(text, revision).toString('hex'))
+            if (!result) offerManual()
             else if (result?.dictationAdvisories) advise?.(result.dictationAdvisories)
           } catch { /* Optional metadata must not discard a transcript. */ }
           return result?.text ?? text
@@ -188,8 +197,9 @@ async function openAutomatic(ctx: Context) {
       return { enabled: choice().preferences.mode !== 'raw' }
     },
     status() {
-      const { preferences: { mode, rules } } = choice()
-      return { enabled: mode !== 'raw', mode, rules, asyncSupported: asyncSupported(), last }
+      const { preferences: { mode, rules, autoPolish } } = choice()
+      return { enabled: mode !== 'raw', mode, rules, ...((mode === 'apple' || mode === 'provider') && { autoPolish }),
+        asyncSupported: asyncSupported(), last }
     },
     async settings(request: Request): Promise<SettingsSnapshot> {
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(7500)])
@@ -202,10 +212,10 @@ async function openAutomatic(ctx: Context) {
         const next: Preferences = body.preferences
         const { preferences: prev, revision } = choice()
         if (body.revision !== revision) throw new Conflict()
-        if (next.mode === 'apple' && (!supported || !apple)) throw new Invalid()
-        if (next.mode === 'provider') {
-          const changed = prev.mode !== 'provider' || prev.provider !== next.provider || prev.model !== next.model
-          if (!supported || (changed && body.consent !== 'full-transcript')) throw new Invalid()
+        const disabling = disablesAutoPolish(prev, next)
+        if (!disabling && next.mode === 'apple' && (!supported || !apple)) throw new Invalid()
+        if (!disabling && next.mode === 'provider') {
+          if (!supported || (needsConsent(prev, next) && body.consent !== 'full-transcript')) throw new Invalid()
           const models = await listModels(ctx, next.provider, signal)
           if (!models.some(m => m.id === next.model)) throw new Invalid()
         }

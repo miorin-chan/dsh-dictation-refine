@@ -6,14 +6,14 @@ import type { UI } from './settings.js'
 
 const ns = 'dsh-dictation-refine-warning'
 const labels = {
-  zh: { title: '核对口述变化', before: '原文', after: '润色后', retry: '自动润色未完成，点按润色本次听写', busy: '正在润色本次听写…', failed: '已保留原文，点按再次润色' },
-  en: { title: 'Check dictation changes', before: 'Original', after: 'Refined', retry: 'Automatic refinement failed. Refine this dictation', busy: 'Refining dictation…', failed: 'Original kept. Try refining again' },
-  ja: { title: '音声入力の変更を確認', before: '元の文', after: '編集後', retry: '自動推敲に失敗しました。今回の音声入力を推敲する', busy: '推敲中…', failed: '原文を保持しました。もう一度推敲する' },
-  de: { title: 'Änderungen am Diktat prüfen', before: 'Original', after: 'Überarbeitet', retry: 'Automatische Überarbeitung fehlgeschlagen. Dieses Diktat überarbeiten', busy: 'Diktat wird überarbeitet…', failed: 'Original beibehalten. Erneut überarbeiten' },
-  es: { title: 'Revisar cambios del dictado', before: 'Original', after: 'Revisado', retry: 'Falló la revisión automática. Revisar este dictado', busy: 'Revisando el dictado…', failed: 'Se conservó el original. Volver a revisar' },
-  fr: { title: 'Vérifier les modifications de la dictée', before: 'Original', after: 'Révisé', retry: 'Échec de la révision automatique. Réviser cette dictée', busy: 'Révision en cours…', failed: 'Original conservé. Réessayer' },
-  pt: { title: 'Conferir alterações no ditado', before: 'Original', after: 'Revisado', retry: 'A revisão automática falhou. Revisar este ditado', busy: 'Revisando o ditado…', failed: 'Original mantido. Revisar novamente' },
-  ru: { title: 'Проверить изменения в диктовке', before: 'Исходный текст', after: 'После правки', retry: 'Автоправка не удалась. Исправить эту диктовку', busy: 'Правка диктовки…', failed: 'Исходный текст сохранён. Повторить правку' },
+  zh: { title: '核对口述变化', before: '原文', after: '润色后', retry: '润色本次听写', busy: '正在润色本次听写…', failed: '已保留原文，点按再次润色' },
+  en: { title: 'Check dictation changes', before: 'Original', after: 'Refined', retry: 'Refine this dictation', busy: 'Refining dictation…', failed: 'Original kept. Try refining again' },
+  ja: { title: '音声入力の変更を確認', before: '元の文', after: '編集後', retry: '今回の音声入力を推敲する', busy: '推敲中…', failed: '原文を保持しました。もう一度推敲する' },
+  de: { title: 'Änderungen am Diktat prüfen', before: 'Original', after: 'Überarbeitet', retry: 'Dieses Diktat überarbeiten', busy: 'Diktat wird überarbeitet…', failed: 'Original beibehalten. Erneut überarbeiten' },
+  es: { title: 'Revisar cambios del dictado', before: 'Original', after: 'Revisado', retry: 'Revisar este dictado', busy: 'Revisando el dictado…', failed: 'Se conservó el original. Volver a revisar' },
+  fr: { title: 'Vérifier les modifications de la dictée', before: 'Original', after: 'Révisé', retry: 'Réviser cette dictée', busy: 'Révision en cours…', failed: 'Original conservé. Réessayer' },
+  pt: { title: 'Conferir alterações no ditado', before: 'Original', after: 'Revisado', retry: 'Revisar este ditado', busy: 'Revisando o ditado…', failed: 'Original mantido. Revisar novamente' },
+  ru: { title: 'Проверить изменения в диктовке', before: 'Исходный текст', after: 'После правки', retry: 'Исправить эту диктовку', busy: 'Правка диктовки…', failed: 'Исходный текст сохранён. Повторить правку' },
 }
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { [ns]: keyof typeof labels.en }
