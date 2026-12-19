@@ -138,6 +138,10 @@ async function openAutomatic(ctx: Context) {
       }
       return { enabled: current().enabled }
     },
+    status() {
+      const { preferences: { mode, rules } } = choice()
+      return { enabled: mode !== 'raw', mode, rules, asyncSupported: asyncSupported(), last }
+    },
     async settings(request: Request): Promise<SettingsSnapshot> {
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(7500)])
       const update = request.method === 'POST'
@@ -190,7 +194,7 @@ function route(run: Run): ConnectionFetchRoute {
   }
 }
 
-function tool(ctx: Context, run: Run): ToolDefinition {
+function tool(ctx: Context, run: Run, status: () => unknown): ToolDefinition {
   return {
     name: 'dictation_cleanup',
     description: 'Check if automatic dictation processing is enabled. Turning it on from off selects local rules only. Select model processing explicitly in plugin settings. Changes require full access.',
@@ -207,7 +211,8 @@ function tool(ctx: Context, run: Run): ToolDefinition {
       if (input.action === 'set' && (!exec.agent || ctx.sandboxPolicy.resolve({ session: exec.agent.session }).mode !== 'danger-full-access')) {
         throw new Error('Change automatic cleanup on the Dictation refine plugin page.')
       }
-      return JSON.stringify(await run(input, exec.signal))
+      const result = await run(input, exec.signal)
+      return JSON.stringify(input.action === 'list' ? status() : result)
     },
   }
 }
@@ -252,6 +257,6 @@ export function registerAutomatic(ctx: Context) {
     }
   })
   ctx.inject(['tools', 'sandboxPolicy'], child => {
-    child.effect(() => child.tools.register(tool(child, run)))
+    child.effect(() => child.tools.register(tool(child, run, () => service?.status())))
   })
 }

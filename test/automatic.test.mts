@@ -95,7 +95,8 @@ test('automatic cleanup starts off, requires a boolean and shares a single setti
   assert.equal(f.capture()?.(raw), clean)
   const caution = '周三，不对，周五。先提交，不对，先别提交，等我确认。'
   assert.equal(f.capture()?.(caution), caution)
-  assert.deepEqual(await f.run({ action: 'set', enabled: false }), await f.tool({ action: 'list' }))
+  assert.deepEqual(await f.run({ action: 'set', enabled: false }), { enabled: false })
+  assert.deepEqual(await f.tool({ action: 'list' }), { enabled: false, mode: 'raw', rules: defaults(false).rules, asyncSupported: false })
   assert.equal(f.capture(), undefined)
 })
 
@@ -184,6 +185,9 @@ test('the owner must confirm each new route and stale saves cannot re-enable a p
   const text = '那个，我想看看语音识别。'
   assert.equal(await capture()(text), '我想看看语音识别。')
   assert.equal((await call()).last, 'polished')
+  assert.deepEqual(await f.tool({ action: 'list' }), {
+    enabled: true, mode: 'provider', rules: preferences.rules, asyncSupported: true, last: 'polished',
+  })
   assert.equal(await capture()('别提交。'), '别提交。')
   assert.equal((await call()).last, 'protected')
   const pending = capture()
