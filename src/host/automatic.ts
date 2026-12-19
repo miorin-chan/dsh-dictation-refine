@@ -7,10 +7,11 @@ import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { applyRules } from '../lib/cleanup.js'
 import { appleAvailable, isMacHost, polishApple } from '../lib/apple.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
-import { defaults, disablesAutoPolish, isPreferences, needsConsent, parseStoredPreferences,
+import { defaults, disablesAutoPolish, isPreferences, manualPreferences, needsConsent, parseStoredPreferences,
   type Preferences, type SettingsSnapshot } from '../lib/preferences.js'
 import { polish } from '../lib/polish.js'
 import { advisory } from '../lib/advisory.js'
+import { manualOnly, speechRoute } from './speech.js'
 
 type Transform = (text: string) => string | Promise<string>
 type Advise = (items: ReturnType<typeof advisory>) => void
@@ -146,6 +147,16 @@ async function openAutomatic(ctx: Context) {
   }
 
   return {
+    captureManual() {
+      const { preferences, revision } = choice()
+      if (closed || editing || (preferences.mode !== 'apple' && preferences.mode !== 'provider')) return
+      const signal = changes.signal
+      return (text: string) => {
+        if (closed || editing || signal.aborted) return
+        last = 'manual'
+        return ticketFor(text, revision).toString('hex')
+      }
+    },
     capture(caller?: AbortSignal, advise?: Advise, retry?: Retry, refined?: () => void): Transform | undefined {
       const { preferences: prefs, revision } = choice()
       if (closed || prefs.mode === 'raw') return
@@ -161,7 +172,7 @@ async function openAutomatic(ctx: Context) {
         const offerManual = () => {
           if (retry && text.trim()) retry(ticketFor(text, revision).toString('hex'))
         }
-        if (!prefs.autoPolish) {
+        if (!prefs.autoPolish || manualOnly(ctx)) {
           last = 'manual'
           try { offerManual() } catch { /* An older engine may only accept text. */ }
           return text
@@ -184,7 +195,7 @@ async function openAutomatic(ctx: Context) {
       if (typeof body?.text !== 'string' || !body.text.trim() || typeof body.ticket !== 'string'
         || !/^[a-f0-9]{64}$/.test(body.ticket)) throw new Invalid()
       const { preferences: prefs, revision } = choice()
-      if (closed || editing || (prefs.mode !== 'apple' && prefs.mode !== 'provider') || !asyncSupported()
+      if (closed || editing || (prefs.mode !== 'apple' && prefs.mode !== 'provider')
         || !timingSafeEqual(ticketFor(body.text, revision), Buffer.from(body.ticket, 'hex'))) throw new Conflict()
       const signal = AbortSignal.any([request.signal, changes.signal])
       const result = await refine(body.text, prefs, signal)
@@ -204,8 +215,9 @@ async function openAutomatic(ctx: Context) {
     },
     status() {
       const { preferences: { mode, rules, autoPolish } } = choice()
-      return { enabled: mode !== 'raw', mode, rules, ...((mode === 'apple' || mode === 'provider') && { autoPolish }),
-        asyncSupported: asyncSupported(), last }
+      const manual = manualOnly(ctx)
+      return { enabled: mode !== 'raw', mode, rules, ...((mode === 'apple' || mode === 'provider') && { autoPolish: autoPolish && !manual }),
+        asyncSupported: manual || asyncSupported(), ...(manual && { manualOnly: true }), last }
     },
     async settings(request: Request): Promise<SettingsSnapshot> {
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(7500)])
@@ -213,11 +225,13 @@ async function openAutomatic(ctx: Context) {
       const body = update ? await request.json().catch(() => null) : undefined
       if (update && (!isPreferences(body?.preferences) || !Number.isSafeInteger(body.revision))) throw new Invalid()
       const apple = macHost && await appleAvailable(signal).catch(() => false)
-      const supported = asyncSupported()
+      const manual = manualOnly(ctx)
+      const supported = manual || asyncSupported()
       if (update) {
         const next: Preferences = body.preferences
         const { preferences: prev, revision } = choice()
         if (body.revision !== revision) throw new Conflict()
+        if (manual && (next.mode === 'rules' || next.autoPolish !== manualPreferences(prev, next).autoPolish)) throw new Invalid()
         const disabling = disablesAutoPolish(prev, next)
         if (!disabling && next.mode === 'apple' && (!supported || !apple)) throw new Invalid()
         if (!disabling && next.mode === 'provider') {
@@ -227,7 +241,8 @@ async function openAutomatic(ctx: Context) {
         }
         await save(next, revision, signal)
       }
-      return { ...choice(), retrySupported: true, macHost, appleAvailable: apple, asyncSupported: supported, providers: listProviders(ctx), last }
+      return { ...choice(), retrySupported: true, macHost, appleAvailable: apple, manualOnly: manual,
+        asyncSupported: supported, providers: listProviders(ctx), last }
     },
     migrate: current,
     async close() {
@@ -297,6 +312,7 @@ export function registerAutomatic(ctx: Context) {
   ctx.on('miorin/speech/transform', (signal, advise, retry, refined) => service?.capture(signal, advise, retry, refined))
   ctx.inject(['connection'], child => {
     child.effect(() => child.connection.fetch.register(route(run)))
+    child.effect(() => child.connection.fetch.register(speechRoute(child, () => service?.captureManual())))
     for (const page of ['settings', 'models', 'retry'] as const) {
       child.effect(() => child.connection.fetch.register({
         path: `/api/dictation-refine/${page}`, methods: page === 'models' ? ['GET'] : page === 'retry' ? ['POST'] : ['GET', 'POST'], requestBody: 'buffered',

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Refinamento de ditado",
-    "description": "Refine rascunhos ditados e termos; o refinamento automático funciona só com o Qwen e o manual com qualquer rascunho.",
+    "description": "Confira rascunhos e termos. Use o botão ao lado do microfone para revisar um ditado. Só o Qwen aceita regras básicas e revisão automática.",
     "detail": "docs/DETAIL.pt.md"
   }
 }

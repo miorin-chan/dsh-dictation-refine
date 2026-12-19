@@ -2,7 +2,8 @@
 
 [简体中文](README.zh.md)
 
-Refine each Qwen transcript automatically or on demand.
+Refine a dictation on demand with Qwen, SenseVoice or cloud recognition.
+Qwen also supports automatic refinement.
 You can also preview edits to an unsent draft from any source.
 Draft previews work without a voice engine, microphone or model.
 
@@ -24,7 +25,7 @@ Reopen a stale preview after changing a draft or its terms.
 ## Glossary
 
 Open **Plugins → Dictation refine → Manual refinement → Glossary → Manage** to edit spellings and aliases.
-The glossary applies only to manual previews, independently of Qwen processing settings.
+The glossary applies only to manual previews, independently of dictation settings.
 Workspace terms take precedence over personal global entries, then the built-in dictionary.
 Disable an inherited entry or restore it later.
 The preview selects `github → GitHub` by default and leaves `给特哈布 → GitHub` unchecked.
@@ -33,23 +34,23 @@ Only an explicit dictionary update contacts the upstream sources.
 It sends no draft or personal terms.
 See the [third-party notices](THIRD-PARTY-NOTICES.md).
 
-## After Qwen transcription
+## After dictation
 
 The modes below require this local build.
 The npm release `0.1.0` has a single automatic cleanup switch.
 If you use the voice bundle, check which build of each plugin it loads.
-Model refinement also requires a Qwen build that supports asynchronous processing.
+If you use Qwen, model refinement requires a build that supports asynchronous processing.
 
-Choose a mode in **Plugins → Dictation refine → After Qwen transcription**.
+Choose a mode in **Plugins → Dictation refine → After dictation**.
 Selecting **Raw**, **Rules** or **Apple** saves immediately.
 Switches also save immediately unless DSH needs your consent.
 New dictations use the last saved settings until the change succeeds.
-You can still review drafts from SenseVoice, cloud recognition, typing or paste manually.
+You can still review typed and pasted drafts manually.
 
 | Mode | What happens |
 | --- | --- |
 | **Raw** | Keeps the original transcript. This is the default for new profiles. |
-| **Rules** | Runs the selected rules locally. An existing enabled cleanup switch maps to this mode. |
+| **Rules** | Runs the selected rules locally with Qwen. An existing enabled cleanup switch maps to this mode. |
 | **Apple** | Edits the original with the system model on the DSH host. Requires macOS 26 or later, Swift with Foundation Models and an available model supporting Simplified Chinese. |
 | **DSH** | Sends the complete transcript to the provider and model you approve. Network access and charges may apply. |
 
@@ -63,7 +64,7 @@ Opening fillers and spacing between Chinese and English are optional.
 These settings apply only in **Rules** mode.
 Manual preview remains independent.
 
-**Apple** and **DSH** share the **Refine automatically** switch.
+With Qwen, **Apple** and **DSH** share the **Refine automatically** switch.
 It starts on, including for existing model users.
 With it on, the model refines each transcript before insertion.
 Turn it off to keep the selected model and insert the original immediately.
@@ -77,7 +78,13 @@ Click **Refresh** beside **Last result** to check what happened.
 
 ### Refine, undo and redo beside the microphone
 
-With a compatible Qwen build and the native voice control, one button changes with the latest dictation.
+With other speech engines, choose a model and **Refine automatically** stays off and disabled.
+The original goes into your draft immediately.
+Press the button beside the microphone to refine it.
+If you previously selected **Rules**, you will see **Raw** instead.
+Switching engines alone preserves your settings for when you return to Qwen.
+
+With the native voice control, one button changes with the latest dictation.
 
 - When automatic refinement is off or the model times out, fails or returns blank text,
   a refinement button appears once the original transcript is in the draft.
@@ -108,13 +115,16 @@ Loading the list may require network access.
 When you select this mode, change provider or model, or turn automatic refinement back on,
 check the consent box after selecting both the provider and model.
 This saves your choice immediately. Turning it off with the same provider and model needs no new consent.
+If you choose a new provider or model while using another speech engine, consent covers manual calls only.
+To enable automatic calls after returning to Qwen, turn the switch on and confirm consent.
 If you previously approved sending filtered text, processing defaults to **Raw** until you approve the new scope.
 This setting covers all workspaces in the profile.
-Automatic refinement sends each new transcript to the provider.
+Automatic refinement sends each new Qwen transcript to the provider.
 With it off, only clicking the refinement button sends the transcript.
 Each call, including retries, sends the full passage and editing instructions and may incur a charge.
 The text may contain sensitive information.
-The plugin excludes audio, existing drafts, chat history and glossary entries.
+Your chosen recognizer handles the audio. Cloud recognition may upload it.
+Refinement requests exclude audio, existing drafts, chat history and glossary entries.
 Use **Raw**, **Rules** or **Apple** to keep transcript processing on the DSH host.
 
 Disabling this plugin leaves the recognizer and its models available.

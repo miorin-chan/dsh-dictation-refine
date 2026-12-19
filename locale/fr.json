@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Affinage des dictées",
-    "description": "Affinez les brouillons dictés et les termes ; l’affinage automatique ne fonctionne qu’avec Qwen, l’affinage manuel avec tout brouillon.",
+    "description": "Vérifiez les brouillons et les termes. Révisez une dictée avec le bouton près du micro. Seul Qwen prend en charge les règles de base et la révision automatique.",
     "detail": "docs/DETAIL.fr.md"
   }
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { LocaleNamespaceMap, PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { noticeStore, recordingActions } from '../lib/voice-insertion.js'
+import { noticeStore, recordingActions, withManualRefinement } from '../lib/voice-insertion.js'
 import type { UI } from './settings.js'
 
 const ns = 'dsh-dictation-refine-warning'
@@ -33,13 +33,14 @@ function historyIcon(redo: boolean, warning: boolean) {
 
 // DSH 0.3.0-rc.4, experimental voice-input/src/client/mount.ts. Delegate rendering, microphone
 // access, cancellation, conflict recovery and locale to the registered component, without mutating it.
-function followVoice(ctx: Context, ui?: UI) {
+function followVoice(ctx: Context, select: (id: string) => void, ui?: UI) {
   const slots = ctx.slots
   const store = noticeStore()
   const t = ctx.locale.bind(ns)
   const failed = new WeakSet<StoredEntry>()
   let native: StoredEntry | undefined
   let dispose: (() => void) | undefined
+  let unsubscribe: (() => void) | undefined
   let component: ComponentType<VoiceProps> | undefined
   function reconcile() {
     const winner = slots.entriesOfSlot(activity)[0]
@@ -47,6 +48,8 @@ function followVoice(ctx: Context, ui?: UI) {
     // The slots service demotes a broken renderer. Leave the original in charge until it is replaced.
     if (native && winner === native && slots.entries(activity).some(e => e.component === component)) failed.add(native)
     dispose?.()
+    unsubscribe?.()
+    unsubscribe = undefined
     dispose = undefined
     native = undefined
     const entry = slots.entriesOfSlot(activity)[0]
@@ -55,9 +58,19 @@ function followVoice(ctx: Context, ui?: UI) {
     const actions = entry.inject?.()
     if (!actions || typeof actions.transcribe !== 'function' || typeof actions.createRecording !== 'function' || !actions.hooks) return
     const Native = entry.component as ComponentType<VoiceProps>
+    // Reuse the native readiness mirror. Progress updates do not change the selected id.
+    const { speechReadiness } = actions.hooks as { speechReadiness?: {
+      getSnapshot(): { catalog?: { selection: { providerId: string } } | null }
+      subscribe(fn: () => void): () => void
+    } }
+    if (speechReadiness) {
+      const update = () => select(speechReadiness.getSnapshot().catalog?.selection.providerId ?? '')
+      unsubscribe = speechReadiness.subscribe(update)
+      update()
+    }
     native = entry
     component = function Recording(props: VoiceProps) {
-      const scoped = useMemo(() => recordingActions(props.inputActions, props.transcribe, store),
+      const scoped = useMemo(() => recordingActions(props.inputActions, withManualRefinement(props.transcribe), store),
         [props.sessionId, props.inputActions, props.transcribe])
       const { inputActions, onActiveChange } = props
       const activityChanged = useCallback((active: boolean) => {
@@ -119,11 +132,22 @@ function followVoice(ctx: Context, ui?: UI) {
   }
   const stop = slots.subscribe(activity, reconcile)
   reconcile()
-  return () => { stop(); dispose?.() }
+  return () => { stop(); unsubscribe?.(); dispose?.(); select('') }
 }
 
 export function registerDictationAction(ctx: Context, ui?: UI) {
+  let selected = ''
+  const listeners = new Set<() => void>()
+  function select(id: string) {
+    if (selected === id) return
+    selected = id
+    for (const listener of listeners) listener()
+  }
   ctx.effect(() => ctx.locale.register(ns, labels))
   if (typeof ctx.slots.subscribe === 'function' && typeof ctx.slots.entries === 'function'
-    && typeof ctx.slots.entriesOfSlot === 'function') ctx.slots.inject(activity, () => followVoice(ctx, ui))
+    && typeof ctx.slots.entriesOfSlot === 'function') ctx.slots.inject(activity, () => followVoice(ctx, select, ui))
+  return {
+    read: () => selected,
+    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
+  }
 }

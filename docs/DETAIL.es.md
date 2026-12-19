@@ -6,13 +6,15 @@ Puedes refinar borradores de cualquier origen. El glosario solo se usa en la vis
 En la revisión manual, confirma cada corrección de fechas o negaciones en chino.
 El complemento no envía mensajes.
 
-Los cambios de modo, reglas e interruptores de Qwen se guardan automáticamente.
+Los cambios de modo, reglas e interruptores en **Tras el dictado** se guardan automáticamente.
 Para **DSH**, elige el proveedor y el modelo y da tu consentimiento cuando se solicite.
 Introduce una espera máxima de 500 a 15000 ms en números enteros.
 Sal del campo o pulsa Intro para guardar.
-Con el procesamiento asíncrono, al elegir un modelo aparece **Revisar automáticamente**.
-La opción está activada de forma predeterminada.
-Si la desactivas, se inserta directamente el original.
+
+Solo Qwen admite reglas básicas y revisión automática.
+En Qwen, **Revisar automáticamente** está activado por defecto.
+Con otros motores, el interruptor queda apagado y bloqueado.
+Al volver a Qwen se recupera tu ajuste. En modo manual, se inserta directamente el original.
 El modelo solo revisa ese dictado cuando pulsas el botón junto al micrófono.
 Si la revisión falla, se conserva el original.
 Puedes reintentarlo con el mismo botón.
@@ -24,7 +26,8 @@ Una marca amarilla en el botón de deshacer señala los cambios que conviene com
 
 Cargar la lista de modelos puede requerir conexión.
 En cada revisión, **DSH** envía la transcripción original completa al proveedor elegido.
-Desactivar la revisión automática detiene los envíos automáticos.
-Para reactivarla debes volver a dar tu consentimiento.
-El texto puede contener datos sensibles. El audio permanece en el dispositivo.
+El envío automático solo se realiza con Qwen y la revisión automática activada.
+Si la desactivas, debes volver a dar tu consentimiento para reactivarla.
+El texto puede contener datos sensibles. El motor de reconocimiento elegido procesa el audio.
+El modelo de revisión solo recibe texto.
 Cada intento puede requerir conexión y generar costes.

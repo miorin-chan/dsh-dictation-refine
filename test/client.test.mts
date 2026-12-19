@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import type { SettingsSnapshot } from '../src/lib/preferences.js'
 import { needsConsent } from '../lib/preferences.js'
-import { choices, modeOptions, pendingPreferences, rulePanel, saveRequest, settingsWriter, snapshot, unavailable } from '../lib/settings-state.js'
+import { choices, displayedMode, modeOptions, pendingPreferences, polishControl, rulePanel, saveRequest, settingsWriter, snapshot, unavailable } from '../lib/settings-state.js'
 
 const primitives = '@deepseek-ai/dsh-client-ui-primitives'
 const require = createRequire(import.meta.url)
@@ -85,7 +85,13 @@ test('the recorder shares one adjacent control for refinement, progress, undo, r
   const edited = { text: '先提交', dictationAdvisories: [{ before: '先别提交', after: '先提交' }] }
   let result: { text: string, dictationOriginal?: string, dictationAdvisories?: typeof edited.dictationAdvisories } =
     { ...edited, dictationOriginal: '先别提交' }
-  const actions = { hooks: {}, createRecording() {}, async transcribe() {
+  let watcher: (() => void) | undefined
+  let selected = 'qwen3-asr-1.7b'
+  const speechReadiness = {
+    getSnapshot: () => ({ catalog: { selection: { providerId: selected } } }),
+    subscribe(listener: () => void) { watcher = listener; return () => { watcher = undefined } },
+  }
+  const actions = { hooks: { speechReadiness }, createRecording() {}, async transcribe() {
     return { ok: true, value: fail ? { text: '先别提交', dictationRetry: ticket } : result }
   } }
   const native = { component() {}, locale: 'voice-input', options: { priority: 0 }, inject: () => actions }
@@ -209,10 +215,45 @@ test('the recorder shares one adjacent control for refinement, progress, undo, r
   assert.equal(fetch.mock.callCount(), 2)
   recording.props.onActiveChange(true)
   assert.equal(action(), null)
+  const audio = { audioBase64: 'YWJj', language: 'zh', providerId: selected }
+  assert.deepEqual((await recording.props.transcribe(audio, t.signal)).value, failed.value)
+  assert.equal(fetch.mock.callCount(), 2)
+  selected = 'other'
+  watcher!()
+  const requestOther = { ...audio, providerId: selected }
+  fetch.mock.mockImplementation(async () => Response.json({ ok: true, value: failed.value }))
+  const other = await recording.props.transcribe({ ...requestOther, text: 'unrelated' }, t.signal)
+  const [path, options] = fetch.mock.calls[2].arguments
+  assert.equal(path.pathname, '/api/dictation-refine/transcribe')
+  assert.equal(options.signal, t.signal)
+  assert.deepEqual(JSON.parse(String(options.body)), requestOther)
+  assert.equal(action(), null)
+  assert.ok(recording.props.inputActions.insertText(other.value.text, inputActions.captureInsertion()))
+  assert.equal(action().props.label, 'retry')
+  assert.equal(fetch.mock.callCount(), 3)
+  fetch.mock.mockImplementation(async () => Response.json(edited))
+  action().props.children.props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(fetch.mock.calls[3].arguments[0].pathname, '/api/dictation-refine/retry')
+  assert.equal(action().props.label, 'undo')
+  action().props.children.props.onClick()
+  assert.equal(action().props.label, 'redo')
+  action().props.children.props.onClick()
+  assert.equal(fetch.mock.callCount(), 4)
+  for (const status of [403, 404, 204]) {
+    fetch.mock.mockImplementation(async () => new Response(null, { status }))
+    assert.deepEqual((await recording.props.transcribe(requestOther, t.signal)).value, failed.value)
+  }
+  fetch.mock.mockImplementation(async () => new Response(null, { status: 503 }))
+  await assert.rejects(recording.props.transcribe(requestOther, t.signal), /503/)
+  const denied = { ok: false, error: { code: 'speech/transcription-failed', details: { code: 'sign-in-required' } } }
+  fetch.mock.mockImplementation(async () => Response.json(denied))
+  assert.deepEqual(await recording.props.transcribe(requestOther, t.signal), denied)
   demoted = true
   reconcile!()
   reconcile!()
   assert.equal(delegate, undefined)
+  assert.equal(watcher, undefined)
   assert.equal(registered, 1)
   demoted = false
   original = { ...native }
@@ -245,7 +286,7 @@ test('every language has matching keys, placeholders and working entry points in
         for (const key of ['cleanup', 'detail', 'support', 'glossManage', 'cancel', 'remove', 'loading', 'manualHint',
           'raw', 'rules', 'apple', 'provider', 'privacy', 'consent', 'renewConsent', 'conflict', 'last', 'refresh', 'restartRequired',
           'lastPolished', 'lastUnchanged', 'lastFailed', 'lastTimeout', 'lastRules', 'lastManual',
-          'autoPolish', 'manualDetail', 'autoLabel', 'manualLabel', 'manualConsent']) {
+          'autoPolish', 'manualOnly', 'manualDetail', 'autoLabel', 'manualLabel', 'manualConsent']) {
           assert.ok(translation[key], key)
         }
         assert.doesNotMatch(translation.detail, /512/)
@@ -281,11 +322,37 @@ test('every language has matching keys, placeholders and working entry points in
 const saved: SettingsSnapshot = {
   preferences: { mode: 'rules', rules: { pauses: true, repeats: true, initials: true, spacing: false, fillers: false },
     autoPolish: true, timeoutMs: 3000, provider: '', model: '' },
-  revision: 7, retrySupported: true, macHost: true, appleAvailable: true, asyncSupported: true,
+  revision: 7, retrySupported: true, macHost: true, appleAvailable: true, asyncSupported: true, manualOnly: false,
   providers: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }],
 }
 const catalog = { provider: 'a', models: [{ id: 'x', name: 'X' }, { id: 'y', name: 'Y' }] }
 const target = { ...saved.preferences, mode: 'provider' as const, provider: 'a', model: 'x' }
+
+test('manual-only engines project a locked switch without changing the saved Qwen setting or widening consent', () => {
+  for (const mode of ['provider', 'apple'] as const) for (const autoPolish of [true, false]) {
+    const preferences = { ...target, mode, autoPolish }
+    const other = { ...saved, manualOnly: true, preferences }
+    assert.ok(snapshot(other))
+    assert.deepEqual(polishControl(other, preferences), { checked: false, disabled: true, description: 'manualOnly' })
+    const edit = { ...preferences, timeoutMs: 1100 }
+    assert.deepEqual(saveRequest(other, edit, catalog, false), { preferences: edit, revision: saved.revision })
+    assert.equal(polishControl(saved, preferences).checked, autoPolish)
+  }
+  const incoming = { ...saved, manualOnly: true }
+  assert.deepEqual(modeOptions(incoming).map(option => option.value), ['raw', 'apple', 'provider'])
+  assert.equal(displayedMode(incoming, saved.preferences), 'raw')
+  assert.equal(saveRequest(incoming, saved.preferences, undefined, false), undefined)
+  assert.equal(displayedMode(saved, saved.preferences), 'rules')
+  assert.equal(snapshot({ ...incoming, manualOnly: 'false' }), false)
+  assert.equal(snapshot({ ...incoming, manualOnly: undefined }), false)
+  assert.equal(snapshot({ ...incoming, asyncSupported: false }), false)
+  for (const state of [incoming, { ...incoming, preferences: { ...target, model: 'y' } }]) {
+    assert.equal(saveRequest(state, target, catalog, false), undefined)
+    const accepted = saveRequest(state, target, catalog, true)!
+    assert.deepEqual(accepted.preferences, { ...target, autoPolish: false })
+    assert.equal(saveRequest({ ...saved, preferences: accepted.preferences }, target, catalog, false), undefined)
+  }
+})
 
 test('autosave sends only complete, authorized edits and does not re-save the returned snapshot', async () => {
   const writes: unknown[] = []

@@ -7,12 +7,16 @@ Das Glossar gilt nur für die manuelle Vorschau.
 Bei der manuellen Prüfung bestätigst du Änderungen an chinesischen Datumsangaben und Verneinungen einzeln.
 Das Plugin sendet keine Nachrichten.
 
-Änderungen an Qwen-Modus, Regeln und Schaltern werden automatisch gespeichert.
+Änderungen an Modus, Regeln und Schaltern unter **Nach dem Diktat** werden automatisch gespeichert.
 Wähle für **DSH** Anbieter und Modell und stimme bei Bedarf der Übermittlung zu.
 Gib für die Wartezeit eine ganze Zahl von 500 bis 15000 ms ein.
 Verlasse zum Speichern das Feld oder drücke die Eingabetaste.
-Bei asynchroner Verarbeitung erscheint nach Auswahl eines Modells der Schalter **Automatisch überarbeiten**.
-Er ist standardmäßig eingeschaltet. Schaltest du ihn aus, wird das Original direkt eingefügt.
+
+Nur Qwen unterstützt Grundregeln und automatische Überarbeitung.
+**Automatisch überarbeiten** ist bei Qwen standardmäßig an.
+Bei anderen Spracherkennungen ist der Schalter aus und gesperrt.
+Zurück bei Qwen gilt wieder deine Einstellung.
+Im manuellen Modus wird das Original direkt eingefügt.
 Erst wenn du die Taste neben dem Mikrofon drückst, überarbeitet das Modell dieses Diktat.
 Bei Fehlern bleibt das Original erhalten.
 Mit derselben Taste kannst du es erneut versuchen.
@@ -26,7 +30,8 @@ Eine gelbe Markierung auf der Rückgängig-Taste weist auf prüfenswerte Änderu
 
 Das Laden der Modellliste kann Netzwerkzugriff erfordern.
 Bei jeder Überarbeitung sendet **DSH** das vollständige Originaltranskript an den gewählten Anbieter.
-Schaltest du die Automatik aus, endet der automatische Versand.
-Beim erneuten Einschalten musst du wieder zustimmen.
-Der Text kann sensible Daten enthalten. Audio bleibt lokal.
+Nur bei Qwen mit eingeschalteter Automatik erfolgt der Versand automatisch.
+Schaltest du die Automatik aus, musst du beim erneuten Einschalten wieder zustimmen.
+Der Text kann sensible Daten enthalten. Die gewählte Spracherkennung verarbeitet das Audio.
+Das Modell zur Überarbeitung erhält nur Text.
 Jeder Versuch kann Netzwerkzugriff erfordern und Kosten verursachen.

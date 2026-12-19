@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import * as review from '../index.js'
 import { cleanTranscript } from '../lib/cleanup.js'
+import { noticeStore, recordingActions } from '../lib/voice-insertion.js'
 
 // Optional interoperability test. The consumer package never imports an engine.
 const engine = process.env.DICTATION_QWEN_DIR
@@ -27,6 +28,7 @@ test('desktop services keep the provider and the review plugin independent acros
     await rm(directory, { recursive: true, force: true })
   })
   const providerId = 'qwen3-asr-1.7b'
+  const otherId = 'fixture-recognizer'
   const choice = { model: 'qwen3-asr-0.6b-8bit', cleanup: true }
   ctx.provide('sessionPersistence', { stat: async () => undefined })
   ctx.provide('workspaceRegistry', { list: () => [] })
@@ -34,7 +36,7 @@ test('desktop services keep the provider and the review plugin independent acros
   ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'workspace-write' }) })
   for (const [name, config] of [
     ['storage'], ['storage-json', { root: join(directory, 'profile') }], ['storage-domain', { backend: 'json' }],
-    ['experimental-speech-to-text', { defaultProvider: providerId }], ['client-connection', {}],
+    ['experimental-speech-to-text', { defaultProvider: 'auto', autoOrder: [otherId, providerId] }], ['client-connection', {}],
     ['typert-registry'], ['experimental-api-speech-to-text', {}], ['tools', {}], ['tool-registry-native', {}],
   ]) {
     const builtin = load('@deepseek-ai/dsh-' + name)
@@ -180,20 +182,134 @@ test('desktop services keep the provider and the review plugin independent acros
   assert.equal((await call(retry, once)).status, 409)
   assert.equal((await transcribe()).text, edited)
   assert.equal(inputs.length, 6)
-  assert.equal((await call(preference, { action: 'set', enabled: false })).status, 200)
-  assert.equal((await call(retry, body)).status, 409)
-  assert.deepEqual(await transcribe(), raw)
+
+  // Register a ready recognizer ahead of Qwen to change the real catalog without editing a profile.
+  const controller = ctx.get('speechController')
+  const beforeSwitch = await (await call(settings)).json()
+  assert.equal(beforeSwitch.manualOnly, false)
+  assert.equal(beforeSwitch.preferences.autoPolish, true)
+  const languages: string[] = []
+  const mountOther = () => speech.register({
+    info: { id: otherId, name: 'Fixture', location: 'host-local', languages: ['auto', 'zh'] },
+    async transcribe(input: { audio: Uint8Array, language: string }) {
+      assert.deepEqual(Buffer.from(input.audio), wave)
+      languages.push(input.language)
+      return raw
+    },
+  })
+  const route = 'dictation-refine/transcribe'
+  const audioBase64 = wave.toString('base64')
+  const request = { audioBase64, providerId: otherId, language: 'zh' }
+  const checkManual = async () => {
+    assert.equal(controller.catalog().selection.providerId, otherId)
+    const state = await (await call(settings)).json()
+    assert.equal(state.manualOnly, true)
+    assert.equal(state.asyncSupported, true)
+    assert.equal(state.revision, beforeSwitch.revision)
+    assert.deepEqual(state.preferences, beforeSwitch.preferences)
+  }
+  const unregister = mountOther()
+  await checkManual()
+  assert.equal((await call(route, request, { principal: { kind: 'guest' } })).status, 403)
+  assert.equal((await call(route, { audioBase64 })).status, 400)
+  assert.equal((await call(route, { audioBase64, providerId })).status, 400)
+  const malformed = { ...request, audioBase64: 'YQ==' }
+  const invalidAudio = await (await call(route, malformed)).json()
+  assert.equal(invalidAudio.ok, false)
+  // The controller distinguishes oversized envelopes from malformed WAV contents.
+  await assert.rejects(controller.transcribe(malformed, t.signal), {
+    code: invalidAudio.error.code, message: invalidAudio.error.message, details: invalidAudio.error.details,
+  })
+  const { SpeechTranscriptionError } = load('@deepseek-ai/dsh-experimental-speech-to-text')
+  const removeCloud = speech.register({
+    info: { id: 'fixture-cloud', name: 'Cloud', location: 'cloud', languages: ['auto'] },
+    async transcribe() { throw new SpeechTranscriptionError('sign-in-required', 'Sign in') },
+  })
+  const denied = await (await call(route, { audioBase64, providerId: 'fixture-cloud' })).json()
+  assert.equal(denied.ok, false)
+  assert.equal(denied.error.code, 'speech/transcription-failed')
+  assert.equal(denied.error.details.code, 'sign-in-required')
+  await removeCloud()
+  assert.deepEqual(languages, [])
+  let draft = '前文后文', caret = 2, draftRev = 0
+  const actions = {
+    captureInsertion: () => ({ draftRev, start: caret, end: caret }),
+    insertText(text: string, span: { start: number, end: number, draftRev: number }) {
+      if (span.draftRev !== draftRev) return false
+      draft = draft.slice(0, span.start) + text + draft.slice(span.end)
+      caret = span.start + text.length
+      draftRev++
+      return true
+    },
+  }
+  const store = noticeStore((text, ticket) => call(retry, { text, ticket }))
+  const recording = recordingActions(actions, async input => {
+    const response = await call(route, input)
+    assert.equal(response.status, 200)
+    return response.json()
+  }, store)
+  const original = await recording.transcribe(request, t.signal)
+  const ticket = original.value.dictationRetry
+  assert.match(ticket, /^[a-f0-9]{64}$/)
+  assert.deepEqual(original, { ok: true, value: { ...raw, dictationRetry: ticket } })
+  assert.deepEqual(languages, ['zh'])
+  assert.ok(recording.inputActions.insertText(original.value.text, actions.captureInsertion()))
+  assert.equal(draft, `前文${raw.text}后文`)
+  const offer = store.read(actions)!
+  assert.ok('ticket' in offer && offer.ticket === ticket)
+  assert.equal((await call(retry, { text: edited, ticket })).status, 409)
+  assert.equal(inputs.length, 6)
+  await store.retry(actions, offer)
+  assert.equal(draft, `前文${edited}后文`)
+  const undo = store.read(actions)!
+  assert.ok('showing' in undo && undo.showing === 'refined' && undo.warning)
+  store.toggle(actions, undo)
+  assert.equal(draft, `前文${raw.text}后文`)
+  const redo = store.read(actions)!
+  assert.ok('showing' in redo && redo.showing === 'original')
+  store.toggle(actions, redo)
+  assert.equal(draft, `前文${edited}后文`)
+  assert.deepEqual(inputs, Array(7).fill(raw.text))
+
+  await unregister()
+  assert.equal(controller.catalog().selection.providerId, providerId)
+  const back = await (await call(settings)).json()
+  assert.equal(back.manualOnly, false)
+  assert.equal(back.revision, beforeSwitch.revision)
+  assert.deepEqual(back.preferences, beforeSwitch.preferences)
+  assert.deepEqual(await controller.transcribe({ audioBase64, providerId }, t.signal), result)
+  assert.equal(inputs.length, 8)
   assert.deepEqual(storage.get('qwen3_asr').table('choices').get('voice'), choice)
+
+  const removeOnly = mountOther()
   await voice.dispose()
-  assert.equal(speech.listProviders().length, 0)
   assert.equal((await call('qwen3-asr/models')).status, 404)
+  await checkManual()
+  const independent = await (await call(route, { providerId: otherId, audioBase64 })).json()
+  const independentBody = { text: raw.text, ticket: independent.value.dictationRetry }
+  assert.match(independentBody.ticket, /^[a-f0-9]{64}$/)
+  assert.deepEqual(independent, { ok: true, value: { ...raw, dictationRetry: independentBody.ticket } })
+  assert.deepEqual(languages, ['zh', 'auto'])
+  assert.equal(inputs.length, 8)
+  assert.deepEqual(await (await call(retry, independentBody)).json(), { text: edited, dictationAdvisories: result.dictationAdvisories })
+  assert.equal((await call(preference, { action: 'set', enabled: false })).status, 200)
+  assert.equal((await call(retry, independentBody)).status, 409)
+  assert.equal((await call(retry, body)).status, 409)
+  assert.deepEqual(inputs, Array(9).fill(raw.text))
+  await removeOnly()
+  assert.equal(speech.listProviders().length, 0)
   assert.equal((await call(glossary, list)).status, 200)
   await both.dispose()
+  assert.equal((await call(route, request)).status, 404)
   assert.equal((await call(retry, body)).status, 404)
   const restored = await mountVoice()
   const again = await ctx.plugin(review)
   assert.equal((await (await call(preference)).json()).enabled, false)
-  assert.equal(speech.resolve({ audio: new Uint8Array() }).provider.active.model.id, choice.model)
+  const originalSpec = speech.resolve({ audio: new Uint8Array(44) })
+  assert.equal(originalSpec.provider.active.model.id, choice.model)
+  const originalTranscription = t.mock.method(originalSpec.provider.active, 'transcribe', async () => raw)
+  assert.deepEqual(await speech.transcribe(originalSpec, t.signal), raw)
+  originalTranscription.mock.restore()
   await again.dispose()
   // Simulate a profile that had enabled every rule as a model fallback before this upgrade.
   const old = await storage.open({ name: 'dictation_refine', version: 1,

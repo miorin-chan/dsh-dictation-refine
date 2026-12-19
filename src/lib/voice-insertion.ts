@@ -1,4 +1,5 @@
 import type { InputActions } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { qwenProvider } from './preferences.js'
 
 export interface Difference { before: string; after: string }
 interface Insertion { revision: number; start: number; end: number }
@@ -13,6 +14,27 @@ interface Versions extends Insertion {
 export type Notice = { revision: number; items: Difference[] } | Retry | Versions
 type Transcribe = (request: unknown, signal: AbortSignal) => Promise<unknown>
 type RetryRequest = (text: string, ticket: string, signal: AbortSignal) => Promise<Response>
+
+// VoiceInput pins the explicit provider and language when recording starts. Never
+// infer a recording from draft edits, or repeat a possibly billable transcription.
+export function withManualRefinement(native: Transcribe): Transcribe {
+  return async (request, signal) => {
+    if (!request || typeof request !== 'object' || !('providerId' in request) || typeof request.providerId !== 'string'
+      || !request.providerId || request.providerId === qwenProvider || request.providerId === 'auto'
+      || !('audioBase64' in request) || typeof request.audioBase64 !== 'string') return native(request, signal)
+    const { providerId, audioBase64 } = request
+    const language = 'language' in request ? request.language : undefined
+    const response = await fetch(new URL('api/dictation-refine/transcribe', document.baseURI), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal, cache: 'no-store',
+      body: JSON.stringify({ providerId, audioBase64, language }),
+    })
+    signal.throwIfAborted()
+    // Missing route, unavailable controller or non-owner. No recognizer has run.
+    if ([204, 403, 404].includes(response.status)) return native(request, signal)
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    return response.json()
+  }
+}
 
 const requestRetry: RetryRequest = (text, ticket, signal) => fetch(new URL('api/dictation-refine/retry', document.baseURI), {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, ticket }),

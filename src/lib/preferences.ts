@@ -1,5 +1,8 @@
 import type { RuleOptions } from './cleanup.js'
 
+// The registered speech provider id is stable across Qwen model sizes and backends.
+export const qwenProvider = 'qwen3-asr-1.7b'
+
 export interface Preferences {
   mode: 'raw' | 'rules' | 'apple' | 'provider'
   rules: RuleOptions
@@ -18,6 +21,7 @@ export interface SettingsSnapshot {
   macHost: boolean
   appleAvailable: boolean
   asyncSupported: boolean
+  manualOnly: boolean
   providers: { id: string; name: string }[]
   last?: typeof results[number]
   revision: number
@@ -59,6 +63,12 @@ export function parseStoredPreferences(value: unknown): Preferences | undefined 
 export function needsConsent(saved: Preferences, next: Preferences) {
   return next.mode === 'provider' && (saved.mode !== 'provider' || next.provider !== saved.provider
     || next.model !== saved.model || (next.autoPolish && !saved.autoPolish))
+}
+
+// A manual grant for a new provider or model must never enable later automatic sends.
+export function manualPreferences(saved: Preferences, next: Preferences): Preferences {
+  const autoPolish = saved.autoPolish && !needsConsent(saved, next)
+  return { ...next, autoPolish }
 }
 
 // Allow switching off automatic calls even when the saved model or its catalog is offline.

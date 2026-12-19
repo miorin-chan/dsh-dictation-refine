@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Refinamiento de dictado",
-    "description": "Refina borradores dictados y términos; el refinamiento automático solo funciona con Qwen y el manual con cualquier borrador.",
+    "description": "Revisa borradores y términos. Usa el botón junto al micrófono para revisar un dictado. Solo Qwen admite reglas básicas y revisión automática.",
     "detail": "docs/DETAIL.es.md"
   }
 }

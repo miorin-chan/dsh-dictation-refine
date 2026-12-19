@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KnobRow, KnobsPanel, KNOBS_INPUT_GROUP_CLASS, KNOBS_PREVIEW_CLASS } from '@miorin/dsh-plugin-knobs-ui'
 import { createGlossaryPanel } from '../lib/glossary-panel.js'
 import { needsConsent, type Preferences, type SettingsSnapshot } from '../lib/preferences.js'
-import { choices, modeOptions, rulePanel, rules, settingsWriter, snapshot, unavailable, validTimeout,
+import { choices, displayedMode, modeOptions, polishControl, rulePanel, rules, settingsWriter, snapshot, unavailable, validTimeout,
   type Catalog, type Choice } from '../lib/settings-state.js'
 
 export type UI = typeof import('@deepseek-ai/dsh-client-ui-primitives')
@@ -113,7 +113,7 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
         setChanges(undefined)
         setConsent(false)
         if (response.ok && data?.preferences && (data.retrySupported !== true || data.preferences.autoPolish === undefined
-          || data.macHost === undefined)) {
+          || data.macHost === undefined || data.manualOnly === undefined)) {
           setSaved(undefined)
           setState('restartRequired')
           return
@@ -167,7 +167,8 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
     const original = saved.preferences
     const pending = needsConsent(original, draft)
     const modelMode = draft.mode === 'apple' || draft.mode === 'provider'
-    const ruleHeading = rulePanel(draft)
+    const selected = displayedMode(saved, draft)
+    const ruleHeading = selected === 'rules' && rulePanel(draft)
     const edit = (patch: Partial<Preferences>) => {
       if (locked) return
       if ('provider' in patch || 'model' in patch || 'mode' in patch || 'autoPolish' in patch) setConsent(false)
@@ -186,33 +187,35 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
     const warnings = [...new Set(visible.flatMap(({ reason }) => reason ? [t(reason)] : []))]
     const validModel = catalog?.models.some(item => item.id === draft.model)
     const unavailableModel = !!unavailable(saved, draft.mode) || (draft.mode === 'provider' && !validModel)
-    const autoLocked = locked || (draft.mode === 'apple' && unavailableModel && !draft.autoPolish)
+    const auto = polishControl(saved, draft)
+    const autoLocked = locked || auto.disabled
     const modelIssue = !saved.asyncSupported ? undefined : failed ? 'modelsFailed' : !provider ? draft.provider ? 'missingProvider' : undefined
       : !catalog ? 'modelsLoading' : !catalog.models.length ? 'noModels' : draft.model && !validModel ? 'missingModel' : undefined
     const source = original.mode === 'provider' ? `${t('provider')} · ${original.provider} / ${original.model}` : t(original.mode)
     const savedMode = original.mode === 'provider' || original.mode === 'apple'
-      ? `${source} · ${t(original.autoPolish ? 'autoLabel' : 'manualLabel')}` : source
+      ? `${source} · ${t(polishControl(saved, original).checked ? 'autoLabel' : 'manualLabel')}`
+      : t(displayedMode(saved, original))
     const problem = state === 'conflict' || state === 'unavailable' || state === 'saveFailed'
     const result = saved.last
     return <>
       <KnobsPanel scope={scope} heading={t('title')} keepHeadingInAggregate styles={styles}>
         <KnobRow title={t('cleanup')} description={t('support')} wrap="wide"
           extraCopy={warnings.length > 0 && <p className={KNOBS_PREVIEW_CLASS}>{warnings.join(' ')}</p>}
-          control={<SegmentedControl className="dr-mode" id={id} label={t('cleanup')} options={options} value={draft.mode}
+          control={<SegmentedControl className="dr-mode" id={id} label={t('cleanup')} options={options} value={selected}
             onChange={selectMode} disabled={locked} />} />
         <KnobRow title={t('last')} description={<span role="status">{t(result ? lastLabel[result] : 'noLast')}</span>}
           indicator={<StateDot state={busy ? 'ongoing' : !result || result === 'unchanged' || result === 'manual' ? 'idle'
             : result === 'failed' || result === 'timeout' ? 'warning' : 'done'} />}
           control={!pending && !locked ? reload(t('refresh')) : undefined} />
       </KnobsPanel>
-      <div className="dr-settings" id={`${id}-${draft.mode}-panel`} role="tabpanel" aria-labelledby={`${id}-${draft.mode}`}>
-        {draft.mode === 'raw' && <KnobsPanel scope={scope}>
+      <div className="dr-settings" id={`${id}-${selected}-panel`} role="tabpanel" aria-labelledby={`${id}-${selected}`}>
+        {selected === 'raw' && <KnobsPanel scope={scope}>
           <p className={KNOBS_PREVIEW_CLASS}>{t(saved.renewConsent ? 'renewConsent' : 'rawHint')}</p>
         </KnobsPanel>}
         {modelMode && <KnobsPanel scope={scope} heading={t('polish')} keepHeadingInAggregate>
-          <KnobRow className="dr-rule" title={t('autoPolish')} description={t(draft.autoPolish ? 'detail' : 'manualDetail')}
-            descriptionId={`${id}-auto`} onTitleClick={!autoLocked ? () => edit({ autoPolish: !draft.autoPolish }) : undefined}
-            control={<Switch label={t('autoPolish')} checked={draft.autoPolish} disabled={autoLocked}
+          <KnobRow className="dr-rule" title={t('autoPolish')} description={t(auto.description)}
+            descriptionId={`${id}-auto`} onTitleClick={!autoLocked ? () => edit({ autoPolish: !auto.checked }) : undefined}
+            control={<Switch label={t('autoPolish')} checked={auto.checked} disabled={autoLocked}
               describedBy={`${id}-auto`} onChange={autoPolish => edit({ autoPolish })} />} />
           {draft.mode === 'apple' ? <KnobRow title={t('appleModel')} description={t('appleHint')} /> : <>
             <KnobRow title={t('service')} description={t('privacy')} wrap="wide"
@@ -228,7 +231,7 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
             control={<span className={KNOBS_INPUT_GROUP_CLASS}><Timeout value={draft.timeoutMs} id={id} locked={locked || unavailableModel}
               onChange={timeoutMs => edit({ timeoutMs })} /></span>} />
           {pending && validModel && <Checkbox className="dr-consent" disabled={locked || busy}
-            checked={consent} onChange={setConsent} label={t(draft.autoPolish ? 'consent' : 'manualConsent',
+            checked={consent} onChange={setConsent} label={t(auto.checked ? 'consent' : 'manualConsent',
               { provider: draft.provider, model: draft.model })} />}
         </KnobsPanel>}
         {ruleHeading && <KnobsPanel scope={scope} heading={t(ruleHeading)} keepHeadingInAggregate>
@@ -250,14 +253,15 @@ function automaticPanel({ Button, Checkbox, IconChevronDownOutlineRegular, Input
   }
 }
 
-export function createSettings(ui: UI | undefined) {
+export function createSettings(ui: UI | undefined, speech: { subscribe: (listener: () => void) => () => void; read: () => string }) {
   const shared = ui && ['Button', 'Input', 'Switch', 'Menu', 'IconChevronDownOutlineRegular'].every(key => ui[key as keyof UI])
   const Glossary = shared && [ui.Modal, ui.Tag].every(Boolean) ? createGlossaryPanel(ui) : undefined
   const Automatic = shared && [ui.SegmentedControl, ui.Checkbox, ui.StateDot].every(Boolean) ? automaticPanel(ui) : undefined
   return function Settings({ t }: Props) {
+    const engine = useSyncExternalStore(speech.subscribe, speech.read)
     const warning = <p role="alert">{t('incompatible')}</p>
     return <div className="dr-settings">
-      {Automatic ? <Automatic t={t} /> : warning}
+      {Automatic ? <Automatic key={engine} t={t} /> : warning}
       {Glossary && <KnobsPanel scope={scope} heading={t('manual')} keepHeadingInAggregate>
         <p className={KNOBS_PREVIEW_CLASS}>{t('manualHint')}</p>
         <Glossary t={t} />

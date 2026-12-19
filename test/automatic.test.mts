@@ -299,6 +299,87 @@ test('the owner must confirm each new route and stale saves cannot re-enable a p
   assert.deepEqual(inputs, [text, instruction, instruction, instruction, instruction])
 })
 
+test('changing a provider while another recognizer is active cannot grant automatic sends on return to Qwen', async t => {
+  t.mock.method(os, 'platform', () => 'linux')
+  const f = await fixture(t)
+  let providerId = 'sensevoice'
+  f.ctx.provide('speechController', { catalog: () => ({ selection: { providerId } }) })
+  f.ctx.on('miorin/speech/async', () => true)
+  f.ctx.provide('llm', {
+    listProviders: () => [{ id: 'local', name: 'Local' }],
+    listModels: async () => ['edit', 'other'].map(id => ({ provider: 'local', id, name: id })),
+  })
+  const route = f.routes.get('/api/dictation-refine/settings')!
+  const save = async (revision: number, preferences: unknown, consent = false) => {
+    const res = await route.fetch(new Request('http://localhost' + route.path, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ revision, preferences, ...(consent && { consent: 'full-transcript' }) }),
+    }))
+    return res.status
+  }
+  const prior = { ...defaults(true), mode: 'provider', provider: 'local', model: 'edit' }
+  f.records.set('automatic', { enabled: true, preferences: prior, revision: 1, consent: 'full-transcript' })
+  assert.equal((await f.tool({ action: 'list' })).autoPolish, false)
+  assert.equal(await save(1, { ...prior, timeoutMs: 1000 }), 200)
+  assert.equal((await (await route.fetch(new Request('http://localhost' + route.path))).json()).preferences.autoPolish, true)
+  assert.equal(await save(2, { ...prior, mode: 'rules' }), 400)
+  const next = { ...prior, model: 'other' }
+  const manual = { ...next, autoPolish: false }
+  assert.equal(await save(2, next, true), 400)
+  assert.equal(await save(2, manual), 400)
+  assert.equal(await save(2, manual, true), 200)
+  assert.equal(await save(3, next, true), 400)
+  providerId = 'qwen3-asr-1.7b'
+  assert.equal((await f.tool({ action: 'list' })).autoPolish, false)
+  assert.equal(await save(3, next), 400)
+  assert.equal(await save(3, next, true), 200)
+  assert.equal((await f.tool({ action: 'list' })).autoPolish, true)
+  assert.equal(f.writes(), 3)
+})
+
+test('only completed recordings can get a manual ticket, and settings changes invalidate outstanding work', async t => {
+  const f = await fixture(t)
+  const route = f.routes.get('/api/dictation-refine/transcribe')!
+  const call = (input: unknown, type = 'application/json') => route.fetch(new Request('http://localhost' + route.path, {
+    method: 'POST', headers: { 'content-type': type }, body: JSON.stringify(input),
+  }))
+  const input = { audioBase64: 'YQ==', providerId: 'cloud', language: 'zh' }
+  assert.equal((await call(input)).status, 204)
+  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
+  let calls = 0
+  let wait = false
+  const value = { text: raw, audioSeconds: 1, inferenceSeconds: 0.1 }
+  f.ctx.provide('speechController', {
+    catalog: () => ({ maxAudioBytes: 1024, selection: { providerId: 'cloud' } }),
+    async transcribe(request: unknown) {
+      assert.deepEqual(request, input)
+      calls++
+      if (wait) { started.resolve(); await finish.promise }
+      return { ...value, dictationRetry: 'f'.repeat(64), dictationOriginal: 'untrusted' }
+    },
+  })
+  assert.equal((await call(input, 'text/plain')).status, 415)
+  for (const body of [{ text: raw }, { ...input, language: 5 }, { ...input, providerId: 'auto' },
+    { ...input, providerId: 'qwen3-asr-1.7b' }, { ...input, audioBase64: 'X'.repeat(6000) }]) {
+    assert.equal((await call(body)).status, 400)
+  }
+  assert.equal(calls, 0)
+  const target = { ...defaults(true), mode: 'provider', provider: 'test', model: 'old' }
+  for (const mode of ['raw', 'rules', 'provider']) {
+    f.records.set('automatic', { enabled: mode !== 'raw', preferences: { ...target, mode }, revision: 1 })
+    assert.deepEqual(await (await call(input)).json(), { ok: true, value })
+  }
+  f.records.set('automatic', { enabled: true, preferences: target, revision: 2, consent: 'full-transcript' })
+  wait = true
+  const response = call(input)
+  await started.promise
+  await f.run({ action: 'set', enabled: false })
+  finish.resolve()
+  assert.deepEqual(await (await response).json(), { ok: true, value })
+  assert.equal(calls, 4)
+  assert.doesNotMatch(JSON.stringify([...f.records]), /audioBase64|检查|ticket/)
+})
+
 test('the owner can stop automatic sends offline without authorizing a different model', async t => {
   t.mock.method(os, 'platform', () => 'linux')
   const f = await fixture(t)
