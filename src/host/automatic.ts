@@ -166,6 +166,7 @@ async function openAutomatic(ctx: Context) {
         if (prefs.mode === 'rules') {
           const result = applyRules(text, prefs.rules)
           last = result === text ? 'unchanged' : 'rules'
+          try { refined?.() } catch { /* Older engines can keep the plain result. */ }
           return result
         }
         if (!caller || !asyncSupported()) { last = 'failed'; return text }
@@ -179,7 +180,7 @@ async function openAutomatic(ctx: Context) {
         }
         return refine(text, prefs, signal).then(result => {
           if (signal.aborted) return text
-          if (result && result.text !== text) {
+          if (result) {
             try { refined?.() } catch { /* Keep optional diagnostics independent of the undo marker. */ }
           }
           try {

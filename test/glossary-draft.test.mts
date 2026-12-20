@@ -169,7 +169,7 @@ test('only session, scope and version go to the final check, stale drafts are le
   assert.equal(replaceDraft(actions, { ...state, attachmentIds: ['photo' as DraftAttachmentId] }, result), false)
   assert.equal(replaceDraft(actions, state, result), true)
   const edited = { ...state, draftRev, draft: result }
-  assert.equal(replaceDraft(actions, edited, state.draft, true), true)
-  assert.equal(replaceDraft(actions, edited, state.draft, true), false)
+  assert.equal(replaceDraft(actions, edited, state.draft), true)
+  assert.equal(replaceDraft(actions, edited, state.draft), false)
   assert.deepEqual(writes, [[result, { start: 0, end: state.draft.length, draftRev: 12 }], [state.draft, { start: 0, end: result.length, draftRev: 13 }]])
 })

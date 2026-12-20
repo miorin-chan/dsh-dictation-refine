@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore, type ComponentType } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { LocaleNamespaceMap, PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { noticeStore, recordingActions } from '../lib/voice-insertion.js'
+import { draftNamespace } from '../lib/draft.js'
+import { createReviewControl } from './review.js'
 import type { UI } from './settings.js'
 
 const ns = 'dsh-dictation-refine-warning'
@@ -33,10 +35,9 @@ function historyIcon(redo: boolean, warning: boolean) {
 
 // DSH 0.3.0-rc.4, experimental voice-input/src/client/mount.ts. Delegate rendering, microphone
 // access, cancellation, conflict recovery and locale to the registered component, without mutating it.
-function followVoice(ctx: Context, select: (id: string) => void, ui?: UI) {
+function followVoice(ctx: Context, select: (id: string) => void, setWrapped: (active: boolean) => void,
+  { store, DictationAction, ReviewControl }: ReturnType<typeof createControls>) {
   const slots = ctx.slots
-  const store = noticeStore()
-  const t = ctx.locale.bind(ns)
   const failed = new WeakSet<StoredEntry>()
   let native: StoredEntry | undefined
   let dispose: (() => void) | undefined
@@ -52,6 +53,7 @@ function followVoice(ctx: Context, select: (id: string) => void, ui?: UI) {
     unsubscribe = undefined
     dispose = undefined
     native = undefined
+    setWrapped(false)
     const entry = slots.entriesOfSlot(activity)[0]
     if (!entry || failed.has(entry) || entry.locale !== 'voice-input' || entry.children || entry.store || typeof entry.component !== 'function'
       || (entry.options.priority ?? 0) !== 0 || slots.entries(activity).some(e => e.options.priority === -1)) return
@@ -73,19 +75,33 @@ function followVoice(ctx: Context, select: (id: string) => void, ui?: UI) {
       const scoped = useMemo(() => recordingActions(props.inputActions, props.transcribe, store),
         [props.sessionId, props.inputActions, props.transcribe])
       const { inputActions, onActiveChange } = props
+      const [recording, setRecording] = useState(false)
       const activityChanged = useCallback((active: boolean) => {
         if (active) store.publish(inputActions)
+        setRecording(active)
         onActiveChange(active)
       }, [inputActions, onActiveChange])
       return <>
         <Native {...props} {...scoped} onActiveChange={activityChanged} />
-        <DictationAction inputActions={inputActions} useInput={props.useInput} locked={props.locked} />
+        <DictationAction key={`action-${props.sessionId}`} inputActions={inputActions} useInput={props.useInput} locked={props.locked} />
+        {ReviewControl && <ReviewControl key={props.sessionId} {...props} locked={props.locked || recording} />}
       </>
     }
     dispose = slots.register({ name: activity, priority: -1, locale: entry.locale as keyof LocaleNamespaceMap,
       inject: () => actions as Pick<VoiceProps, 'transcribe'> }, component)
+    setWrapped(true)
   }
+  const stop = slots.subscribe(activity, reconcile)
+  reconcile()
+  return () => { stop(); unsubscribe?.(); dispose?.(); select(''); setWrapped(false) }
+}
+
+function createControls(ctx: Context, ui?: UI) {
+  const ready = ui && ['Button', 'Checkbox', 'Modal', 'IconEditOutlineRegular'].every(key => ui[key as keyof UI])
+  const store = noticeStore(undefined, !!ready)
+  const ReviewControl = ready ? createReviewControl(ctx, ui, store) : undefined
   function DictationAction({ inputActions, useInput, locked }: Pick<VoiceProps, 'inputActions' | 'useInput' | 'locked'>) {
+    const t = ctx.locale.bind(ns)
     const notice = useSyncExternalStore(store.subscribe, () => store.read(inputActions))
     const revision = useInput(state => notice ? state.draftRev : undefined)
     useEffect(() => () => store.publish(inputActions), [inputActions])
@@ -96,6 +112,7 @@ function followVoice(ctx: Context, select: (id: string) => void, ui?: UI) {
     if (!notice || notice.revision !== revision) return null
     const retry = 'ticket' in notice
     const versions = 'showing' in notice
+    if (versions && notice.original === notice.refined) return null
     const passive = 'items' in notice
     const redo = versions && notice.showing === 'original'
     const warning = versions && !redo && notice.warning
@@ -130,9 +147,7 @@ function followVoice(ctx: Context, select: (id: string) => void, ui?: UI) {
     return Tooltip ? <Tooltip side="top" align="end" portal openOnClick={passive} maxWidth={360}
       label={hint}>{trigger}</Tooltip> : trigger
   }
-  const stop = slots.subscribe(activity, reconcile)
-  reconcile()
-  return () => { stop(); unsubscribe?.(); dispose?.(); select('') }
+  return { store, DictationAction, ReviewControl }
 }
 
 export function registerDictationAction(ctx: Context, ui?: UI) {
@@ -144,10 +159,28 @@ export function registerDictationAction(ctx: Context, ui?: UI) {
     for (const listener of listeners) listener()
   }
   ctx.effect(() => ctx.locale.register(ns, labels))
+  const controls = createControls(ctx, ui)
+  const { DictationAction, ReviewControl } = controls
+  let wrapped = false
+  const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
+  function setWrapped(active: boolean) {
+    if (wrapped === active) return
+    wrapped = active
+    for (const listener of listeners) listener()
+  }
   if (typeof ctx.slots.subscribe === 'function' && typeof ctx.slots.entries === 'function'
-    && typeof ctx.slots.entriesOfSlot === 'function') ctx.slots.inject(activity, () => followVoice(ctx, select, ui))
+    && typeof ctx.slots.entriesOfSlot === 'function') ctx.slots.inject(activity, () => followVoice(ctx, select, setWrapped, controls))
+  // Plain drafts remain reviewable when the native microphone is absent or cannot be wrapped.
+  const name = 'conversation.input.right'
+  if (ReviewControl) ctx.slots.inject(name, () => ctx.slots.register({ name, id: draftNamespace, order: 25 }, props => {
+    const hidden = useSyncExternalStore(subscribe, () => wrapped)
+    return hidden ? null : <>
+      <DictationAction key={`action-${props.sessionId}`} inputActions={props.inputActions} useInput={props.useInput} locked={false} />
+      <ReviewControl key={props.sessionId} {...props} />
+    </>
+  }))
   return {
     read: () => selected,
-    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
+    subscribe,
   }
 }

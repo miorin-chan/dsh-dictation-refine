@@ -1,34 +1,19 @@
-Quando houver sugestões, clique em **Refinar ditado** ao lado do campo de entrada.
-Compare os textos, selecione as mudanças e clique em **Aplicar ao rascunho**.
-Você pode desfazer as alterações antes de voltar a editar.
+Clique em **Revisar este ditado** ao lado do microfone para alterar apenas o último ditado.
+Só o Qwen oferece regras básicas e revisão automática.
+Com outros mecanismos, inicie a revisão manualmente.
+Você pode desfazer e refazer as alterações.
+Se a revisão falhar, o original é mantido e você pode tentar de novo.
 
-Você pode revisar rascunhos de qualquer origem. O glossário só é usado na prévia manual.
-Na revisão manual, confirme cada correção de data ou negação em chinês.
-O plugin não envia mensagens.
+No campo de entrada integrado, os dois modos usam o mesmo glossário local.
+Se o ditado em chinês se referir claramente a um chat, a revisão troca 绘画 (pintura) por 会话 (conversa).
+Em caso de dúvida, você escolhe. Se o assunto for arte, 绘画 permanece.
 
-As alterações de modo, regras e opções em **Após o ditado** são salvas automaticamente.
-Para usar o **DSH**, escolha o provedor e o modelo e autorize o envio se solicitado.
-Na espera máxima, digite um número inteiro de 500 a 15000 ms.
-Saia do campo ou pressione Enter para salvar.
+Mesmo sem microfone ou modelo, clique em **Revisar rascunho** para ver sugestões locais em rascunhos de texto simples.
+Escolha as alterações e clique em **Aplicar ao rascunho**.
+Você decide quando enviar a mensagem.
 
-Só o Qwen aceita regras básicas e revisão automática.
-No Qwen, **Revisar automaticamente** vem ativado por padrão.
-Com outros mecanismos, a opção fica desligada e bloqueada.
-Ao voltar ao Qwen, sua preferência é restaurada.
-No modo manual, o original é inserido diretamente.
-O modelo só revisará esse ditado quando você pressionar o botão ao lado do microfone.
-Se a revisão falhar, o original é mantido.
-Use o mesmo botão para tentar de novo.
-
-**Desfazer revisão** aparece ao lado do microfone somente se a revisão automática ou manual alterar o texto.
-Clique para restaurar o original deste ditado e depois em **Refazer revisão** para recuperar a revisão.
-Alterne entre as versões para compará-las no campo de texto sem chamar o modelo outra vez.
-Uma marca amarela no botão de desfazer indica mudanças que merecem atenção.
-
-Carregar a lista de modelos pode exigir acesso à rede.
-A cada revisão, o **DSH** envia a transcrição original completa ao provedor escolhido.
-O envio automático só ocorre com o Qwen e a revisão automática ativada.
-Se você a desativar, precisará autorizar de novo para reativá-la.
-O texto pode conter dados sensíveis. O mecanismo de reconhecimento escolhido processa o áudio.
-O modelo de revisão só recebe texto.
+Com sua autorização, o **DSH** envia a transcrição original completa ao provedor escolhido a cada tentativa.
+O envio não inclui o glossário nem o restante do rascunho.
+Só há envio automático com o Qwen e a revisão automática ativada.
+Para reativá-la, você precisa autorizar de novo. O texto pode conter dados sensíveis.
 Cada tentativa pode exigir acesso à rede e gerar cobranças.

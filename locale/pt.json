@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Refinamento de ditado",
-    "description": "Confira rascunhos e termos. Use o botão ao lado do microfone para revisar um ditado. Só o Qwen aceita regras básicas e revisão automática.",
+    "description": "Revise ditados e rascunhos no campo de texto, corrija erros de transcrição pelo contexto e desfaça alterações.",
     "detail": "docs/DETAIL.pt.md"
   }
 }

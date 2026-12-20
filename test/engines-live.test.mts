@@ -8,6 +8,8 @@ import { pathToFileURL } from 'node:url'
 import { createVoiceDictation, insertTranscript } from '@miorin/dsh-voice-dictation'
 import * as review from '../index.js'
 import { cleanTranscript } from '../lib/cleanup.js'
+import { compileTerms } from '../lib/glossary.js'
+import { verifyGlossary } from '../lib/glossary-client.js'
 import { noticeStore, recordingActions } from '../lib/voice-insertion.js'
 
 // Optional interoperability test. The consumer package never imports an engine.
@@ -31,7 +33,7 @@ test('desktop services keep the provider and the review plugin independent acros
   const providerId = 'qwen3-asr-1.7b'
   const otherId = 'fixture-recognizer'
   const choice = { model: 'qwen3-asr-0.6b-8bit', cleanup: true }
-  ctx.provide('sessionPersistence', { stat: async () => undefined })
+  ctx.provide('sessionPersistence', { stat: async (id: string) => id === 'fixture' ? { header: { id } } : undefined })
   ctx.provide('workspaceRegistry', { list: () => [] })
   ctx.provide('systemPrompt', { tools: () => () => {} })
   ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'workspace-write' }) })
@@ -103,9 +105,14 @@ test('desktop services keep the provider and the review plugin independent acros
 
   const raw = { text: '呃，我想，我想查看 D S H 的识别结果。我先，我先别提交。', audioSeconds: 3, inferenceSeconds: .22 }
   const cleaned = '我想查看 DSH 的识别结果。我先，我先别提交。'
-  t.mock.method(spec.provider.active, 'transcribe', async () => raw)
+  let source = raw
+  t.mock.method(spec.provider.active, 'transcribe', async () => source)
   const transcribe = () => speech.transcribe(spec, t.signal)
-  assert.deepEqual(await transcribe(), { ...raw, text: cleaned })
+  assert.deepEqual(await transcribe(), { ...raw, text: cleaned, dictationOriginal: raw.text })
+  const unchanged = { ...raw, text: '把当前绘画移到侧边栏。' }
+  source = unchanged
+  assert.deepEqual(await transcribe(), { ...unchanged, dictationProcessed: true })
+  source = raw
   await standalone.dispose()
   assert.deepEqual(await transcribe(), raw)
   assert.equal((await call(preference)).status, 404)
@@ -126,7 +133,7 @@ test('desktop services keep the provider and the review plugin independent acros
       return { config, async *stream(request: { messages: { content: { text: string }[] }[] }) {
         inputs.push(request.messages[0].content[0].text)
         if (fail) throw Error('offline')
-        yield { type: 'text-delta', index: 0, text: edited }
+        yield { type: 'text-delta', index: 0, text: source === unchanged ? source.text : edited }
         yield { type: 'finish', reason: { kind: 'stop' } }
       } }
     },
@@ -149,6 +156,36 @@ test('desktop services keep the provider and the review plugin independent acros
   wave.writeUInt16LE(16, 34)
   wave.write('data', 36)
   wave.writeUInt32LE(wave.length - 44, 40)
+  {
+    // Cross the real Qwen transform, desktop speech controller and glossary routes.
+    // A successful no-op model reply is not raw speech, even across the wire.
+    source = unchanged
+    const sessionId = 'fixture'
+    const view = await (await call(glossary, { action: 'resolve', sessionId })).json()
+    const local = noticeStore(undefined, true, scope => verifyGlossary(scope, async payload => {
+      assert.deepEqual(payload, { action: 'check', sessionId, version: view.version, workspaceId: null })
+      return (await call(glossary, payload)).json()
+    }))
+    let accepted = '', localRev = 0
+    const target = {
+      captureInsertion: () => ({ draftRev: localRev, start: accepted.length, end: accepted.length }),
+      insertText(text: string) { accepted = text; localRev++; return true },
+    }
+    const release = local.bind(target, { topic: 'chat', scope: { sessionId, projection: null, workspaceId: null,
+      version: view.version, index: compileTerms(view.rules) } })
+    const automatic = recordingActions(target, async input => ({ ok: true, value: await ctx.get('speechController').transcribe(input, t.signal) }), local)
+    const completed = await automatic.transcribe({ audioBase64: wave.toString('base64'), providerId }, t.signal)
+    assert.equal(completed.value.text, '把当前会话移到侧边栏。')
+    assert.equal(completed.value.dictationOriginal, unchanged.text)
+    assert.ok(automatic.inputActions.insertText(completed.value.text, target.captureInsertion()))
+    const restore = local.read(target)!
+    assert.ok('showing' in restore)
+    local.toggle(target, restore)
+    assert.equal(accepted, unchanged.text)
+    assert.deepEqual(inputs.splice(0), [unchanged.text])
+    release()
+    source = raw
+  }
   const result = await ctx.get('speechController').transcribe({ audioBase64: wave.toString('base64'), providerId }, t.signal)
   assert.deepEqual(result, { ...raw, text: edited, dictationOriginal: raw.text,
     dictationAdvisories: [{ before: '我先别提交', after: '我先提交' }] })

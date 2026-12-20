@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Diktat-Verfeinerung",
-    "description": "Prüfe Entwürfe und Schreibweisen. Mit der Taste neben dem Mikrofon überarbeitest du ein Diktat. Grundregeln und automatische Überarbeitung gibt es nur mit Qwen.",
+    "description": "Überarbeite Diktate und Entwürfe im Eingabefeld, korrigiere falsch erkannte Wörter im Kontext und mache Änderungen rückgängig.",
     "detail": "docs/DETAIL.de.md"
   }
 }

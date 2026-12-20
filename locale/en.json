@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Dictation refine",
-    "description": "Review drafts and terms. Use the button beside the microphone to refine a dictation. Only Qwen supports basic rules and automatic refinement.",
+    "description": "Refine dictation and drafts in the composer, correct misheard words in context and undo changes.",
     "detail": "docs/DETAIL.en.md"
   }
 }

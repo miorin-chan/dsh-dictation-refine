@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 import type { SettingsSnapshot } from '../src/lib/preferences.js'
+import { compileTerms } from '../lib/glossary.js'
 import { needsConsent } from '../lib/preferences.js'
 import { choices, displayedMode, modeOptions, pendingPreferences, polishControl, rulePanel, saveRequest, settingsWriter, snapshot, unavailable } from '../lib/settings-state.js'
 
@@ -54,7 +55,7 @@ const types = new URL('lib/types/client/', import.meta.resolve(primitives + '/pa
 const declarations = await Promise.all(['index.d.ts', 'icons/index.d.ts'].map(path => readFile(new URL(path, types), 'utf8')))
 const controls = Object.fromEntries(declarations.flatMap(file => Array.from(file.matchAll(/export (?:declare const |\{ )(\w+)/g), hit => [hit[1], hit[1]])))
 
-test('without voice input there is no extra toolbar entry and all resources release on disposal', () => {
+test('without voice input one compact draft entry remains and all resources release on disposal', () => {
   assert.equal(registrations.length, 1)
   assert.equal(registrations[0].id, manifest.name)
   assert.equal(manifest.name, '@miorin/' + ns)
@@ -72,8 +73,8 @@ test('without voice input there is no extra toolbar entry and all resources rele
     assert.equal(entries.size, expected)
     const bySlot = new Map([...entries].map(entry => [entry.name, entry]))
     assert.equal(bySlot.get('plugins.bundle.config')?.key, manifest.name)
-    assert.equal(bySlot.get('conversation.composer.dock')?.id, expected === 2 ? ns + '-draft' : undefined)
-    assert.equal(bySlot.has('conversation.input.right'), false)
+    assert.equal(bySlot.get('conversation.input.right')?.id, expected === 2 ? ns + '-draft' : undefined)
+    assert.equal(bySlot.has('conversation.composer.dock'), false)
     dispose()
   }
 })
@@ -101,7 +102,7 @@ test('the recorder shares one adjacent control for refinement, progress, undo, r
   let reconcile: (() => void) | undefined
   const effects: (() => void)[] = []
   const react = { ...require('react'), useCallback: (fn: Function) => fn, useMemo: (read: Function) => read(), useEffect: (run: Function) => run(),
-    useSyncExternalStore: (_subscribe: Function, read: Function) => read() }
+    useState: (initial: unknown) => [initial, () => {}], useSyncExternalStore: (_subscribe: Function, read: Function) => read() }
   const plugin = registrations[0].factory(key => key === primitives ? controls : key === 'react' ? react : require(key))
   plugin.apply({
     effect: (install: Function) => effects.push(install()), locale: { register: () => () => {}, bind: () => (key: string) => key },
@@ -115,7 +116,7 @@ test('the recorder shares one adjacent control for refinement, progress, undo, r
       entriesOfSlot: () => [delegate && !demoted ? delegate : original].filter(Boolean),
       entries: () => [original, delegate].filter(Boolean),
       register(options: Entry & { priority: number, inject: () => typeof actions }, component: Function) {
-        assert.notEqual(options.name, 'conversation.input.right')
+        assert.notEqual(options.name, 'conversation.composer.dock')
         if (options.name !== activity) return () => {}
         assert.equal(options.priority, -1)
         assert.equal(options.inject(), actions)
@@ -264,6 +265,100 @@ test('the recorder shares one adjacent control for refinement, progress, undo, r
   assert.equal(delegate, undefined)
 })
 
+test('a single candidate can be deferred, kept or confirmed in the native menu without losing undo', async t => {
+  const phrase = '把我的绘画改个名字。'
+  const refined = '请' + phrase
+  const sessionId = 'fixture'
+  const glossary = { workspaceId: null, version: 'v1' }
+  // Run the bundled components with a resolved glossary and synchronous layout effects.
+  // The desktop integration test covers the actual glossary transport.
+  const state: unknown[] = [{ ...glossary, sessionId, projection: null, index: compileTerms([]) }]
+  let cursor = 0
+  const react = { ...require('react'), useCallback: (fn: Function) => fn, useMemo: (run: Function) => run(),
+    useEffect() {}, useLayoutEffect: (run: Function) => run(), useSyncExternalStore: (_subscribe: Function, read: Function) => read(),
+    useState(initial: unknown) {
+      const index = cursor++
+      if (index >= state.length) state[index] = initial
+      return [state[index], (value: unknown) => { state[index] = value }]
+    } }
+  const plugin = registrations[0].factory(key => key === primitives ? controls : key === 'react' ? react : require(key))
+  const actions = { hooks: {}, createRecording() {}, async transcribe() {
+    return { ok: true, value: { text: refined, dictationOriginal: phrase } }
+  } }
+  const native = { component() {}, locale: 'voice-input', options: { priority: 0 }, inject: () => actions }
+  const input = { focus: t.mock.fn(), notify: t.mock.fn() }
+  const session = { get: (key: string) => key === 'conversation' && { input: { for: (ctx: unknown) => ctx === session && input } } }
+  const effects: Function[] = []
+  let recording!: Function
+  plugin.apply({
+    get: (key: string) => key === 'sessions' && { scope: (id: string) => id === sessionId && session },
+    effect: (install: Function) => effects.push(install()), locale: { register: () => () => {}, bind: () => (key: string) => key },
+    slots: { inject: (_: string, install: Function) => effects.push(install()), subscribe: () => () => {},
+      entries: () => [native], entriesOfSlot: () => [native], register(options: Entry, component: Function) {
+        if (options.name === 'conversation.input.activity') recording = component
+        return () => {}
+      } },
+  })
+  let draftRev = 0, draft = ''
+  const inputActions = { captureInsertion: () => ({ draftRev, end: draft.length, start: draft.length }),
+    insertText(text: string, span: { start: number, end: number, draftRev: number }) {
+      if (span.draftRev !== draftRev) return false
+      draft = draft.slice(0, span.start) + text + draft.slice(span.end)
+      draftRev++
+      return true
+    } }
+  cursor = state.length
+  const [voice, action, review] = recording({ sessionId, inputActions, ...actions, useInput: (read: Function) =>
+    read({ draft, draftRev, phase: 'plain', occurrences: [] }), useWorkspaces: () => null, useChat: () => '' }).props.children
+  state.length = 1
+  const render = () => { cursor = 0; return review.type(review.props)?.props.children[0] }
+  const insert = async () => {
+    const { value } = await voice.props.transcribe({}, t.signal)
+    assert.ok(voice.props.inputActions.insertText(value.text, { start: 0, end: draft.length, draftRev }))
+    assert.equal(action.type(action.props).props.label, 'undo')
+  }
+  const openMenu = () => {
+    const trigger = render()
+    assert.equal(trigger.type, 'Menu')
+    assert.equal(trigger.props.anchor.props.children, '会话？')
+    trigger.props.anchor.props.onClick()
+    const menu = render().props
+    assert.ok(menu.open && menu.portal && menu.autoFocus)
+    assert.equal(menu.items[0].id, 'keep')
+    return menu
+  }
+  assert.equal(render(), undefined)
+  await insert()
+  openMenu().onClose()
+  assert.equal(render().props.open, false)
+  await openMenu().onSelect('keep')
+  assert.equal(render(), undefined)
+  assert.equal(draft, refined)
+  assert.equal(input.focus.mock.callCount(), 1)
+  await insert()
+  const fetch = t.mock.method(browser, 'fetch', async () => Response.json({ ...glossary, version: 'v2' }))
+  await openMenu().onSelect('adopt')
+  assert.deepEqual([...input.notify.mock.calls[0].arguments], ['error', 'glossaryStale'])
+  assert.equal(draft, refined)
+  const ready = Promise.withResolvers<Response>()
+  fetch.mock.mockImplementation(() => ready.promise)
+  const adoption = openMenu().onSelect('adopt')
+  assert.equal(input.focus.mock.callCount(), 3)
+  assert.equal(draft, refined)
+  ready.resolve(Response.json(glossary))
+  await adoption
+  assert.equal(input.focus.mock.callCount(), 3)
+  assert.equal(draft, refined.replace('绘画', '会话'))
+  assert.equal(render(), undefined)
+  action.type(action.props).props.children.props.onClick()
+  assert.equal(draft, phrase)
+  action.type(action.props).props.children.props.onClick()
+  assert.equal(draft, refined.replace('绘画', '会话'))
+  assert.equal(render(), undefined)
+  assert.equal(fetch.mock.callCount(), 2)
+  while (effects.length) effects.pop()!()
+})
+
 test('every language has matching keys, placeholders and working entry points in the packaged guide', async () => {
   const { texts, dispose } = mount(controls)
   const languages = ['de', 'en', 'es', 'fr', 'ja', 'pt', 'ru', 'zh']
@@ -313,7 +408,8 @@ test('every language has matching keys, placeholders and working entry points in
       assert.equal(meta.detail, `docs/DETAIL.${language}.md`)
       const doc = await read(meta.detail)
       assert.doesNotMatch(doc, /Apple|macOS|Swift/, language)
-      assert.ok(doc.includes(translation.review) && doc.includes(translation.apply), language)
+      const retry = texts.get(ns + '-warning')![language].retry
+      assert.ok([retry, translation.draft, translation.apply].every(name => doc.includes(name)), language)
     }
   }
   dispose()

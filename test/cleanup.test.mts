@@ -3,7 +3,7 @@ import test from 'node:test'
 import type { DraftAttachmentId, InputActions } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { LocaleDictOf } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { applyRules, cleanTranscript, spaceMixedText } from '../lib/cleanup.js'
-import { draftSuggestions, initialChoices, recentTopic, registerDraft, replaceDraft, reviseDraft, toggleSuggestion } from '../lib/draft.js'
+import { createPreview, draftSuggestions, initialChoices, recentTopic, replaceDraft, reviseDraft, toggleSuggestion } from '../lib/draft.js'
 
 const topic = (...prompts: string[]) => recentTopic({ navigation: { items: () => prompts.map(prompt => ({ prompt })) } })
 const preview = (text: string, context?: ReturnType<typeof recentTopic>) => reviseDraft(text, draftSuggestions(text, context))
@@ -315,16 +315,14 @@ test('one native undoable compare-and-set, including stale draft and busy reject
   assert.deepEqual(writes[1], [state.draft, { start: 0, end: result.length, draftRev: 35 }])
 })
 
-test('registration is scoped to the composer dock, releases translations and never requests the microphone', () => {
-  const name = 'conversation.composer.dock', locale = 'dsh-dictation-refine-draft'
+test('the shared preview releases translations and never requests the microphone', () => {
+  const locale = 'dsh-dictation-refine-draft'
   const languages = ['de', 'en', 'es', 'fr', 'ja', 'pt', 'ru', 'zh'] as const
-  type Setup = Parameters<typeof registerDraft>
-  type Options = { name: typeof name, id: string, order: number, locale: typeof locale }
+  type Setup = Parameters<typeof createPreview>
   type Labels = Record<typeof languages[number], LocaleDictOf<typeof locale>>
   type Dispose = () => void
   const effects: Dispose[] = []
   const locales = new Map<string, Labels>()
-  const slots = new Map<string, Options>()
   function register<T>(entries: Map<string, T>, name: string, value: T): Dispose {
     assert.equal(entries.has(name), false)
     entries.set(name, value)
@@ -333,21 +331,15 @@ test('registration is scoped to the composer dock, releases translations and nev
   const ctx = {
     effect(start: () => Dispose) { effects.push(start()) },
     locale: { register: (name: string, value: Labels) => register(locales, name, value) },
-    slots: {
-      inject(name: string, start: () => Dispose) { assert.equal(name, 'conversation.composer.dock'); effects.push(start()) },
-      register(options: Options, view: unknown) { assert.equal(typeof view, 'function'); return register(slots, options.name, options) },
-    },
   }
   for (let i = 0; i < 2; i++) {
     // Registration must work before any view or microphone API is available.
-    registerDraft(ctx as Setup[0], {} as Setup[1], {} as Setup[2])
-    assert.deepEqual(slots.get(name), { name, id: locale, order: 25, locale })
+    assert.equal(typeof createPreview(ctx as Setup[0], {} as Setup[1], {} as Setup[2]), 'function')
     const labels = locales.get(locale)
     assert.ok(labels)
     assert.deepEqual(Object.keys(labels).sort(), languages)
     for (const copy of Object.values(labels)) assert.deepEqual(Object.keys(copy), Object.keys(labels.en))
     for (const dispose of effects.splice(0).reverse()) dispose()
-    assert.equal(slots.size, 0)
     assert.equal(locales.size, 0)
   }
 })

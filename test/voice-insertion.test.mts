@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { noticeStore, recordingActions } from '../lib/voice-insertion.js'
+import { noticeStore, recordingActions, reviewed } from '../lib/voice-insertion.js'
+import { compileTerms } from '../lib/glossary.js'
+import { passagePlan, sessionChoice } from '../lib/local-review.js'
+import { reviseDraft } from '../lib/draft.js'
 
 const text = '先提交。'
 const items = [{ before: '先别提交', after: '先提交' }]
@@ -49,6 +52,120 @@ test('only the accepted insertion gets a notice, other sessions and ordinary edi
 const original = '然后，然后先别提交。'
 const ticket = 'c'.repeat(64)
 const failed = { ok: true, value: { text: original, dictationRetry: ticket } }
+
+const scope = { sessionId: 'session', workspaceId: 'workspace', projection: 'workspace', version: 'v1', index: compileTerms([]) }
+const strong = '把当前绘画移到侧边栏。'
+const ambiguous = '把我的绘画改个名字。'
+const art = '把这幅绘画移到画布上。'
+const multiple = '把这幅绘画移到画布上，给另一幅绘画换个名字。'
+
+test('automatic and manual refinement use identical local context and one undoable insertion range', async t => {
+  for (const manual of [false, true]) for (const [source, model, expected, prompt] of [
+    [strong, strong, '把当前会话移到侧边栏。', false],
+    [strong, '将当前绘画移至侧边栏。', '将当前会话移至侧边栏。', false],
+    [strong, '将当前会话移至侧边栏。', '将当前会话移至侧边栏。', false],
+    [ambiguous, ambiguous, ambiguous, true],
+    [ambiguous, '请把我的会话改个名字。', '请把我的绘画改个名字。', true],
+    [ambiguous, '给我的会话重新命名。', '给我的绘画重新命名。', true],
+    [ambiguous, '将当前绘画移至侧边栏。', '将当前绘画移至侧边栏。', true],
+    [art, art, art, false],
+    [art, '把这幅会话移到画布上。', art, false],
+    [art, '将当前绘画移至侧边栏。', '将当前绘画移至侧边栏。', false],
+    [multiple, multiple.replace('绘画', '会话'), multiple, false],
+    [multiple, '请' + multiple, '请' + multiple, false],
+  ] as const) {
+    const calls: string[][] = []
+    const store = noticeStore(async (text, proof) => { calls.push([text, proof]); return Response.json({ text: model }) }, true,
+      async checked => { assert.equal(checked, scope) })
+    const actions = editor()
+    const unbind = store.bind(actions, { topic: 'chat', scope })
+    const before = '前文👋把我的绘画改个名字。', after = '再谈绘画。'
+    actions.insertText(before + '选中' + after, actions.captureInsertion())
+    const voice = recordingActions(actions, async () => ({ ok: true, value: manual ? { text: source, dictationRetry: ticket }
+      : model === source ? { text: model, dictationProcessed: true } : { text: model, dictationOriginal: source } }), store)
+    const result = await voice.transcribe({}, t.signal)
+    assert.equal(result.value.text, manual ? source : expected)
+    assert.ok(voice.inputActions.insertText(result.value.text, { start: before.length, end: before.length + 2, draftRev: 1 }))
+    if (manual) {
+      const request = store.read(actions)!
+      assert.ok('ticket' in request)
+      assert.equal(actions.draft(), before + source + after)
+      await store.retry(actions, request)
+    }
+    assert.equal(actions.draft(), before + expected + after)
+    const notice = store.read(actions)!
+    assert.ok('showing' in notice && notice.original === source && notice.refined === expected)
+    const choice = sessionChoice(passagePlan(notice.original, notice.refined, 'chat', scope.index))
+    assert.equal(!!choice, prompt)
+    if (choice) {
+      assert.ok(store.apply(actions, notice, reviseDraft(notice.refined, [choice])))
+      assert.equal(store.apply(actions, notice, '重复点击'), false)
+    }
+    const undo = store.read(actions)!
+    assert.ok('showing' in undo)
+    const final = prompt ? expected.replace('绘画', '会话') : expected
+    assert.equal(actions.draft(), before + final + after)
+    store.toggle(actions, undo)
+    assert.equal(actions.draft(), before + source + after)
+    const redo = store.read(actions)!
+    assert.ok('showing' in redo)
+    store.toggle(actions, redo)
+    assert.equal(actions.draft(), before + final + after)
+    assert.deepEqual(calls, manual ? [[source, ticket]] : [])
+    assert.equal(reviewed(store.read(actions)!), prompt)
+    unbind()
+  }
+})
+
+test('keeping a suggestion survives undo and redo of a model edit and expires on the next recording', async t => {
+  const actions = editor(), store = noticeStore(undefined, true)
+  const refined = '请' + ambiguous
+  const voice = recordingActions(actions, async () => ({ ok: true, value: { text: refined, dictationOriginal: ambiguous } }), store)
+  for (let i = 0; i < 2; i++) {
+    await voice.transcribe({}, t.signal)
+    assert.ok(voice.inputActions.insertText(refined, actions.captureInsertion()))
+    const pending = store.read(actions)!
+    assert.ok(!reviewed(pending))
+    const before = actions.captureInsertion()
+    store.keep(actions, pending)
+    assert.deepEqual(actions.captureInsertion(), before)
+    assert.equal(store.apply(actions, pending, '过期'), false)
+    for (const expected of [ambiguous, refined]) {
+      const current = store.read(actions)!
+      assert.ok('showing' in current && reviewed(current))
+      store.toggle(actions, current)
+      assert.equal(actions.draft(), refined.repeat(i) + expected)
+    }
+    assert.ok(reviewed(store.read(actions)!))
+  }
+})
+
+test('raw, failed, stale or unverified results cannot trigger automatic replacement', async t => {
+  for (const mode of ['raw', 'manual', 'no-scope', 'changed', 'unmount', 'muted', 'custom', 'phrase', 'art']) {
+    const actions = editor()
+    let checks = 0
+    const store = noticeStore(undefined, true, async () => {
+      checks++
+      if (mode === 'changed') throw new Error('changed')
+      if (mode === 'unmount') dispose()
+    })
+    const index = compileTerms(['custom', 'muted', 'phrase'].includes(mode) ? [{ source: 'workspace',
+      from: mode === 'phrase' ? '当前绘画' : '绘画', to: mode === 'custom' ? '别名' : null }] : [])
+    const dispose = store.bind(actions, { topic: mode === 'art' ? 'art' : '', scope: mode === 'no-scope' ? undefined : { ...scope, index } })
+    const voice = recordingActions(actions, async () => ({ ok: true, value: { text: strong,
+      ...(mode === 'manual' ? { dictationRetry: ticket } : mode === 'raw' ? {} : { dictationProcessed: true }) } }), store)
+    const result = await voice.transcribe({}, t.signal)
+    assert.equal(result.value.text, strong, mode)
+    assert.equal(checks, ['changed', 'unmount'].includes(mode) ? 1 : 0, mode)
+    assert.ok(voice.inputActions.insertText(strong, actions.captureInsertion()))
+    const notice = store.read(actions)!
+    actions.insertText('手写内容', actions.captureInsertion())
+    assert.equal(store.apply(actions, notice, '不应覆盖'), false)
+    assert.equal(actions.draft(), strong + '手写内容')
+    dispose()
+  }
+})
+
 async function insertFailure(store: ReturnType<typeof noticeStore>, signal: AbortSignal) {
   const actions = editor()
   const voice = recordingActions(actions, async () => failed, store)

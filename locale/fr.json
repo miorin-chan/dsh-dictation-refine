@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Affinage des dictées",
-    "description": "Vérifiez les brouillons et les termes. Révisez une dictée avec le bouton près du micro. Seul Qwen prend en charge les règles de base et la révision automatique.",
+    "description": "Révisez dictées et brouillons dans le champ de saisie, corrigez les erreurs de transcription selon le contexte et annulez les modifications.",
     "detail": "docs/DETAIL.fr.md"
   }
 }

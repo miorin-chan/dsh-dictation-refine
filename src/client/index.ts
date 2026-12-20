@@ -3,7 +3,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import { registerDraft } from '../lib/draft.js'
 import { LABELS } from './labels.js'
 import { createSettings, type UI } from './settings.js'
 import { registerDictationAction } from './warning.js'
@@ -19,8 +18,4 @@ export function apply(ctx: Context) {
   const Settings = createSettings(ui, registerDictationAction(ctx, ui))
   ctx.slots.inject(name, () => ctx.slots.register({ name, key: '@miorin/dsh-dictation-refine', locale: NS },
     props => props.view === 'page' ? React.createElement(Settings, { t: props.t }) : null))
-  // A missing settings control must not take down draft refinement or vice versa.
-  if (ui && ['Button', 'Checkbox', 'Modal', 'IconEditOutlineRegular'].every(key => ui[key as keyof UI])) {
-    registerDraft(ctx, React, ui)
-  }
 }

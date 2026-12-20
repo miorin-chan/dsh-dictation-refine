@@ -1,27 +1,28 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import type { TurnNavigationItem } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { InputActions, InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { cleanHesitations, joinInitials, canReviewTranscript } from './cleanup.js'
 import { applyCorrections, corrections, tidyPunctuation } from './corrections.js'
 import type { Correction, TranscriptEdit } from './corrections.js'
-import { refreshGlossary, useGlossary, verifyGlossary } from './glossary-client.js'
+import { refreshGlossary, verifyGlossary } from './glossary-client.js'
 import type { GlossaryScope } from './glossary-client.js'
 import type { CompiledTerms, TermMatch } from './glossary.js'
+import { artContext, homophone, recentTopic, type Topic } from './homophone.js'
+export { recentTopic }
 
-const draftNamespace = 'dsh-dictation-refine-draft'
+export const draftNamespace = 'dsh-dictation-refine-draft'
 const mainLabels = {
-  zh: { review: '整理口述', undo: '撤销整理', apply: '应用到草稿', cancel: '取消', cleanup: '去掉停顿和重复起头', repair: '只保留改口后的说法', session: '根据草稿', recent: '参考最近提问', stale: '草稿已变化，请重新检查。' },
-  en: { review: 'Refine dictation', undo: 'Undo cleanup', apply: 'Apply to draft', cancel: 'Cancel', cleanup: 'Remove hesitations and false starts', repair: 'Check correction', session: 'Draft context', recent: 'Recent prompts', stale: 'The draft changed. Refine it again.' },
-  ja: { review: '口述を整理', undo: '整理を取り消す', apply: '下書きに適用', cancel: 'キャンセル', cleanup: 'つなぎ言葉や重複を削除', repair: '言い直しを確認', session: '下書きの文脈', recent: '最近の質問', stale: '下書きが変更されました。もう一度整理してください。' },
-  de: { review: 'Diktat verfeinern', undo: 'Änderung zurücknehmen', apply: 'Übernehmen', cancel: 'Abbrechen', cleanup: 'Füllwörter und Wiederholungen entfernen', repair: 'Korrektur prüfen', session: 'Entwurf', recent: 'Letzte Fragen', stale: 'Der Entwurf hat sich geändert. Bitte erneut verfeinern.' },
-  es: { review: 'Refinar dictado', undo: 'Deshacer cambios', apply: 'Aplicar al borrador', cancel: 'Cancelar', cleanup: 'Quitar muletillas y repeticiones', repair: 'Verificar corrección', session: 'Borrador', recent: 'Preguntas recientes', stale: 'El borrador ha cambiado. Vuelve a refinarlo.' },
-  fr: { review: 'Affiner la dictée', undo: 'Annuler les corrections', apply: 'Appliquer au brouillon', cancel: 'Annuler', cleanup: 'Retirer les hésitations et répétitions', repair: 'Correction à vérifier', session: 'Brouillon', recent: 'Questions récentes', stale: 'Le brouillon a changé. Affinez-le à nouveau.' },
-  pt: { review: 'Refinar ditado', undo: 'Desfazer ajustes', apply: 'Aplicar ao rascunho', cancel: 'Cancelar', cleanup: 'Remover hesitações e repetições', repair: 'Verificar correção', session: 'Rascunho', recent: 'Perguntas recentes', stale: 'O rascunho mudou. Refine novamente.' },
-  ru: { review: 'Улучшить диктовку', undo: 'Отменить правку', apply: 'Применить', cancel: 'Отмена', cleanup: 'Убрать паузы и повторы', repair: 'Проверьте исправление', session: 'Черновик', recent: 'Недавние вопросы', stale: 'Черновик изменился. Улучшите его ещё раз.' },
+  zh: { apply: '应用到草稿', cancel: '取消', cleanup: '去掉停顿和重复起头', repair: '只保留改口后的说法', session: '根据草稿', recent: '参考最近提问', stale: '草稿已变化，请重新检查。' },
+  en: { apply: 'Apply to draft', cancel: 'Cancel', cleanup: 'Remove hesitations and false starts', repair: 'Check correction', session: 'Draft context', recent: 'Recent prompts', stale: 'The draft changed. Refine it again.' },
+  ja: { apply: '下書きに適用', cancel: 'キャンセル', cleanup: 'つなぎ言葉や重複を削除', repair: '言い直しを確認', session: '下書きの文脈', recent: '最近の質問', stale: '下書きが変更されました。もう一度整理してください。' },
+  de: { apply: 'Übernehmen', cancel: 'Abbrechen', cleanup: 'Füllwörter und Wiederholungen entfernen', repair: 'Korrektur prüfen', session: 'Entwurf', recent: 'Letzte Fragen', stale: 'Der Entwurf hat sich geändert. Bitte erneut verfeinern.' },
+  es: { apply: 'Aplicar al borrador', cancel: 'Cancelar', cleanup: 'Quitar muletillas y repeticiones', repair: 'Verificar corrección', session: 'Borrador', recent: 'Preguntas recientes', stale: 'El borrador ha cambiado. Vuelve a refinarlo.' },
+  fr: { apply: 'Appliquer au brouillon', cancel: 'Annuler', cleanup: 'Retirer les hésitations et répétitions', repair: 'Correction à vérifier', session: 'Brouillon', recent: 'Questions récentes', stale: 'Le brouillon a changé. Affinez-le à nouveau.' },
+  pt: { apply: 'Aplicar ao rascunho', cancel: 'Cancelar', cleanup: 'Remover hesitações e repetições', repair: 'Verificar correção', session: 'Rascunho', recent: 'Perguntas recentes', stale: 'O rascunho mudou. Refine novamente.' },
+  ru: { apply: 'Применить', cancel: 'Отмена', cleanup: 'Убрать паузы и повторы', repair: 'Проверьте исправление', session: 'Черновик', recent: 'Недавние вопросы', stale: 'Черновик изменился. Улучшите его ещё раз.' },
 }
 
 const previewLabels = {
@@ -50,11 +51,23 @@ const checkingLabels = {
   es: 'Comprobando el glosario…', fr: 'Vérification du glossaire…', pt: 'Verificando o glossário…', ru: 'Проверка словаря…',
 }
 
+const actionLabels = {
+  zh: ['润色草稿', '查看本次听写的建议', '改为「会话」', '保留「绘画」', '保持不变'],
+  en: ['Refine draft', 'Review suggestions for this dictation', 'Use 会话', 'Keep 绘画', 'Keep as is'],
+  ja: ['下書きを推敲', '今回の音声入力の候補を確認', '「会话」に変更', '「绘画」のままにする', '変更しない'],
+  de: ['Entwurf überarbeiten', 'Vorschläge für dieses Diktat prüfen', '会话 verwenden', '绘画 beibehalten', 'Unverändert lassen'],
+  es: ['Revisar borrador', 'Ver sugerencias para este dictado', 'Usar 会话', 'Conservar 绘画', 'Dejar como está'],
+  fr: ['Réviser le brouillon', 'Voir les suggestions pour cette dictée', 'Utiliser 会话', 'Garder 绘画', 'Garder tel quel'],
+  pt: ['Revisar rascunho', 'Ver sugestões para este ditado', 'Usar 会话', 'Manter 绘画', 'Manter como está'],
+  ru: ['Исправить черновик', 'Посмотреть варианты для этой диктовки', 'Заменить на 会话', 'Оставить 绘画', 'Оставить как есть'],
+}
+
 function labels(lang: keyof typeof mainLabels) {
+  const [draft, suggestions, adopt, keep, keepAll] = actionLabels[lang]
   const [before, after, punctuation, initials] = previewLabels[lang]
   const [base, global, workspace, glossaryStale, occurrence] = termLabels[lang]
   return { ...mainLabels[lang], before, after, punctuation, initials, base, global, workspace, glossaryStale, occurrence,
-    checking: checkingLabels[lang] }
+    draft, suggestions, adopt, keep, keepAll, checking: checkingLabels[lang] }
 }
 
 const draftLabels = {
@@ -68,7 +81,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   }
 }
 
-type Topic = 'art' | 'chat' | ''
 type Choice = 'cleanup' | 'initials' | 'punctuation' | 'session' | 'recent' | Correction['id']
 
 interface RevisionTrace {
@@ -76,7 +88,7 @@ interface RevisionTrace {
   prune(before: string, after: string): void
 }
 
-interface ReviewPlan {
+export interface ReviewPlan {
   draft: string
   topic: Topic
   choices: Choice[]
@@ -87,16 +99,6 @@ interface ReviewPlan {
 interface ReviewTerm extends TermMatch {
   /** UTF-16 offset in the original draft, stable across changes to other suggestions. */
   id: number
-}
-
-const artTerms = /幅|画布|画笔|绘图|绘制|美术|作者|作品|构图|图层|画家|画作|插画|水彩|素描|临摹|涂鸦|艺术|\bAI\s*绘画|绘画(?:课|工具|软件|风格|板|技|教程|创作|功能|模式)|\b(?:drawing|painting|canvas)\b/iu
-const sessionTerms = /聊天|对话|会话|侧边栏|消息|输入框|上下文|历史记录|草稿|\bsessions?(?:id)?\b/iu
-
-/** Select just a topic from the loaded navigation previews of this session. Never read tool output. */
-export function recentTopic(chat: { navigation?: { items(): readonly Pick<TurnNavigationItem, 'prompt'>[] } }): Topic {
-  const prompts = chat.navigation?.items().slice(-3).map(item => item.prompt.slice(0, 240)).join('\n') ?? ''
-  if (artTerms.test(prompts) || prompts.includes('绘画')) return 'art'
-  return sessionTerms.test(prompts) ? 'chat' : ''
 }
 
 const isRepair = (choice: Choice): choice is Correction['id'] => choice === 'repair' || choice.startsWith('repair:')
@@ -110,10 +112,8 @@ export function draftSuggestions(text: string, topic: Topic = ''): Choice[] {
   if (joinInitials(clean) !== clean) choices.push('initials')
   if (tidyPunctuation(clean) !== clean) choices.push('punctuation')
   for (const fix of corrections(clean)) choices.push(fix.id)
-  if (text.includes('绘画') && text.indexOf('绘画') === text.lastIndexOf('绘画') && !artTerms.test(text) && topic !== 'art') {
-    if (sessionTerms.test(text)) choices.push('session')
-    else if (topic === 'chat' && /标题|列表|置顶|归档|重命名|恢复|关闭|删除|新建|上一段|上一次/u.test(text)) choices.push('recent')
-  }
+  const sense = homophone(text, topic)
+  if (sense) choices.push(sense === 'direct' ? 'session' : sense)
   return choices
 }
 
@@ -169,7 +169,8 @@ export function reviewPlan(draft: string, topic: Topic = '', index?: CompiledTer
   if (homophone && (!index || index.has('绘画') || protectedWord)) {
     choices = choices.filter(id => id !== 'session' && id !== 'recent')
   }
-  const chatContext = !artTerms.test(draft) && topic !== 'art' && (homophone || sessionTerms.test(draft))
+  const repeated = at >= 0 && at !== draft.lastIndexOf('绘画')
+  const chatContext = homophone || (repeated && !artContext(draft) && topic !== 'art' && /聊天|会话|消息|侧边?栏|草稿/u.test(draft))
   const terms = matches.filter(item => item.from !== '绘画' || item.to !== '会话' || chatContext)
   return { draft, topic, choices, terms, index }
 }
@@ -230,9 +231,9 @@ type DraftActions = Pick<InputActions, 'captureInsertion' | 'insertText'>
 type DraftState = Pick<InputState, 'draft' | 'draftRev' | 'phase' | 'occurrences'> & Partial<Pick<InputState, 'attachmentIds'>>
 
 /** insertText is one native undo step. The editor also checks this revision at write time. */
-export function replaceDraft(actions: DraftActions, state: DraftState, result: string, restoring = false): boolean {
+export function replaceDraft(actions: DraftActions, state: DraftState, result: string): boolean {
   if (state.phase !== 'plain' || state.occurrences.length || state.attachmentIds?.length || !result.trim() || result === state.draft) return false
-  if ((!restoring && !reviewable(state.draft)) || actions.captureInsertion().draftRev !== state.draftRev) return false
+  if (!reviewable(state.draft) || actions.captureInsertion().draftRev !== state.draftRev) return false
   return actions.insertText(result, { start: 0, end: state.draft.length, draftRev: state.draftRev })
 }
 
@@ -250,33 +251,25 @@ const draftCss = `
 `
 
 type DraftUI = Pick<typeof import('@deepseek-ai/dsh-client-ui-primitives'),
-  'Button' | 'Checkbox' | 'Modal' | 'IconEditOutlineRegular'>
-type DraftProps = PropsRuntime<'conversation.composer.dock'> & PropsLocale<typeof draftNamespace>
+  'Button' | 'Checkbox' | 'Modal'>
 
-interface Review extends ReviewPlan {
+export interface Review extends ReviewPlan {
   rev: number
   scope?: GlossaryScope
-}
-
-interface Undo {
-  before: string
-  after: string
-  rev: number
-  failed?: boolean
 }
 
 interface PreviewProps extends PropsLocale<typeof draftNamespace> {
   review: Review
   stale: boolean
   apply(result: string): boolean
+  keep?(): void
   cancel(): void
 }
 
-export function registerDraft(ctx: Context, React: typeof import('react'), ui: DraftUI): void {
-  const { createElement: h, useEffect, useId, useState } = React
-  const { Button, Checkbox, Modal, IconEditOutlineRegular } = ui
-  const name = 'conversation.composer.dock'
-  function Preview({ review, stale, apply, cancel, t }: PreviewProps) {
+export function createPreview(ctx: Context, React: typeof import('react'), ui: DraftUI) {
+  const { createElement: h, useId, useState } = React
+  const { Button, Checkbox, Modal } = ui
+  function Preview({ review, stale, apply, keep, cancel, t }: PreviewProps) {
     const [included, setIncluded] = useState(() => initialChoices(review.choices))
     const { revised, terms } = React.useMemo(() => reviewResult(review, included), [review, included])
     const [checked, setChecked] = useState(() => terms
@@ -351,11 +344,12 @@ export function registerDraft(ctx: Context, React: typeof import('react'), ui: D
       })
     }
     return h(Modal, {
-      open: true, title: t('review'), closeLabel: t('cancel'), onClose: close,
+      open: true, title: t(keep ? 'suggestions' : 'draft'), closeLabel: t('cancel'), onClose: close,
       className: 'dr-review', contentClassName: 'dr-review-content',
       footer: h('div', { className: 'dr-review-actions' },
         busy && !stale && h('small', { role: 'status' }, t('checking')),
         h(Button, { variant: 'outline', onClick: close }, t('cancel')),
+        keep && h(Button, { variant: 'outline', disabled: busy, onClick: () => { keep(); close() } }, t('keepAll')),
         h(Button, { variant: 'primary', disabled: !!error || busy || result === review.draft,
           onClick: submit }, t('apply'))),
     },
@@ -368,44 +362,6 @@ export function registerDraft(ctx: Context, React: typeof import('react'), ui: D
       error && h('div', { role: 'alert' }, t(error)))
   }
 
-  function Draft({ useInput, useChat, inputActions, sessionId, useWorkspaces, t }: DraftProps) {
-    const state = useInput(value => value)
-    const { draft, draftRev } = state
-    const topic = useChat(chat => draft.includes('绘画') ? recentTopic(chat) : '')
-    const scope = useGlossary(React, sessionId, useWorkspaces)
-    const [review, setReview] = useState<Review>()
-    const [undo, setUndo] = useState<Undo>()
-    const eligible = state.phase === 'plain' && !state.occurrences.length && !state.attachmentIds?.length && !!draft
-    const restore = eligible && undo && undo.rev === draftRev && undo.after === draft
-    const open = eligible && review && review.rev === draftRev && review.draft === draft && review.topic === topic
-    useEffect(() => {
-      if (review && !open) setReview(undefined)
-      if (undo && !restore) setUndo(undefined)
-    }, [review, undo, open, restore])
-    if (!eligible) return null
-    const plan = reviewPlan(draft, topic, scope?.index)
-    const suggested = plan.choices.length || plan.terms.length
-    if (!restore && !suggested && !open) return null
-    const revert = () => {
-      if (!undo) return
-      if (replaceDraft(inputActions, state, undo.before, true)) setUndo(undefined)
-      else setUndo({ ...undo, failed: true })
-    }
-    const apply = (result: string) => {
-      if (!replaceDraft(inputActions, state, result)) return false
-      setUndo({ before: draft, after: result, rev: inputActions.captureInsertion().draftRev })
-      setReview(undefined)
-      return true
-    }
-    return h(React.Fragment, null,
-      suggested > 0 && h(Button, { size: 'sm', variant: 'ghost', 'aria-haspopup': 'dialog',
-        onClick: () => setReview({ ...plan, rev: draftRev, scope }),
-        icon: h(IconEditOutlineRegular, { size: 14 }) }, t('review')),
-      restore && h(Button, { size: 'sm', variant: 'ghost', onClick: revert }, t('undo')),
-      restore && undo.failed && h('span', { role: 'alert' }, t('stale')),
-      open && h(Preview, { review, stale: review.scope !== scope, apply, cancel: () => setReview(undefined), t }))
-  }
   ctx.effect(() => ctx.locale.register(draftNamespace, draftLabels))
-  ctx.slots.inject(name, () => ctx.slots.register({ name, id: draftNamespace, order: 25, locale: draftNamespace },
-    props => h(Draft, { ...props, key: props.sessionId })))
+  return Preview
 }

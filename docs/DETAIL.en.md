@@ -1,32 +1,19 @@
-When suggestions are available, choose **Refine dictation** beside the composer.
-Compare the proposed changes with the original, select the edits you want and choose **Apply to draft**.
-You can undo before editing again.
-
-Review drafts from any source. The glossary applies only to manual previews.
-In manual review, confirm changes to dates and negations individually.
-The plugin never sends a message.
-
-Changes to the mode, rules and switches in **After dictation** save automatically.
-For **DSH**, select a provider and model and confirm consent when prompted.
-Set the maximum wait to a whole number from 500 to 15000 ms.
-Leave the field or press Enter to save.
-
+Choose **Refine this dictation** beside the microphone to edit just the latest dictation.
 Only Qwen supports basic rules and automatic refinement.
-For Qwen, **Refine automatically** is on by default.
-Other engines keep the switch off and disabled. Switching back to Qwen restores your preference.
-In manual mode, the original goes straight into the draft.
-The model refines that dictation only when you press the button beside the microphone.
-If refinement fails, the original stays in the draft.
-Use the same button to retry.
+Other engines require a click. You can undo and redo changes.
+If refinement fails, the original stays and you can retry.
 
-**Undo refinement** appears beside the microphone only if automatic or manual refinement changes the text.
-Click to restore just this dictation, then **Redo refinement** to restore the edit.
-Switch back and forth to compare both versions in the input box without another model call.
-A yellow badge on the undo button flags changes worth checking.
+In the built-in composer, both modes use the same local glossary.
+When a Chinese dictation clearly refers to a chat session, refinement corrects 绘画 (painting) to 会话 (session).
+If the meaning is unclear, you choose.
+For art, 绘画 stays.
 
-Each **DSH** refinement sends the full original transcript to the selected provider.
-Only Qwen can send transcripts automatically when automatic refinement is on.
-If you turn it off, turning it back on requires fresh consent.
-Loading the model list may use the network. Text may contain sensitive data.
-The selected speech engine processes audio. The refinement model receives only text.
-Each attempt may use the network and incur charges.
+Even without a microphone or model, choose **Refine draft** to preview local suggestions.
+Select your edits and choose **Apply to draft**.
+You decide when to send the message.
+
+With your consent, **DSH** sends the full original transcript to your provider on every attempt, including retries.
+It omits the glossary and the rest of your draft.
+Automatic sending requires Qwen with automatic refinement on.
+Turning it back on requires fresh consent. Text may be sensitive.
+Network access and charges may apply.

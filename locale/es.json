@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Refinamiento de dictado",
-    "description": "Revisa borradores y términos. Usa el botón junto al micrófono para revisar un dictado. Solo Qwen admite reglas básicas y revisión automática.",
+    "description": "Revisa dictados y borradores en el campo de texto, corrige errores de transcripción según el contexto y deshaz cambios.",
     "detail": "docs/DETAIL.es.md"
   }
 }
