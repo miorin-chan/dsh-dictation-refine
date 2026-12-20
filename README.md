@@ -11,9 +11,9 @@ Draft previews work without a voice engine, microphone or model.
 ## Refine a draft
 
 Try “呃，我想，我想检查 D S H。” in the composer.
-Choose **Refine dictation** to preview “我想检查 DSH。”.
+Choose **Refine draft** on the right of the composer to preview “我想检查 DSH。”.
 Choose **Apply to draft** and check it before sending.
-**Undo cleanup** is available until you edit again.
+Undo and redo are available until you edit again.
 The plugin never sends a message.
 
 Hesitations, repeated openings, spaced initials and case-only spelling fixes start selected.
@@ -25,8 +25,9 @@ Reopen a stale preview after changing a draft or its terms.
 
 ## Glossary
 
-Open **Plugins → Dictation refine → Manual refinement → Glossary → Manage** to edit spellings and aliases.
-The glossary applies only to manual previews, independently of dictation settings.
+Open **Plugins → Dictation refine → Terms and corrections → Glossary → Manage** to edit spellings and aliases.
+The native composer uses the same local glossary for automatic refinement, on-demand refinement and draft previews.
+The model receives neither the glossary nor recent prompts.
 Workspace terms take precedence over personal global entries, then the built-in dictionary.
 Disable an inherited entry or restore it later.
 The preview selects `github → GitHub` by default and leaves `给特哈布 → GitHub` unchecked.
@@ -85,7 +86,19 @@ Press the button beside the microphone to refine it.
 If you previously selected **Rules**, you will see **Raw** instead.
 Switching engines alone preserves your settings for when you return to Qwen.
 
-With the native voice control, one button changes with the latest dictation.
+The native composer limits refinement to the latest dictation.
+Update both Qwen and Dictation refine to check for local corrections even when the model returns the original.
+
+| Chinese dictation | Result |
+| --- | --- |
+| 把当前绘画移到侧边栏 | Corrects 绘画 to 会话 (session). Undo restores the original. |
+| 把我的绘画改个名字 | Keeps the wording. Choose **会话？** to use 会话 or keep 绘画. Escape leaves the choice open for later. |
+| 把这幅绘画移到画布上 | Keeps 绘画 (painting) without a suggestion. |
+
+For several suggestions, choose **Review suggestions for this dictation** and select individual changes.
+Choose **Keep as is** to dismiss the remaining suggestions.
+Custom spellings and disabled entries take priority.
+Unresolved glossary data, ambiguous context or multiple occurrences of 绘画 prevent automatic substitution.
 
 - When automatic refinement is off or the model times out, fails or returns blank text,
   a refinement button appears once the original transcript is in the draft.
@@ -93,8 +106,9 @@ With the native voice control, one button changes with the latest dictation.
   Success replaces only that passage.
   If the call fails, the original stays intact and you can try again.
 - If automatic or manual refinement changes the text, click **Undo** to restore the original passage.
-  If the model returns the original unchanged, the button disappears.
-- Click **Redo** to restore the same model output and any warning badge.
+  Suggestions can appear alongside Undo.
+  With no changes or suggestions, both controls disappear.
+- Click **Redo** to restore the last result, including accepted suggestions and any warning badge.
   You can switch back and forth without another model call.
   The surrounding draft stays intact.
 
