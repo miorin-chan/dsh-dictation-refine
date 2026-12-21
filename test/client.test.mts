@@ -9,7 +9,7 @@ const read = (path: string) => readFile(new URL('../' + path, import.meta.url), 
 const manifest = JSON.parse(await read('package.json'))
 const code = await read(manifest.exports['./client'])
 const ns = 'dsh-dictation-refine'
-type Entry = { name: string, id?: string, key?: string, locale?: string }
+type Entry = { name: string, id?: string, key?: string, locale?: string, priority?: number, inject?: () => unknown }
 type Module = { id: string, factory(load: (key: string) => unknown): { apply(ctx: unknown): void } }
 type Labels = Record<string, Record<string, string>>
 const registrations: Module[] = []
@@ -23,6 +23,16 @@ function mount(ui?: Record<string, unknown>) {
   const effects: (() => void)[] = []
   const texts = new Map<string, Labels>()
   const entries = new Set<Entry>()
+  const listeners = new Set<() => void>()
+  const activity = 'conversation.input.activity'
+  const occupants = new Map<Entry, unknown>()
+  function register(entry: Entry, component: unknown) {
+    assert.equal(typeof component, 'function')
+    entries.add(entry)
+    if (entry.name === activity) occupants.set(entry, { component, options: entry, ...entry })
+    return () => { entries.delete(entry); occupants.delete(entry) }
+  }
+  const ordered = () => [...occupants.keys()].sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0)).map(e => occupants.get(e))
   plugin.apply({
     on: (name: string) => assert.equal(name, 'miorin/dictation-refine/plan'),
     effect: (install: () => () => void) => effects.push(install()),
@@ -33,16 +43,13 @@ function mount(ui?: Record<string, unknown>) {
     } },
     slots: {
       inject: (_slot: string, install: () => () => void) => effects.push(install()),
-      register(entry: Entry, component: unknown) {
-        assert.equal(typeof component, 'function')
-        entries.add(entry)
-        return () => entries.delete(entry)
-      },
+      register, entries: ordered, entriesOfSlot: () => ordered().slice(0, 1),
+      subscribe: (_slot: string, fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) },
     },
   })
-  return { texts, entries, dispose() {
+  return { texts, entries, register, notify() { for (const fn of listeners) fn() }, dispose() {
     while (effects.length) effects.pop()!()
-    assert.equal(texts.size + entries.size, 0)
+    assert.equal(texts.size + entries.size + listeners.size, 0)
   } }
 }
 
@@ -61,4 +68,26 @@ test('a missing recorder leaves settings available and all eight locales release
     assert.doesNotMatch(Object.values(locale).join(' '), /Qwen|千问/)
   }
   dispose()
+})
+
+test('the voice delegate follows late native registration and yields to a competing slot owner', () => {
+  const slots = mount({})
+  const name = 'conversation.input.activity'
+  const injected = { hooks: {}, transcribe() {}, createRecording() {} }
+  const remove = slots.register({ name, locale: 'voice-input', inject: () => injected }, function VoiceInput() {})
+  slots.notify()
+  slots.notify()
+  const delegate = () => [...slots.entries].filter(e => e.priority === -1)
+  assert.equal(delegate().length, 1)
+  assert.equal(delegate()[0].inject!(), injected)
+  const release = slots.register({ name, priority: -2 }, function Other() {})
+  slots.notify()
+  assert.equal(delegate().length, 0)
+  release()
+  slots.notify()
+  assert.equal(delegate().length, 1)
+  remove()
+  slots.notify()
+  assert.equal(delegate().length, 0)
+  slots.dispose()
 })
