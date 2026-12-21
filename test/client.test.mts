@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
+import { defaults } from '../lib/preferences.js'
+import type { forEditor } from '../lib/passage.js'
 const primitives = '@deepseek-ai/dsh-client-ui-primitives'
 const require = createRequire(import.meta.url)
 const read = (path: string) => readFile(new URL('../' + path, import.meta.url), 'utf8')
@@ -26,6 +28,8 @@ function mount(ui?: Record<string, unknown>) {
   const listeners = new Set<() => void>()
   const activity = 'conversation.input.activity'
   const occupants = new Map<Entry, unknown>()
+  type Plan = (sessionId: string, signal: AbortSignal, workspaceId?: string) => ReturnType<typeof forEditor>
+  let plan!: Plan
   function register(entry: Entry, component: unknown) {
     assert.equal(typeof component, 'function')
     entries.add(entry)
@@ -34,9 +38,12 @@ function mount(ui?: Record<string, unknown>) {
   }
   const ordered = () => [...occupants.keys()].sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0)).map(e => occupants.get(e))
   plugin.apply({
-    on: (name: string) => assert.equal(name, 'miorin/dictation-refine/plan'),
+    on(name: string, listener: Plan) {
+      assert.equal(name, 'miorin/dictation-refine/plan')
+      plan = listener
+    },
     effect: (install: () => () => void) => effects.push(install()),
-    locale: { register(key: string, labels: Labels) {
+    locale: { bind: () => (key: string) => key, register(key: string, labels: Labels) {
       assert.ok(!texts.has(key))
       texts.set(key, labels)
       return () => texts.delete(key)
@@ -47,7 +54,7 @@ function mount(ui?: Record<string, unknown>) {
       subscribe: (_slot: string, fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) },
     },
   })
-  return { texts, entries, register, notify() { for (const fn of listeners) fn() }, dispose() {
+  return { texts, entries, register, plan, notify() { for (const fn of listeners) fn() }, dispose() {
     while (effects.length) effects.pop()!()
     assert.equal(texts.size + entries.size + listeners.size, 0)
   } }
@@ -68,6 +75,25 @@ test('a missing recorder leaves settings available and all eight locales release
     assert.doesNotMatch(Object.values(locale).join(' '), /Qwen|千问/)
   }
   dispose()
+})
+
+test('the public plan preserves workspace-only transcripts and stops on revision change or unload', async t => {
+  const { plan, dispose } = mount()
+  const signal = new AbortController().signal
+  const requests: object[] = []
+  const preferences = { ...defaults, mode: 'auto', provider: 'test', model: 'editor', terms: true }
+  t.mock.method(browser, 'fetch', async (url: URL, init: RequestInit) => {
+    if (url.pathname.endsWith('/plan')) return Response.json({ revision: 7, preferences })
+    requests.push(JSON.parse(String(init.body)))
+    return new Response(null, { status: 409 })
+  })
+  const editor = await plan('', signal, 'workspace')
+  assert.ok(editor?.automatic)
+  const text = '  原样保留引擎的转写。\n'
+  await assert.rejects(editor.refine(text, signal, 'auto'), /stale/)
+  dispose()
+  await assert.rejects(editor.refine(text, signal, 'manual'), /cancelled/)
+  assert.deepEqual(requests, [{ text, revision: 7, trigger: 'auto', sessionId: '', workspaceId: 'workspace' }])
 })
 
 test('the voice delegate follows late native registration and yields to a competing slot owner', () => {

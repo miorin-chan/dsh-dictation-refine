@@ -10,7 +10,7 @@ import { forEditor } from '../lib/passage.js'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    'miorin/dictation-refine/plan'(sessionId: string, signal: AbortSignal): ReturnType<typeof forEditor>
+    'miorin/dictation-refine/plan'(sessionId: string, signal: AbortSignal, workspaceId?: string): ReturnType<typeof forEditor>
   }
 }
 
@@ -24,8 +24,8 @@ export function apply(ctx: Context) {
   ctx.effect(() => ctx.locale.register(NS, LABELS))
   const lifetime = new AbortController()
   ctx.effect(() => () => lifetime.abort())
-  ctx.on('miorin/dictation-refine/plan', (sessionId, signal) =>
-    forEditor(sessionId, AbortSignal.any([signal, lifetime.signal]), ctx.locale.bind(NS)('apple')))
+  ctx.on('miorin/dictation-refine/plan', (sessionId, signal, workspaceId) =>
+    forEditor(sessionId, AbortSignal.any([signal, lifetime.signal]), ctx.locale.bind(NS)('apple'), workspaceId))
   const Settings = createSettings(ui, ui && registerVoice(ctx, ui))
   ctx.slots.inject(name, () => ctx.slots.register({ name, key: '@miorin/dsh-dictation-refine', locale: NS },
     props => props.view === 'page' ? React.createElement(Settings, { t: props.t }) : null))

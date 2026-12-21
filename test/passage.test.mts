@@ -58,6 +58,15 @@ function recorder(t: TestContext, mode: 'manual' | 'auto' | 'raw') {
   return { calls, requests, state, token, controller, dictate, edit, apply, native }
 }
 
+test('original mode leaves the entire native transcript untouched and never asks a model', async t => {
+  const f = recorder(t, 'raw')
+  f.native.value.text = `  ${original}\n`
+  assert.equal(await f.dictate(), f.native)
+  assert.equal(f.state.draft, `开头。  ${original}\n末尾。`)
+  assert.equal(f.controller.read(), undefined)
+  assert.deepEqual(f.requests, [])
+})
+
 test('manual starts verbatim, follows surrounding edits and toggles both versions without another call', async t => {
   const f = recorder(t, 'manual')
   assert.equal(await f.dictate(), f.native)
@@ -137,6 +146,20 @@ test('another editor receives a fixed model, the actual trigger and differences 
   session.abort()
   await assert.rejects(provider.refine(original, signal, 'manual'), /cancelled/)
   assert.deepEqual(f.requests, [{ revision: 9, trigger: 'manual', text: original, sessionId: 'editor' }])
+})
+
+test('switching editors discards even a late success without sending the new session the old transcript', async t => {
+  const f = recorder(t, 'auto')
+  const session = new AbortController()
+  const provider = await forEditor('first', session.signal, 'Apple')
+  const late = Promise.withResolvers<Response>()
+  f.calls.respond = () => late.promise
+  const pending = provider.refine(original, signal, 'auto')
+  session.abort()
+  await forEditor('second', signal, 'Apple')
+  late.resolve(Response.json({ status: 'polished', text: refined, items: [item] }))
+  await assert.rejects(pending, /cancelled/)
+  assert.deepEqual(f.requests, [{ revision: 9, trigger: 'auto', text: original, sessionId: 'first' }])
 })
 
 test('a stalled model never replaces the transcript even when the adapter ignores cancellation', async () => {

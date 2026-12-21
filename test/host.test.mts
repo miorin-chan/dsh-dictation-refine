@@ -74,6 +74,25 @@ test('upgrade, trigger and glossary consent are enforced before dispatch, indepe
   assert.match(calls[1].system, /Maya/)
   assert.equal(reads, 1)
   remove()
+  const editor = { ...input, sessionId: '', workspaceId: 'workspace-a' }
+  await api('polish', { ...editor, workspaceId: 42 }, 400)
+  const started = Promise.withResolvers<AbortSignal>()
+  const terms = Promise.withResolvers<{ from: string, to: string }[]>()
+  const release = ctx.on('miorin/draft-glossary/terms', async (id, signal, workspaceId) => {
+    assert.equal(id, '')
+    assert.equal(workspaceId, editor.workspaceId)
+    started.resolve(signal!)
+    return terms.promise
+  })
+  const pending = api('polish', editor)
+  const lookup = await started.promise
+  await api('settings', { revision: 8, preferences: { ...next.preferences, timeoutMs: 1200 } })
+  assert.ok(lookup.aborted)
+  terms.resolve([{ from: '迟到', to: 'Late' }])
+  assert.deepEqual(await pending, { status: 'cancelled', text: original, items: [], termCount: 0 })
+  assert.equal(calls.length, 2)
+  release()
+  input.revision++
   reply = '   '
   assert.deepEqual(await api('polish', input), { status: 'failed', text: original, items: [], termCount: 0 })
   assert.doesNotMatch(calls[2].system, /Maya/)

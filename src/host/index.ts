@@ -13,7 +13,7 @@ export const inject = ['storageDomain', 'connection']
 interface Term { from: string; to: string }
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    'miorin/draft-glossary/terms'(sessionId: string, signal?: AbortSignal): Promise<readonly Term[] | undefined>
+    'miorin/draft-glossary/terms'(sessionId: string, signal?: AbortSignal, workspaceId?: string): Promise<readonly Term[] | undefined>
   }
 }
 
@@ -28,9 +28,9 @@ const valueSchema = {
 class Conflict extends Error {}
 class Invalid extends Error {}
 
-async function references(ctx: Context, sessionId: string, signal: AbortSignal) {
+async function references(ctx: Context, sessionId: string, signal: AbortSignal, workspaceId?: string) {
   try {
-    const terms = await ctx.serial('miorin/draft-glossary/terms', sessionId, signal)
+    const terms = await ctx.serial('miorin/draft-glossary/terms', sessionId, signal, workspaceId)
     return terms?.map(({ from, to }) => [from, to]) ?? []
   } catch { return [] }
 }
@@ -88,7 +88,8 @@ export async function apply(ctx: Context) {
     const body = await request.json().catch(() => null)
     if (typeof body?.text !== 'string' || !body.text.trim() || !Number.isSafeInteger(body.revision)
       || (body.trigger !== 'manual' && body.trigger !== 'auto')
-      || (body.sessionId !== undefined && typeof body.sessionId !== 'string')) throw new Invalid()
+      || (body.sessionId !== undefined && typeof body.sessionId !== 'string')
+      || (body.workspaceId !== undefined && typeof body.workspaceId !== 'string')) throw new Invalid()
     const { preferences: prefs, revision } = plan()
     if (changing || revision !== body.revision || prefs.mode === 'raw' || (body.trigger === 'auto' && prefs.mode !== 'auto')) {
       throw new Conflict()
@@ -96,7 +97,8 @@ export async function apply(ctx: Context) {
     const signal = AbortSignal.any([lifetime.signal, request.signal])
     let termCount = 0
     const result = await polish(body.text, prefs, async (text, prompt, stop) => {
-      const terms = prefs.terms && body.sessionId ? await references(ctx, body.sessionId, stop) : []
+      const terms = prefs.terms && body.sessionId !== undefined
+        ? await references(ctx, body.sessionId, stop, body.workspaceId) : []
       stop.throwIfAborted()
       if (terms.length) {
         termCount = terms.length

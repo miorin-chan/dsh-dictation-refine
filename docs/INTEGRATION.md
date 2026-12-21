@@ -52,19 +52,21 @@ import type { VoiceRefinement } from '@miorin/dsh-voice-dictation'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    'miorin/dictation-refine/plan'(sessionId: string, signal: AbortSignal): Promise<VoiceRefinement | undefined>
+    'miorin/dictation-refine/plan'(sessionId: string, signal: AbortSignal, workspaceId?: string): Promise<VoiceRefinement | undefined>
   }
 }
 
-const refinement = await ctx.serial('miorin/dictation-refine/plan', sessionId, lifetime.signal)
+const refinement = await ctx.serial('miorin/dictation-refine/plan', sessionId, lifetime.signal, workspaceId)
 ```
 
-将返回值置于 `DictationEditor.refinement`。
+没有 DSH 会话时，传空串和当前工作区标识。无工作区时省略第三参。
+传给 `refine` 的原文是 `remote.speech.transcribe` 返回的标准 `value.text`，保留首尾空白。
+每次自动润色只调用一次，切换版本直接使用保存的文本。
 插件停用、保留原文或读取失败时返回 `undefined`，继续走普通听写。
 对象包含 `model`、`revision`、`automatic` 和 `refine(text, signal, trigger)`。
 调用方按实际动作传 `manual` 或 `auto`，成功取得 `{ text, items }`。
 文字相同时无需建立第二个版本。失败时 Promise 拒绝，编辑器保留原文。
-每次新录音或会话切换都重新取计划并取消旧生命周期。
+每次新录音、会话或工作区切换都取消旧生命周期，下次听写重新取计划。
 ACP 和边记部各自处理长度上限、插入冲突、展示和版本历史。
 
 ## Host 接口与授权
@@ -79,7 +81,7 @@ ACP 和边记部各自处理长度上限、插入冲突、展示和版本历史�
 | `GET /settings` | 额外返回 `macHost`、`appleAvailable`、`providers` 和可选的 `renewConsent`。 |
 | `GET /models?provider=…` | 列出指定服务商的模型。查询可能联网。 |
 | `POST /settings` | 传 `revision` 和完整 `preferences`。新增 DSH 外发、更换服务商或模型、改为自动、启用术语时确认 `consent: 'transcript'`，此时若带词条还需 `termsConsent: true`。 |
-| `POST /polish` | 传 `{ revision, text, trigger, sessionId? }`，其中 `trigger` 为 `manual` 或 `auto`。只使用宿主已保存的目标。 |
+| `POST /polish` | 传 `{ revision, text, trigger, sessionId?, workspaceId? }`，其中 `trigger` 为 `manual` 或 `auto`。只使用宿主已保存的目标。 |
 
 `preferences` 有 `mode`（`raw`、`manual`、`auto`）、`target`（`apple`、`provider`）、
 `provider`、`model`、`timeoutMs` 和 `terms`。
@@ -91,13 +93,16 @@ ACP 和边记部各自处理长度上限、插入冲突、展示和版本历史�
 `polished` 表示有变化，`unchanged` 表示未变，`failed`、`timeout`、`cancelled` 返回原文。
 `items` 是 `{ before, after }` 列表。
 `termCount` 只计随附词条。取消无法收回服务商已收到的文字。
-模型仅收到润色指令、完整听写原文和用户允许的词对，草稿前后文与会话标识不放进模型请求。
+模型仅收到润色指令、完整听写原文和用户允许的词对，草稿前后文、会话与工作区标识不放进模型请求。
 
 ## 术语和升级
 
-仅开启参考且有会话标识时，Host 调用 `ctx.serial('miorin/draft-glossary/terms', sessionId, signal)`。
-草稿术语校对负责按会话解析工作区并筛选有效个人写法，返回只读的 `{ from, to }` 列表。
-缺席或不可用时按无词条处理。润色插件不打开 `qwen3_glossary`，也不注册词库管理工具。
+仅开启参考且提供 `sessionId` 字段时，
+Host 调用 `ctx.serial('miorin/draft-glossary/terms', sessionId, signal, workspaceId)`。
+草稿术语校对按会话解析工作区并筛选有效个人写法，返回只读的 `{ from, to }` 列表。
+`sessionId` 为空串时按已登记的工作区解析，未指定工作区时仅取全局个人写法。
+会话与指定工作区不符、工作区未知时不附带词条。缺席或不可用时按无词条处理。
+润色插件不打开 `qwen3_glossary`，也不注册词库管理工具。
 
 继续使用配置档存储域 `dictation_refine` 版本 1 的 `choices` 表、`automatic` 键。
 读取旧记录不会写回。旧 DSH 选择保留服务商和模型，重新确认前使用原文。
@@ -115,5 +120,9 @@ ACP 和边记部各自处理长度上限、插入冲突、展示和版本历史�
   这些观察不保证模型每次改写相同。
 - 自动化测试用固定的转写、草稿、服务商和网络响应验证授权、保留原文、超时、取消、冲突、撤销重做及提示。
   测试不代表对真实麦克风、云端服务、其他编辑器或新界面的实测。
+- 将两个插件的 Host 加载到同一 Cordis 上下文，使用内存存储、两个合成工作区和模拟模型。
+  会话和独立编辑器分别取到自己的词条，无工作区时只取全局个人写法。
+  会话与工作区冲突、工作区未知或术语插件停用时均未附带词条。
+  六次调用各发送一次转写原文，保留首尾空白，均未发送停用项和工作区标识。
 - 界面复核需在一次性配置档检查深浅主题、窄屏、焦点和 Escape，切换识别引擎，验证录音中编辑造成的冲突、
   放弃插入、取消润色和插件启停。
