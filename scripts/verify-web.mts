@@ -142,12 +142,28 @@ export function apply(ctx) {
       await settle()
 
       // A dictation arrives verbatim. Refining it shows every edit where the text stands.
-      const dictate = byText('', '[data-composer-card] button[aria-label*="语音"], [data-composer-card] button[aria-label*="录音"], [data-composer-card] button[aria-label*="听写"]')
+      const dictate = byText('', '[data-composer-card] button:not([data-voice-action])[aria-label*="语音"], [data-composer-card] button:not([data-voice-action])[aria-label*="录音"], [data-composer-card] button:not([data-voice-action])[aria-label*="听写"]')
+      const centerX = (expr: string) => page.eval(`(()=>{ const r = (${expr}).getBoundingClientRect(); return r.left + r.width / 2 })()`) as Promise<number>
       await page.waitFor(`Boolean(${dictate})`, 8000)
+      const micBefore = await centerX(dictate)
       await page.click(dictate)
+      await wait('[aria-label="停止并识别"]')
+      const stopDuring = await centerX(bySel('[aria-label="停止并识别"]'))
+      assert.ok(Math.abs(stopDuring - micBefore) <= 3, `stop drifted from mic: ${stopDuring} vs ${micBefore}`)
       await sleep(900)
       await click('[aria-label="停止并识别"]')
       await expectDraft('说明：' + spoken)
+      await wait(action('refine'))
+      // Refine sits to the left of the mic so start/stop stay anchored at the same coordinate.
+      const micAfter = await centerX(dictate)
+      assert.ok(Math.abs(micAfter - micBefore) < 0.5, `mic drifted after refine appeared: ${micAfter} vs ${micBefore}`)
+      assert.equal(await page.eval(`(${bySel(action('refine'))}).getBoundingClientRect().right <= (${dictate}).getBoundingClientRect().left`), true)
+      // Cancelling a follow-up recording keeps the prior refine action intact.
+      await page.click(dictate)
+      await wait('[aria-label="停止并识别"]')
+      assert.ok(Math.abs(await centerX(bySel('[aria-label="停止并识别"]')) - micBefore) <= 3)
+      await click('[aria-label="取消"]')
+      await wait(action('refine'))
       await shot('dictated')
       const height = () => page.eval(`document.querySelector('[data-composer-card]').getBoundingClientRect().height`)
       const resting = await height()
@@ -155,6 +171,7 @@ export function apply(ctx) {
       await expectDraft('说明：' + polished)
       await wait(layer)
       await sleep(200)
+      assert.ok(Math.abs(await centerX(dictate) - micBefore) < 0.5, 'mic stays anchored while comparison is open')
       const refined = reviewed(['嗯，', true], ['会话', true], ['。', true])
       assert.deepEqual(await review(), refined)
       assert.deepEqual(await at('说明', 0, layer), await at('说明', 0))
@@ -285,6 +302,20 @@ export function apply(ctx) {
       await expectDraft('')
       await sleep(300)
       assert.deepEqual(await review(), closed)
+      // Two consecutive manual dictations merge into a single refinement request covering both.
+      for (let i = 0; i < 2; i++) {
+        await page.click(dictate)
+        await wait('[aria-label="停止并识别"]')
+        await sleep(500)
+        await click('[aria-label="停止并识别"]')
+        await expectDraft(spoken.repeat(i + 1))
+      }
+      await click(action('refine'))
+      await expectDraft(polished)
+      assert.equal((await page.eval('window.polishRequests.at(-1)')), spoken + spoken)
+      await click(action('undo'))
+      await expectDraft(spoken + spoken)
+      await click(action('done'))
       await shot('sent')
       console.log(scheme, 'in-place comparison and selection passed')
     } catch (error) {

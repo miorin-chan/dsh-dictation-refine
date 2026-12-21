@@ -338,3 +338,129 @@ test('a stalled model never replaces the transcript even when the adapter ignore
     assert.deepEqual(result, { status: 'timeout', text: original })
   } finally { clearTimeout(keepAlive) }
 })
+
+test('native consecutive manual dictations merge until refined or interrupted by typing or cursor movement', async t => {
+  const f = recorder(t, 'manual', 'ws-1')
+  let caret = 3
+  const baseInsert = f.editor.insertText
+  const actions = {
+    captureInsertion: () => ({ draftRev: f.state.draftRev, start: caret, end: caret }),
+    insertText(text: string, span: { draftRev: number; start: number; end: number }) {
+      const ok = baseInsert(text, span)
+      if (ok) caret = span.start + text.length
+      return ok
+    },
+  }
+  const spoken = ['嗯第一段', '然后第二段', '第三段', '第四段', '第五段', '第六段']
+  const controller = createPassage('session', actions, async () => ({
+    ok: true as const, value: { text: spoken.shift()!, audioSeconds: 1, inferenceSeconds: 0.1 },
+  }), 'Apple', () => 'ws-1')
+  f.calls.respond = async () => {
+    const text = (f.requests.at(-1) as { text: string }).text
+    return Response.json({ status: 'polished', text: text.replace(/嗯|然后/g, ''), items: [], termCount: 0 })
+  }
+  const dictate = async () => {
+    controller.suspend()
+    const selection = actions.captureInsertion()
+    const result = await controller.transcribe(f.token, signal)
+    assert.ok(result.ok)
+    assert.ok(actions.insertText(result.value.text, selection))
+    controller.sync({ ...f.state }, false)
+  }
+  const apply = async () => { await controller.apply(); controller.sync({ ...f.state }, false) }
+  controller.sync({ ...f.state }, false)
+  await dictate()
+  await dictate()
+  assert.equal(f.state.draft, '开头。嗯第一段然后第二段末尾。')
+  assert.equal(controller.read().action?.original, '嗯第一段然后第二段')
+  await apply()
+  assert.equal(f.state.draft, '开头。第一段第二段末尾。')
+  assert.deepEqual(f.requests.map(r => (r as { text: string }).text), ['嗯第一段然后第二段'])
+  controller.toggleEdit(); controller.sync({ ...f.state }, false)
+  assert.equal(f.state.draft, '开头。嗯第一段然后第二段末尾。')
+  controller.toggleEdit(); controller.sync({ ...f.state }, false)
+  assert.equal(f.state.draft, '开头。第一段第二段末尾。')
+  // Once refined, the next manual dictation starts a fresh passage.
+  await dictate()
+  await apply()
+  assert.deepEqual(f.requests.map(r => (r as { text: string }).text), ['嗯第一段然后第二段', '第三段'])
+  // Typing any character between two unpolished dictations breaks continuity.
+  await dictate()
+  f.state.draft = f.state.draft.slice(0, caret) + ' ' + f.state.draft.slice(caret)
+  f.state.draftRev++; caret++
+  controller.sync({ ...f.state }, false)
+  await dictate()
+  await apply()
+  assert.deepEqual(f.requests.map(r => (r as { text: string }).text), ['嗯第一段然后第二段', '第三段', '第五段'])
+  // Moving the cursor without editing also breaks continuity.
+  caret = 0
+  await dictate()
+  await apply()
+  assert.deepEqual(f.requests.map(r => (r as { text: string }).text), ['嗯第一段然后第二段', '第三段', '第五段', '第六段'])
+})
+
+test('native auto consecutive dictations stitch diffs incrementally and preserve prior passage on cancel or empty audio', async t => {
+  const f = recorder(t, 'auto', 'ws-1')
+  let caret = 3
+  const baseInsert = f.editor.insertText
+  const actions = {
+    captureInsertion: () => ({ draftRev: f.state.draftRev, start: caret, end: caret }),
+    insertText(text: string, span: { draftRev: number; start: number; end: number }) {
+      const ok = baseInsert(text, span)
+      if (ok) caret = span.start + text.length
+      return ok
+    },
+  }
+  const replies: Array<{ ok: true; value: { text: string } } | { ok: false }> = [
+    { ok: true, value: { text: '嗯第一段' } },
+    { ok: true, value: { text: '   ' } },
+    { ok: false },
+    { ok: true, value: { text: '先别发' } },
+  ]
+  const controller = createPassage('session', actions, async () => replies.shift()!, 'Apple', () => 'ws-1')
+  f.calls.respond = async () => {
+    const text = (f.requests.at(-1) as { text: string }).text
+    if (text === '嗯第一段') return Response.json({ status: 'polished', text: '第一段', items: [{ before: '嗯', after: '' }], termCount: 1 })
+    return Response.json({ status: 'polished', text: '先发', items: [{ before: '别', after: '' }], termCount: 2 })
+  }
+  controller.sync({ ...f.state }, false)
+  // Segment 1 succeeds and user restores its edit.
+  controller.suspend()
+  const sel1 = actions.captureInsertion()
+  const res1 = await controller.transcribe(f.token, signal)
+  assert.ok(res1.ok && actions.insertText(res1.value.text, sel1))
+  controller.sync({ ...f.state }, false)
+  assert.equal(f.state.draft, '开头。第一段末尾。')
+  controller.toggleEdit(0); controller.sync({ ...f.state }, false)
+  assert.equal(f.state.draft, '开头。嗯第一段末尾。')
+  // Cancelled recording, empty audio and failed transcription all keep segment 1 intact.
+  controller.suspend()
+  controller.sync({ ...f.state }, false)
+  assert.equal(controller.read().action?.kind, 'redo')
+  controller.suspend()
+  await controller.transcribe(f.token, signal) // empty
+  controller.sync({ ...f.state }, false)
+  assert.equal(controller.read().action?.kind, 'redo')
+  controller.suspend()
+  await controller.transcribe(f.token, signal) // failed
+  controller.sync({ ...f.state }, false)
+  assert.equal(controller.read().action?.kind, 'redo')
+  // Segment 2 lands continuously at caret, refines only itself, and stitches into segment 1's diff.
+  controller.suspend()
+  const sel2 = actions.captureInsertion()
+  const res2 = await controller.transcribe(f.token, signal)
+  assert.ok(res2.ok && actions.insertText(res2.value.text, sel2))
+  controller.sync({ ...f.state }, false)
+  assert.equal(f.state.draft, '开头。嗯第一段先发末尾。')
+  assert.deepEqual(f.requests.map(r => (r as { text: string }).text), ['嗯第一段', '先别发'])
+  const action = controller.read().action!
+  assert.equal(action.kind, 'undo')
+  assert.equal(action.original, '嗯第一段先别发')
+  assert.deepEqual(action.items, [{ before: '嗯', after: '' }, { before: '别', after: '' }])
+  assert.equal(action.termCount, 2)
+  assert.deepEqual(action.diff!.filter(s => s.kind === 'edit').map(s => [s.before, s.restored]), [['嗯', true], ['别', false]])
+  controller.toggleEdit(); controller.sync({ ...f.state }, false)
+  assert.equal(f.state.draft, '开头。嗯第一段先别发末尾。')
+  controller.toggleEdit(); controller.sync({ ...f.state }, false)
+  assert.equal(f.state.draft, '开头。第一段先发末尾。')
+})

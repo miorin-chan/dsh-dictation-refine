@@ -120,6 +120,7 @@ export function createPassage(
   let mayQuote = true
   let generation = 0
   let inflight: AbortController | undefined
+  let suspendedSpan: ReturnType<NativeEditor['captureInsertion']> | undefined
   let view: NativePassageView = {}
   const listeners = new Set<() => void>()
 
@@ -144,7 +145,7 @@ export function createPassage(
         return ok ? { kind: 'pending', pending: { fragment: text, afterRevision: range.revision } } : { kind: 'failed' }
       },
     }),
-    action => { if (action || view.action) notify(action ? { action } : {}) },
+    action => { if (action || view.action || view.polishing) notify(action ? { action } : {}) },
   )
 
   const readLabel = () => typeof appleLabel === 'function' ? appleLabel() : appleLabel
@@ -152,10 +153,26 @@ export function createPassage(
   function clear() {
     generation++
     latestDraft = undefined
+    suspendedSpan = undefined
     inflight?.abort()
     inflight = undefined
     refinement.clear()
     if (view.polishing || view.action) notify({})
+  }
+
+  const endPolishing = () => {
+    if (!view.polishing) return
+    const action = refinement.read()
+    notify(action ? { action } : {})
+  }
+
+  /** Pause the current passage for a new recording without discarding it until new text lands. */
+  function suspend() {
+    inflight?.abort()
+    inflight = undefined
+    try { suspendedSpan = actions.captureInsertion() } catch { suspendedSpan = undefined }
+    refinement.suspend()
+    endPolishing()
   }
 
   /** `quotes` tells whether the editor shows a block quote, which InputState cannot. */
@@ -178,20 +195,29 @@ export function createPassage(
   }
 
   async function transcribe(request: unknown, signal: AbortSignal) {
-    clear()
+    inflight?.abort()
     const run = generation
     const workspaceId = getWorkspaceId?.()
     const label = readLabel()
     const planAbort = inflight = new AbortController()
+    const release = () => {
+      planAbort.abort()
+      if (inflight === planAbort) inflight = undefined
+      suspendedSpan = undefined
+    }
     const settings = readPlan(AbortSignal.any([signal, planAbort.signal])).catch(() => undefined)
     const transcript = await native(request, signal)
-    if (!transcript.ok || !transcript.value.text.trim() || signal.aborted) {
-      planAbort.abort()
+    if (!transcript.ok || !transcript.value.text.trim() || signal.aborted || run !== generation || planAbort.signal.aborted) {
+      release()
       return transcript
     }
     const plan = await settings
-    if (!plan || run !== generation || signal.aborted) {
-      planAbort.abort()
+    if (run !== generation || signal.aborted || planAbort.signal.aborted) {
+      release()
+      return transcript
+    }
+    if (!plan) {
+      clear()
       return transcript
     }
     const original = transcript.value.text
@@ -201,19 +227,23 @@ export function createPassage(
       provider, original, AbortSignal.any([signal, planAbort.signal]),
       abort => notify({ polishing: { model: provider.model, abort } }), scope,
     )
-    if (run !== generation) { planAbort.abort(); return transcript }
-    if (signal.aborted) { clear(); return transcript }
-    let afterRevision: number
-    try { afterRevision = actions.captureInsertion().draftRev }
+    if (run !== generation || planAbort.signal.aborted) { release(); return transcript }
+    if (signal.aborted) { release(); endPolishing(); return transcript }
+    let span: ReturnType<NativeEditor['captureInsertion']>
+    try { span = actions.captureInsertion() }
     catch { clear(); return transcript }
-    inflight = undefined
-    refinement.attach(prepared, { pending: { fragment: deliveryText, afterRevision } })
+    const start = suspendedSpan
+    suspendedSpan = undefined
+    const continueAt = !start || (start.draftRev === span.draftRev && start.start === span.start && start.end === span.end)
+      ? { start: span.start, end: span.end, revision: span.draftRev } : undefined
+    if (inflight === planAbort) inflight = undefined
+    refinement.attach(prepared, { pending: { fragment: deliveryText, afterRevision: span.draftRev } }, false, continueAt)
     return deliveryText !== original ? { ...transcript, value: { ...transcript.value, text: deliveryText } } : transcript
   }
 
   return {
     transcribe, apply: refinement.apply, toggleEdit: refinement.toggle, review: refinement.review,
-    select, sync, clear, read: () => view,
+    select, sync, suspend, clear, read: () => view,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
   }
 }

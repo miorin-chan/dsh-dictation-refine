@@ -39,7 +39,7 @@ function controls(ctx: Context, ui: UI, Native: ComponentType<Props>) {
     const [selected, setSelected] = useState<Selection>()
     const draft = useInput(state => (view.polishing || view.action || selected) ? state : undefined)
     const active = useCallback((value: boolean) => {
-      if (value) passage.clear()
+      if (value) passage.suspend()
       setExpanded(value)
       onActiveChange(value)
     }, [onActiveChange, passage])
@@ -89,17 +89,17 @@ function controls(ctx: Context, ui: UI, Native: ComponentType<Props>) {
     }, [polishing])
     return <>
       <span ref={anchor} hidden />
-      <div style={{ display: polishing ? 'none' : 'contents' }}>
-        <Native {...props} transcribe={passage.transcribe} onActiveChange={active} />
-      </div>
-      {polishing && <RefinementActivityRow rowRef={activity} model={polishing.model} onKeep={polishing.abort} messages={messages} />}
       {!expanded && view.action && (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginInlineStart: 4 }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginInlineEnd: 4 }}>
           <RefinementControls action={view.action} apply={() => void passage.apply()} toggle={passage.toggleEdit}
             review={passage.review} editor={() => editorNear(anchor.current)} chips={draft?.occurrences.map(chip => chip.label)}
             disabled={locked} messages={messages} />
         </span>
       )}
+      <div style={{ display: polishing ? 'none' : 'contents' }}>
+        <Native {...props} transcribe={passage.transcribe} onActiveChange={active} />
+      </div>
+      {polishing && <RefinementActivityRow rowRef={activity} model={polishing.model} onKeep={polishing.abort} messages={messages} />}
     </>
   }
   return function Voice(props: Props) { return <Recorder key={props.sessionId} {...props} /> }
