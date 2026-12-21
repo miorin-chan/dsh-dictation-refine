@@ -24,6 +24,7 @@ function mount(ui?: Record<string, unknown>) {
   const texts = new Map<string, Labels>()
   const entries = new Set<Entry>()
   plugin.apply({
+    on: (name: string) => assert.equal(name, 'miorin/dictation-refine/plan'),
     effect: (install: () => () => void) => effects.push(install()),
     locale: { register(key: string, labels: Labels) {
       assert.ok(!texts.has(key))

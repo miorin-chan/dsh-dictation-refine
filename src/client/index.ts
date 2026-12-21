@@ -6,6 +6,13 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { LABELS } from './labels.js'
 import { createSettings, type UI } from './settings.js'
 import { registerVoice } from './voice.js'
+import { forEditor } from '../lib/passage.js'
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    'miorin/dictation-refine/plan'(sessionId: string, signal: AbortSignal): ReturnType<typeof forEditor>
+  }
+}
 
 const NS = 'dsh-dictation-refine'
 const name = 'plugins.bundle.config'
@@ -15,6 +22,10 @@ export function apply(ctx: Context) {
   let ui: UI | undefined
   try { ui = require('@deepseek-ai/dsh-client-ui-primitives') } catch { /* Missing shell controls. */ }
   ctx.effect(() => ctx.locale.register(NS, LABELS))
+  const lifetime = new AbortController()
+  ctx.effect(() => () => lifetime.abort())
+  ctx.on('miorin/dictation-refine/plan', (sessionId, signal) =>
+    forEditor(sessionId, AbortSignal.any([signal, lifetime.signal]), ctx.locale.bind(NS)('apple')))
   const Settings = createSettings(ui, ui && registerVoice(ctx, ui))
   ctx.slots.inject(name, () => ctx.slots.register({ name, key: '@miorin/dsh-dictation-refine', locale: NS },
     props => props.view === 'page' ? React.createElement(Settings, { t: props.t }) : null))

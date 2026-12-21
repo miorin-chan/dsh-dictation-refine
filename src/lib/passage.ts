@@ -28,7 +28,7 @@ async function readPlan(signal: AbortSignal) {
   return isPlan(value) && value.preferences.mode !== 'raw' ? value : undefined
 }
 
-async function refine(sessionId: string, { plan, original }: Passage, trigger: 'manual' | 'auto', signal: AbortSignal): Promise<Result> {
+async function refine(sessionId: string, { plan, original }: Pick<Passage, 'plan' | 'original'>, trigger: 'manual' | 'auto', signal: AbortSignal): Promise<Result> {
   const fallback = (status: Result['status']): Result => ({ text: original, status, items: [], termCount: 0 })
   const timeout = AbortSignal.timeout(plan.preferences.timeoutMs + 500)
   const stop = AbortSignal.any([signal, timeout])
@@ -50,6 +50,24 @@ async function refine(sessionId: string, { plan, original }: Passage, trigger: '
       items: Array.isArray(data.items) ? data.items.filter((pair: Result['items'][number]) =>
         typeof pair?.before === 'string' && typeof pair.after === 'string') : [] }
   } catch { return fallback(signal.aborted ? 'cancelled' : timeout.aborted ? 'timeout' : 'failed') }
+}
+
+// Structural VoiceRefinement adapter for editors using @miorin/dsh-voice-dictation.
+// Each editor owns insertion and version history. Never silently upgrade an old plan.
+export async function forEditor(sessionId: string, signal: AbortSignal, appleLabel: string) {
+  const plan = await readPlan(signal).catch(() => undefined)
+  if (!plan || signal.aborted) return
+  const { target, provider, model, mode } = plan.preferences
+  return {
+    model: target === 'apple' ? appleLabel : `${provider} / ${model}`,
+    revision: plan.revision,
+    automatic: mode === 'auto',
+    async refine(original: string, stop: AbortSignal, trigger: 'manual' | 'auto') {
+      const result = await refine(sessionId, { original, plan }, trigger, AbortSignal.any([signal, stop]))
+      if (result.status !== 'polished' && result.status !== 'unchanged') throw new Error(result.status)
+      return { text: result.text, items: result.items }
+    },
+  }
 }
 
 // The native recorder owns its selection, insertion and conflict UI. Only observe the

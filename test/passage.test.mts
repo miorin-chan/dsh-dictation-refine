@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { createPassage } from '../lib/passage.js'
+import { createPassage, forEditor } from '../lib/passage.js'
 import { defaults } from '../lib/preferences.js'
 import { polish } from '../lib/polish.js'
 
@@ -125,6 +125,18 @@ test('cancelling automatic refinement keeps the full transcript and editing duri
   await retry
   assert.equal(f.state.draft, '我已手改。')
   assert.equal(f.controller.read(), undefined)
+})
+
+test('another editor receives a fixed model, the actual trigger and differences until its session ends', async t => {
+  const f = recorder(t, 'manual')
+  const session = new AbortController()
+  const provider = await forEditor('editor', session.signal, 'Apple')
+  assert.equal(provider.automatic, false)
+  assert.equal(provider.model, 'Apple')
+  assert.deepEqual(await provider.refine(original, signal, 'manual'), { text: refined, items: [item] })
+  session.abort()
+  await assert.rejects(provider.refine(original, signal, 'manual'), /cancelled/)
+  assert.deepEqual(f.requests, [{ revision: 9, trigger: 'manual', text: original, sessionId: 'editor' }])
 })
 
 test('a stalled model never replaces the transcript even when the adapter ignores cancellation', async () => {
