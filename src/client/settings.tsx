@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { registerVoice } from './voice.js'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KnobRow, KnobsPanel, KNOBS_INPUT_GROUP_CLASS } from '@miorin/dsh-plugin-knobs-ui'
@@ -83,21 +83,23 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
       </Button>} />
   }
 
-  function Timeout({ value, locked, id, onChange }: {
-    value: number; locked: boolean; id: string; onChange: (value: number) => void
+  function Timeout({ value, locked, id, onChange, onDirty }: {
+    value: number; locked: boolean; id: string; onChange: (value: number) => void; onDirty: (dirty: boolean) => void
   }) {
     const [input, setInput] = useState<number>()
     const current = input ?? value
+    useEffect(() => () => onDirty(false), [onDirty])
     return <Input type="number" inputMode="numeric" className="dr-time" id={`${id}-time`}
       value={Number.isNaN(current) ? '' : current} disabled={locked} min={500} max={15000} step={1}
       aria-describedby={`${id}-range`} aria-invalid={!validTimeout(current)}
-      onChange={e => setInput(e.target.valueAsNumber)}
+      onChange={e => { setInput(e.target.valueAsNumber); onDirty(true) }}
       onKeyDown={e => {
         if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.blur() }
       }}
       onBlur={e => {
         const next = e.currentTarget.valueAsNumber
         setInput(undefined)
+        onDirty(false)
         if (validTimeout(next) && next !== value) onChange(next)
       }} />
   }
@@ -110,7 +112,17 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
     const [state, setState] = useState<'loading' | 'saved' | 'conflict' | 'saveFailed'>('loading')
     const [saving, setSaving] = useState(false)
     const [attempt, reload] = useState(0)
+    const sync = useRef<{ clean: boolean; timeout: boolean; read?: AbortController; channel?: BroadcastChannel }>({ clean: false, timeout: false })
+    sync.current.clean = !!saved && !changes && !saving && state === 'saved'
+    const canSync = () => sync.current.clean && !sync.current.timeout
+    const cancelSync = () => { sync.current.read?.abort(); sync.current.read = undefined }
+    const onTimeoutDirty = useCallback((dirty: boolean) => {
+      sync.current.timeout = dirty
+      if (dirty) cancelSync()
+    }, [])
     useEffect(() => {
+      cancelSync()
+      sync.current.clean = false
       const controller = new AbortController()
       setState('loading')
       void settings(controller.signal).then(value => {
@@ -118,6 +130,32 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
       }, () => { if (!controller.signal.aborted) setState('conflict') })
       return () => controller.abort()
     }, [attempt])
+    useEffect(() => {
+      const refresh = (force = false) => {
+        if (!canSync() || (sync.current.read && !force)) return
+        cancelSync()
+        const controller = sync.current.read = new AbortController()
+        void settings(controller.signal).then(value => {
+          if (!controller.signal.aborted && canSync()) setSaved(value)
+        }, () => {}).finally(() => { if (sync.current.read === controller) sync.current.read = undefined })
+      }
+      const onFocus = () => refresh()
+      const onVisible = () => { if (!document.hidden) refresh() }
+      window.addEventListener('focus', onFocus)
+      document.addEventListener('visibilitychange', onVisible)
+      let channel: BroadcastChannel | undefined
+      try {
+        channel = sync.current.channel = new BroadcastChannel(scope)
+        channel.onmessage = () => refresh(true)
+      } catch { /* focus revalidates without BroadcastChannel */ }
+      return () => {
+        window.removeEventListener('focus', onFocus)
+        document.removeEventListener('visibilitychange', onVisible)
+        channel?.close()
+        if (sync.current.channel === channel) sync.current.channel = undefined
+        cancelSync()
+      }
+    }, [])
 
     const draft = changes ?? saved?.preferences
     const usingDSH = draft?.mode !== 'raw' && draft?.target === 'provider'
@@ -140,13 +178,18 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
     const active = original.mode === 'raw' ? t('raw') : `${t(original.mode)} · ${name ?? modelName(original, t('apple'))}${original.terms ? ` · ${t('terms')}` : ''}`
     function edit(patch: Partial<Preferences>, confirm = false) {
       if (locked) return
+      sync.current.clean = false
+      cancelSync()
       const next = { ...draft!, ...patch }
       setChanges(next)
       setState('saved')
       if (!valid(next) || (needsConsent(original, next) && !confirm)) return
       setSaving(true)
       void settings(AbortSignal.timeout(12000), { preferences: next, revision: saved!.revision,
-        ...(confirm && { consent: 'transcript', termsConsent: next.terms }) }).then(setSaved, error => {
+        ...(confirm && { consent: 'transcript', termsConsent: next.terms }) }).then(value => {
+        setSaved(value)
+        try { sync.current.channel?.postMessage('reload') } catch { /* ignore */ }
+      }, error => {
         setState(error?.status === 409 ? 'conflict' : 'saveFailed')
       }).finally(() => { setChanges(undefined); setSaving(false) })
     }
@@ -189,7 +232,7 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
               onChange={terms => edit({ terms })} />} />
           <KnobRow title={t('timeout')} titleFor={`${id}-time`} description={t('range')} descriptionId={`${id}-range`} wrap="wide"
             control={<span className={KNOBS_INPUT_GROUP_CLASS}><Timeout value={draft.timeoutMs} id={id} locked={locked}
-              onChange={timeoutMs => edit({ timeoutMs })} /></span>} />
+              onDirty={onTimeoutDirty} onChange={timeoutMs => edit({ timeoutMs })} /></span>} />
           {pending && (validModel ? <Checkbox className="dr-consent" disabled={locked} checked={saving} onChange={() => edit({}, true)}
             label={t(draft.mode === 'auto' ? 'consent' : 'manualConsent', { provider: draft.provider, model: draft.model })
               + (draft.terms ? ` ${t('termsHint')}` : '')} /> : <p role="status">{t('pending')}</p>)}

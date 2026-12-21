@@ -106,6 +106,10 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 | `POST /settings` | 传 `revision` 和完整 `preferences`。新增 DSH 外发、更换服务商或模型、改为自动、启用术语时确认 `consent: 'transcript'`，此时若带词条还需 `termsConsent: true`。 |
 | `POST /polish` | 传 `{ revision, text, trigger, sessionId?, workspaceId? }`，其中 `trigger` 为 `manual` 或 `auto`。只使用宿主已保存的目标。 |
 
+设置页仅在已加载、无未保存改动且无保存或超时编辑进行时，随窗口聚焦、
+标签页恢复可见或同源 `BroadcastChannel`（`dsh-dictation-refine`）静默重载 `GET /settings`，
+以便自动发现新下载的本地指令模型并同步多标签页修改；重载失败不覆盖当前界面状态。
+
 `preferences` 有 `mode`（`raw`、`manual`、`auto`）、`target`（`apple`、`provider`、
 `local`）、`provider`、`model`、`timeoutMs` 和 `terms`。
 更改设置使旧计划失效，取消尚未完成的请求。过期版本、原文模式或手动模式中的自动请求返回 409。
