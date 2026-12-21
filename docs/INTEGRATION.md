@@ -31,22 +31,23 @@ Inspector 确认此处为单槽，原生优先级为 0。
 
 ## 原生编辑与安全边界
 
-- 原生操作收起且草稿修订号已变化后，用 `@miorin/draft-match` 的 `locateExact` 在当前草稿中找唯一的原文或结果。
+- 原生与自建编辑器共用 `@miorin/dsh-voice-dictation` 的润色状态机、码点重锚和 React 控件。
+  原生操作收起且草稿修订号已变化后，将 `InputState.occurrences` 中的引用芯片投影为单个 `U+FFFC` 对齐 `TokenSpan` 坐标，
+  再在当前草稿中找唯一的原文或结果。
   草稿只在客户端定位。初次插入由宿主负责，插件不包装 `insertText`。
 - 用户点按润色、撤销或重做时，用当前修订号和片段范围执行原生 `insertText(text, span)`。
   模型等待期间任何不确定的位置都使旧操作失效。插入失败不重写整份草稿。
   插件自己的替换允许短句继续切换。
-- 手动编辑后，仅保留足够长、唯一且至少一侧上下文不变的片段。
-  两侧同时发生变化、相同片段重复、草稿含引用芯片、可能存在块引用或命令时保守退出。
-  原生剪贴板投影与编辑坐标对非文本节点的长度定义不同。
+- 手动编辑后，仅保留按 Unicode 码点计足够长（至少 4 个）、唯一且至少一侧上下文不变的片段。
+  两侧同时发生变化、相同片段重复、或草稿含未暴露坐标的块引用（`> `）或命令（`/`）时保守退出。
   文本定位是启发式判断，不能证明某次插入的身份。
 - 仅在内存中保留最近一次版本。提交、会话切换、卸载或新录音后放弃旧操作。
   差异提示受长度与数量限制，规则不改写结果。
 
 ## 共享听写编辑器
 
-客户端可在每次听写时通过 Cordis 取得可选的 `VoiceRefinement`。
-适配 `@miorin/dsh-voice-dictation` 的三参数 `refine`。
+客户端可在每次听写时通过 Cordis 取得可选的 `VoiceRefinement`，
+与原生输入框复用同一份计划工厂与结构化 `RefinementOutcome` 契约。
 调用方在编辑器生命周期内持有取消信号，不能在转写刚结束就取消，否则手动操作也会失效。
 
 ```ts
@@ -65,11 +66,13 @@ const refinement = await ctx.serial('miorin/dictation-refine/plan', sessionId, l
 传给 `refine` 的原文是 `remote.speech.transcribe` 返回的标准 `value.text`，保留首尾空白。
 每次自动润色只调用一次，切换版本直接使用保存的文本。
 插件停用、保留原文或读取失败时返回 `undefined`，继续走普通听写。
-对象包含 `model`、`revision`、`automatic` 和 `refine(text, signal, trigger)`。
-调用方按实际动作传 `manual` 或 `auto`，成功取得 `{ text, items }`。
-文字相同时无需建立第二个版本。失败时 Promise 拒绝，编辑器保留原文。
+对象包含 `model`、`revision`、`automatic`、`termsEnabled` 和 `refine(text, signal, trigger)`。
+调用方按实际动作传 `manual` 或 `auto`，取得结构化的 `RefinementOutcome`（`polished`、`unchanged`、
+`timeout`、`failed`、`stale` 或 `cancelled`，附带可选 `items` 与 `termCount`）。
+文字相同时返回 `unchanged`，超时、失败、过期或取消时保留原文。
 每次新录音、会话或工作区切换都取消旧生命周期，下次听写重新取计划。
-ACP 和边记部各自处理长度上限、插入冲突、展示和版本历史。
+ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自动润色等待行、按钮和详情弹窗，
+各自处理长度上限与编辑器写入。
 
 ## Host 接口与授权
 

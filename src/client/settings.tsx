@@ -2,7 +2,7 @@ import { useEffect, useId, useState, useSyncExternalStore } from 'react'
 import type { registerVoice } from './voice.js'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KnobRow, KnobsPanel, KNOBS_INPUT_GROUP_CLASS } from '@miorin/dsh-plugin-knobs-ui'
-import { defaults, isPlan, needsConsent, valid, validTimeout, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
+import { defaults, isPlan, modelName, needsConsent, valid, validTimeout, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
 
 type Catalog = { provider: string; models: Choice[] }
 function choices(data: unknown): data is Choice[] {
@@ -185,10 +185,6 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
       </KnobsPanel>
     </div>
   }
-}
-
-export function modelName(prefs: Preferences, apple: string) {
-  return prefs.target === 'apple' ? apple : prefs.target === 'local' ? prefs.model : `${prefs.provider} / ${prefs.model}`
 }
 
 async function settings(signal: AbortSignal, body?: object): Promise<Settings> {

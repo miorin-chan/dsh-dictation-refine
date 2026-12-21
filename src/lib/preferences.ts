@@ -21,6 +21,10 @@ export const defaults: Preferences = {
   mode: 'raw', target: 'provider', provider: '', model: '', timeoutMs: 3000, terms: false,
 }
 
+export function modelName(prefs: Preferences, apple: string) {
+  return prefs.target === 'apple' ? apple : prefs.target === 'local' ? prefs.model : `${prefs.provider} / ${prefs.model}`
+}
+
 export function validTimeout(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 500 && value <= 15000
 }

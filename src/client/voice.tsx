@@ -1,82 +1,44 @@
+import * as React from 'react'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { LocaleNamespaceMap, PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { createPassage, type Passage, type Transcribe } from '../lib/passage.js'
-import { modelName, type UI } from './settings.js'
+import { createRefinementControls, refinementMessages } from '@miorin/dsh-voice-dictation/refinement-react'
+import { createPassage, type Transcribe } from '../lib/passage.js'
+import type { UI } from './settings.js'
 
 const slot = 'conversation.input.activity'
 type Props = PropsRuntime<typeof slot> & { transcribe: Transcribe }
-
-function History({ redo, warn }: { redo: boolean; warn: boolean }) {
-  return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none">
-    <path d="M7.5 3 3 7.5 7.5 12 M3 7.5h9a5 5 0 0 1 0 10H8" transform={redo ? 'translate(20 0) scale(-1 1)' : undefined}
-      stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
-    {warn && <circle cx="16" cy="3.25" r="3" fill="var(--dsw-alias-state-warn-primary)" />}
-  </svg>
-}
+type WorkspaceCatalog = { readonly items: readonly { readonly workspaceId: string; readonly sessionIds: readonly string[] }[] }
 
 function controls(ctx: Context, ui: UI, Native: ComponentType<Props>) {
-  const { Button, Tooltip, StateDot, Modal, IconCompareSplitOutlineRegular, IconSparkleRegular, IconRefreshOutlineRegular } = ui
-  const size = { width: 28, height: 28, flexShrink: 0, padding: 0, marginInlineStart: 4 }
-  function Action({ entry, apply, locked }: { entry: Passage; apply(): void; locked: boolean }) {
-    const t = ctx.locale.bind('dsh-dictation-refine')
-    const [open, show] = useState(false)
-    const { original, result, showing, running, plan } = entry
-    const model = modelName(plan.preferences, t('apple'))
-    const versions = result?.status === 'polished'
-    const redo = showing === 'original'
-    const warn = versions && !redo && !!result.items.length
-    const status = result?.status
-    const message = status === 'timeout' ? t('lastTimeout') : status === 'failed' ? t('lastFailed')
-      : status === 'stale' ? t('stale') : status === 'unchanged' ? t('unchanged') : ''
-    const label = running ? `${t('busy')} · ${t('keep')}` : versions ? t(redo ? 'redo' : 'undo')
-      : status === 'stale' || status === 'unchanged' ? message : [message, t('refine')].filter(Boolean).join(' · ')
-    const details = status === 'unchanged' || status === 'stale'
-    const hint = [label, model, warn ? t('warning') : '', details ? t('compare') : !versions && plan.preferences.terms ? t('terms') : ''].filter(Boolean).join(' · ')
-    const compare = `${t('compare')} · ${model}`
-    const icon = running ? <StateDot state="ongoing" /> : versions ? <History redo={redo} warn={warn} />
-      : details ? <IconCompareSplitOutlineRegular size={18} /> : message ? <IconRefreshOutlineRegular size={18} /> : <IconSparkleRegular size={18} />
-    return <>
-      <span role="status" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}>{hint}</span>
-      <Tooltip label={hint} side="top" align="end" portal>
-        <Button size="sm" type="button" style={running ? { marginInlineStart: 4 } : size} aria-label={hint}
-          aria-haspopup={details ? 'dialog' : undefined} disabled={locked && !running}
-          onMouseDown={e => e.preventDefault()} onClick={() => details ? show(true) : apply()}>{icon}{running && t('keep')}</Button>
-      </Tooltip>
-      {versions && <Tooltip label={compare} side="top" align="end" portal>
-        <Button size="sm" type="button" style={size} aria-label={compare} aria-haspopup="dialog" onClick={() => show(true)}>
-          <IconCompareSplitOutlineRegular size={18} />
-        </Button>
-      </Tooltip>}
-      {open && result && <Modal open onClose={() => show(false)} title={t('compare')} closeLabel={t('cancel')}>
-        <div style={{ maxHeight: '58dvh', overflowY: 'auto', overflowWrap: 'anywhere', fontSize: 13, lineHeight: 1.6 }}>
-          <div style={{ color: 'var(--dsw-alias-label-secondary)' }}>{model} · {result.termCount ? `${t('included')} ${result.termCount}` : t('none')}</div>
-          {message && <p>{message}</p>}
-          {!!result.items.length && <section style={{ marginBlock: 12 }}>
-            <strong style={{ color: 'var(--dsw-alias-state-warn-primary)' }}>{t('warning')}</strong>
-            {result.items.map(({ before, after }, i) => <div key={i}>{before} → {after}</div>)}
-          </section>}
-          <h4>{t('before')}</h4><p style={{ whiteSpace: 'pre-wrap' }}>{original}</p>
-          {versions && <><h4>{t('after')}</h4><p style={{ whiteSpace: 'pre-wrap' }}>{result.text}</p></>}
-        </div>
-      </Modal>}
-    </>
-  }
+  const { RefinementActivityRow, RefinementControls } = createRefinementControls(React, ui)
+  const subscribeLocale = (listener: () => void) => ctx.locale.subscribe?.(listener) ?? (() => {})
+  const readLocale = () => ctx.locale.getSnapshot?.().active ?? ctx.locale.getLocale?.().active ?? 'en'
 
   function Recorder(props: Props) {
-    const { inputActions, sessionId, transcribe, onActiveChange, useInput } = props
-    const passage = useMemo(() => createPassage(sessionId, inputActions, transcribe), [sessionId, inputActions, transcribe])
-    const entry = useSyncExternalStore(passage.subscribe, passage.read)
+    const { inputActions, sessionId, transcribe, onActiveChange, useInput, useWorkspaces, locked } = props
+    const locale = useSyncExternalStore(subscribeLocale, readLocale, readLocale)
+    const messages = refinementMessages(locale)
+    const workspaceId = useWorkspaces?.((catalog: WorkspaceCatalog) =>
+      catalog?.items?.find(item => item.sessionIds?.includes(sessionId))?.workspaceId)
+    const workspaceRef = useRef(workspaceId)
+    workspaceRef.current = workspaceId
+    const appleLabel = useCallback(() => ctx.locale.bind('dsh-dictation-refine')('apple'), [])
+    const passage = useMemo(
+      () => createPassage(sessionId, inputActions, transcribe, appleLabel, () => workspaceRef.current),
+      [sessionId, inputActions, transcribe, appleLabel],
+    )
+    const view = useSyncExternalStore(passage.subscribe, passage.read)
     const [expanded, setExpanded] = useState(false)
-    const draft = useInput(state => entry ? state : undefined)
+    const draft = useInput(state => (view.polishing || view.action) ? state : undefined)
     const active = useCallback((value: boolean) => {
       if (value) passage.clear()
       setExpanded(value)
       onActiveChange(value)
     }, [onActiveChange, passage])
     useLayoutEffect(() => passage.clear, [passage])
-    useLayoutEffect(() => { if (draft) passage.sync(draft, expanded) }, [draft, entry, expanded, passage])
-    const polishing = expanded && entry?.running
+    useLayoutEffect(() => { if (draft) passage.sync(draft, expanded, locked) }, [draft, expanded, locked, passage])
+    const polishing = expanded ? view.polishing : undefined
     const activity = useRef<HTMLDivElement>(null)
     // Let focused controls handle Escape first. The native recorder's document
     // listener discards the transcript even when another control consumed Escape.
@@ -97,19 +59,16 @@ function controls(ctx: Context, ui: UI, Native: ComponentType<Props>) {
       document.body.addEventListener('keydown', keep)
       return () => document.body.removeEventListener('keydown', keep)
     }, [polishing])
-    const t = ctx.locale.bind('dsh-dictation-refine')
     return <>
       <div style={{ display: polishing ? 'none' : 'contents' }}>
         <Native {...props} transcribe={passage.transcribe} onActiveChange={active} />
       </div>
-      {polishing && entry && <div ref={activity} style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', minWidth: 0 }}>
-        <StateDot state="ongoing" />
-        <span role="status" style={{ flex: 1, fontSize: 12, color: 'var(--dsw-alias-label-secondary)', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
-          {t('busy')} · {modelName(entry.plan.preferences, t('apple'))}
+      {polishing && <RefinementActivityRow rowRef={activity} model={polishing.model} onKeep={polishing.abort} messages={messages} />}
+      {!expanded && view.action && (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginInlineStart: 4 }}>
+          <RefinementControls action={view.action} apply={() => void passage.apply()} disabled={locked} messages={messages} />
         </span>
-        <Button size="sm" type="button" onClick={() => polishing.abort()}>{t('keep')}</Button>
-      </div>}
-      {!expanded && entry && <Action entry={entry} locked={props.locked} apply={() => void passage.apply(entry)} />}
+      )}
     </>
   }
   return function Voice(props: Props) { return <Recorder key={props.sessionId} {...props} /> }

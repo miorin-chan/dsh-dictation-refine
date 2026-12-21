@@ -55,12 +55,13 @@ You can retry manually. The default wait is three seconds, adjustable from 500 t
 There is no automatic model fallback.
 Starting another recording, switching sessions or editing the passage ends the action.
 Edits around it usually preserve the action.
-Repeated or very short passages, references and commands can make a replacement unsafe.
+Repeated or very short passages, block quotes and commands can make a replacement unsafe.
 If settings report a disconnected recorder, check native voice input and competing plugins.
 
 ## Build from source
 
-Use Node.js 22.18 or newer and pnpm. Build the sibling `packages/draft-match` library first.
+Use Node.js 22.18 or newer and pnpm.
+Build the sibling `packages/draft-match` and `packages/dsh-voice-dictation` libraries first.
 Run these commands in the plugin checkout, then link the directory in a disposable profile.
 
 ```sh

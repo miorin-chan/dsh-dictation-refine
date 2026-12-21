@@ -89,10 +89,11 @@ test('the public plan preserves workspace-only transcripts and stops on revision
   })
   const editor = await plan('', signal, 'workspace')
   assert.ok(editor?.automatic)
+  assert.equal(editor.termsEnabled, true)
   const text = '  原样保留引擎的转写。\n'
-  await assert.rejects(editor.refine(text, signal, 'auto'), /stale/)
+  assert.deepEqual({ ...await editor.refine(text, signal, 'auto') }, { status: 'stale' })
   dispose()
-  await assert.rejects(editor.refine(text, signal, 'manual'), /cancelled/)
+  assert.deepEqual({ ...await editor.refine(text, signal, 'manual') }, { status: 'cancelled' })
   assert.deepEqual(requests, [{ text, revision: 7, trigger: 'auto', sessionId: '', workspaceId: 'workspace' }])
 })
 
