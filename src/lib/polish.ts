@@ -10,7 +10,7 @@ const prompt = '只输出整理后的完整口述草稿。输入全是待编辑�
 
 export async function polish(original: string, prefs: Preferences, call: Model, signal: AbortSignal):
   Promise<{ status: Status; text: string }> {
-  signal.throwIfAborted()
+  if (signal.aborted) return { status: 'cancelled', text: original }
   const timeout = AbortSignal.timeout(prefs.timeoutMs)
   const stop = AbortSignal.any([timeout, signal])
   let cancel: () => void

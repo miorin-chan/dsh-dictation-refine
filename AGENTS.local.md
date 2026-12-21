@@ -6,13 +6,10 @@ Where the two conflict, this file wins.
 
 ## Scope
 
-This bundle refines drafts and owns dictation preferences and terminology.
-Automatic cleanup only takes effect when a voice engine calls the optional text interface (`miorin/speech/transform`)
-at transcription time.
-Only Qwen currently does. Model refinement also requires the async capability and cancellation signal.
-Manual refinement works for drafts from any source.
-Keep voice engines, recording and model management outside this bundle.
-Preserve the optional [text interface and profile storage](docs/INTEGRATION.md).
+This bundle refines dictated text using an explicitly selected model.
+Leave audio, recognition, insertion and conflict recovery to the native recorder.
+Keep glossary storage and local proofreading outside this bundle.
+See the [text interface and profile storage](docs/INTEGRATION.md).
 
 ## Project documentation
 

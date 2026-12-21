@@ -1,78 +1,69 @@
-import type { RuleOptions } from './cleanup.js'
-
-// The registered speech provider id is stable across Qwen model sizes and backends.
-export const qwenProvider = 'qwen3-asr-1.7b'
-
 export interface Preferences {
-  mode: 'raw' | 'rules' | 'apple' | 'provider'
-  rules: RuleOptions
-  autoPolish: boolean
-  timeoutMs: number
+  mode: 'raw' | 'manual' | 'auto'
+  target: 'apple' | 'provider'
   provider: string
   model: string
+  timeoutMs: number
+  terms: boolean
 }
 
-export const results = ['rules', 'polished', 'timeout', 'failed', 'unchanged', 'manual'] as const
-
-export interface SettingsSnapshot {
-  preferences: Preferences
-  retrySupported: true
-  renewConsent?: boolean
+export interface Plan { preferences: Preferences; revision: number }
+export interface Choice { id: string; name: string }
+export interface Settings extends Plan {
   macHost: boolean
   appleAvailable: boolean
-  asyncSupported: boolean
-  manualOnly: boolean
-  providers: { id: string; name: string }[]
-  last?: typeof results[number]
-  revision: number
+  providers: Choice[]
+  renewConsent?: boolean
 }
 
-export function defaults(enabled: boolean): Preferences {
-  return {
-    mode: enabled ? 'rules' : 'raw',
-    rules: { pauses: true, repeats: true, initials: true, spacing: false, fillers: false },
-    autoPolish: true, timeoutMs: 3000, provider: '', model: '',
-  }
+export const defaults: Preferences = {
+  mode: 'raw', target: 'provider', provider: '', model: '', timeoutMs: 3000, terms: false,
+}
+
+export function validTimeout(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 500 && value <= 15000
 }
 
 function identifier(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 256 && !/[\u0000-\u001f\u007f]/u.test(value) && value.trim() === value
 }
 
-export function isPreferences(value: unknown): value is Preferences {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
-  const { mode, rules, autoPolish, timeoutMs, provider, model } = value as Partial<Preferences>
-  return (mode === 'raw' || mode === 'rules' || mode === 'apple' || mode === 'provider')
-    && identifier(provider) && identifier(model) && (mode !== 'provider' || !!(provider && model))
-    && typeof timeoutMs === 'number' && Number.isInteger(timeoutMs) && timeoutMs >= 500 && timeoutMs <= 15000
-    && !!rules && typeof rules === 'object' && !Array.isArray(rules) && Object.keys(rules).length === 5
-    && [rules.pauses, rules.repeats, rules.initials, rules.spacing, rules.fillers].every(v => typeof v === 'boolean')
-    && typeof autoPolish === 'boolean' && Object.keys(value).length === 6
+export function valid(value: unknown): value is Preferences {
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== 6) return false
+  const { mode, target, provider, model, terms, timeoutMs } = value as Partial<Preferences>
+  return (mode === 'raw' || mode === 'manual' || mode === 'auto') && (target === 'apple' || target === 'provider')
+    && identifier(provider) && identifier(model) && (mode === 'raw' || target === 'apple' || !!(provider && model))
+    && validTimeout(timeoutMs) && typeof terms === 'boolean' && (mode !== 'raw' || !terms)
 }
 
-// Earlier profiles always ran the selected model automatically, with or without a fallback setting.
-export function parseStoredPreferences(value: unknown): Preferences | undefined {
-  if (isPreferences(value)) return value
-  if (!value || typeof value !== 'object' || Array.isArray(value) || 'autoPolish' in value) return
-  const { fallback, ...previous } = value as Record<string, unknown>
-  if ('fallback' in value && fallback !== 'rules' && fallback !== 'raw') return
-  const preferences = { ...previous, autoPolish: true }
-  if (isPreferences(preferences)) return preferences
+export function isPlan(value: unknown): value is Plan {
+  const plan = value as Partial<Plan> | null
+  return valid(plan?.preferences) && Number.isSafeInteger(plan?.revision) && plan!.revision! >= 0
 }
 
 export function needsConsent(saved: Preferences, next: Preferences) {
-  return next.mode === 'provider' && (saved.mode !== 'provider' || next.provider !== saved.provider
-    || next.model !== saved.model || (next.autoPolish && !saved.autoPolish))
+  return next.mode !== 'raw' && next.target === 'provider' && (saved.mode === 'raw' || saved.target !== 'provider'
+    || next.provider !== saved.provider || next.model !== saved.model || (next.mode === 'auto' && saved.mode !== 'auto')
+    || (next.terms && !saved.terms))
 }
 
-// A manual grant for a new provider or model must never enable later automatic sends.
-export function manualPreferences(saved: Preferences, next: Preferences): Preferences {
-  const autoPolish = saved.autoPolish && !needsConsent(saved, next)
-  return { ...next, autoPolish }
-}
-
-// Allow switching off automatic calls even when the saved model or its catalog is offline.
-export function disablesAutoPolish(saved: Preferences, next: Preferences) {
-  return (saved.mode === 'provider' || saved.mode === 'apple') && next.mode === saved.mode
-    && saved.autoPolish && !next.autoPolish && saved.provider === next.provider && saved.model === next.model
+// Read the old record in place. Only an explicit save writes the new format.
+export function readChoice(value: unknown): Plan & { renewConsent?: boolean } {
+  if (isPlan(value) && 'format' in value && value.format === 2) {
+    return { preferences: value.preferences, revision: value.revision }
+  }
+  if (!value || typeof value !== 'object' || !('enabled' in value) || typeof value.enabled !== 'boolean') {
+    throw new TypeError('Invalid dictation settings')
+  }
+  const { preferences: old, revision } = value as { preferences?: Record<string, unknown>; revision?: number }
+  const apple = old?.mode === 'apple'
+  return {
+    revision: Number.isSafeInteger(revision) && revision! >= 0 ? revision! : 0,
+    preferences: {
+      ...defaults, target: apple ? 'apple' : 'provider', mode: apple && value.enabled ? 'manual' : 'raw',
+      provider: identifier(old?.provider) ? old.provider : '', model: identifier(old?.model) ? old.model : '',
+      timeoutMs: validTimeout(old?.timeoutMs) ? old.timeoutMs : defaults.timeoutMs,
+    },
+    ...(old?.mode === 'provider' && { renewConsent: true }),
+  }
 }
