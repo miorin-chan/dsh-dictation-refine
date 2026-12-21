@@ -83,7 +83,7 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 | 路由 | 输入与行为 |
 | --- | --- |
 | `GET /plan` | 返回 `{ revision, preferences }`。读取本地偏好，不探测模型。 |
-| `GET /settings` | 额外返回 `macHost`、`appleAvailable`、`providers`、`localModels` 和可选的 `renewConsent`。 |
+| `GET /settings` | 额外返回 `macHost`、`appleAvailable`、可选的 `appleReason`、`providers`、`localModels` 和可选的 `renewConsent`。 |
 | `GET /models?provider=…` | 列出指定服务商的模型。查询可能联网。 |
 | `POST /settings` | 传 `revision` 和完整 `preferences`。新增 DSH 外发、更换服务商或模型、改为自动、启用术语时确认 `consent: 'transcript'`，此时若带词条还需 `termsConsent: true`。 |
 | `POST /polish` | 传 `{ revision, text, trigger, sessionId?, workspaceId? }`，其中 `trigger` 为 `manual` 或 `auto`。只使用宿主已保存的目标。 |
@@ -95,9 +95,15 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 调用方不得自动改用新计划重发原文。
 
 `provider` 只从 `ctx.llm` 读取已登记的服务商和模型，并在用户授权后调用。
-选择写入润色自己的存储。`local` 要求服务商字段为空，
+选择写入润色自己的存储。
+`apple` 在 macOS 26 及以上按源码与系统指纹首次用 `swiftc` 编译缓存原生辅助程序（默认存于 `dataRoot/apple-helper`，
+回退到 `DSH_HOME` 或系统临时目录），探测可用性时不限制特定语种并透出细分原因（`unsupportedOS`、
+`noToolchain`、`deviceNotEligible`、`notEnabled`、`modelNotReady`、`unavailable`），
+润色时复用轻量常驻子进程并在空闲 180 秒后自动回收，每次请求仍创建全新的 `LanguageModelSession`。
+`local` 要求服务商字段为空，
 模型标识来自可选 Host 事件 `miorin/dictation-refine/local-instruct-models` 返回的已就绪列表。
-仅这一分支调用 `miorin/dictation-refine/local-polish`，传入标识、原文、编辑指令和取消信号。
+仅这一分支调用 `miorin/dictation-refine/local-edit`，传入标识、原文、编辑指令、可选前缀数组和取消信号。
+返回 `{ text, prefixCount }`。`prefixCount` 为零时只用原话，正整数 k 表示在原话前使用数组中第 k 个完整前缀。
 无监听者时列表为空，已选模型调用失败保留原文。
 编辑器无需接触管理接口或权重文件。
 
@@ -105,16 +111,28 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 `polished` 表示有变化，`unchanged` 表示未变，`failed`、`timeout`、`cancelled` 返回原文。
 `items` 是 `{ before, after }` 列表。
 `termCount` 只计随附词条。取消无法收回服务商已收到的文字。
-模型仅收到润色指令、完整听写原文和用户允许的词对，草稿前后文、会话与工作区标识不放进模型请求。
+模型仅收到润色指令、完整听写原文和用户允许的参考，草稿前后文、会话与工作区标识不放进模型请求。
+中文及中英混说听写沿用中文润色指令，非中文（含纯英文与日文假名等）自动使用等价英文指令。
 
 ## 术语和升级
 
 仅开启参考且提供 `sessionId` 字段时，
-Host 调用 `ctx.serial('miorin/draft-glossary/terms', sessionId, signal, workspaceId)`。
-草稿术语校对按会话解析工作区并筛选有效个人写法，返回只读的 `{ from, to }` 列表。
+Host 调用 `ctx.serial('miorin/draft-glossary/personal-references', sessionId, signal, workspaceId)`。
+草稿术语校对按会话解析工作区，提供 `match(text)` 与 `vocabulary`。
+只在本机用本次原话匹配，查找等待上限为 150 毫秒。
 `sessionId` 为空串时按已登记的工作区解析，未指定工作区时仅取全局个人写法。
 会话与指定工作区不符、工作区未知时不附带词条。缺席或不可用时按无词条处理。
 润色插件不打开 `qwen3_glossary`，也不注册词库管理工具。
+
+按工作区命中、全局命中、工作区随附词、全局随附词的顺序，把去重后的候选编码为用户消息前缀。
+`matches` 是原文与候选写法的词对，`vocabulary` 是可能没有出现在本段的标准名。
+实际发送一个前缀或不加前缀。说明、分隔符与数据合计最多 512 个 UTF-8 字节，单条放不下时跳过。
+系统指令不含词条。
+
+本地指令模型按其模板和分词器选择容量允许的前缀。使用支持计数的 SDK 且 macOS 26.4 及以上时，
+Apple 端按当前窗口、指令和原话的词元数预留完整输出及额外余量，旧系统按字节保守估计。
+DSH 使用预备调用公布的窗口，无元数据时以 4096 为估算基准，按 UTF-8 字节估算可选内容的空间。
+估算不能保证服务商接收请求，始终只尝试一次生成。
 
 继续使用配置档存储域 `dictation_refine` 版本 1 的 `choices` 表、`automatic` 键。
 读取旧记录不会写回。旧 DSH 选择保留服务商和模型，重新确认前使用原文。

@@ -4,10 +4,43 @@ import os from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import * as plugin from '../index.js'
+import { buildInstructions } from '../lib/polish.js'
 import { defaults } from '../lib/preferences.js'
 
 const original = '  然后，然后先别提交，等我确认。\n'
 const manual = { ...defaults, mode: 'manual', provider: 'chosen', model: 'editor' }
+
+test('instructions follow transcript script and contain no personal data', () => {
+  assert.match(buildInstructions('然后，然后先别提交。'), /^只输出整理后的完整口述草稿/)
+  assert.match(buildInstructions('这个 PR 先别 merge'), /^只输出整理后的完整口述草稿/)
+  assert.match(buildInstructions('um please hold off on merging this PR'), /^Output only the edited dictation transcript/)
+  assert.doesNotMatch(buildInstructions('please hold off'), /Maya|JSON/)
+  assert.match(buildInstructions('えっと、この PR はまだマージしないでください'), /^Output only the edited dictation transcript/)
+})
+
+test('macOS hosts expose fine-grained appleReason on /settings when Apple is unavailable', async t => {
+  t.mock.method(os, 'platform', () => 'darwin')
+  t.mock.method(os, 'release', () => '24.6.0')
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const routes = new Map<string, ConnectionFetchRoute>()
+  ctx.provide('storageDomain', { async open() {
+    return { table: () => ({ get: () => undefined, put: async () => {} }), close() {} }
+  } })
+  ctx.provide('connection', { fetch: { register(route: ConnectionFetchRoute) {
+    routes.set(route.path, route)
+    return () => routes.delete(route.path)
+  } } })
+  const mounted = await ctx.plugin(plugin)
+  const route = routes.get('/api/dictation-refine/settings')!
+  const response = await route.fetch(new Request(`http://localhost${route.path}`))
+  assert.equal(response.status, 200)
+  const body = await response.json()
+  assert.equal(body.macHost, true)
+  assert.equal(body.appleAvailable, false)
+  assert.equal(body.appleReason, 'unsupportedOS')
+  await mounted.dispose()
+})
 
 test('upgrade, trigger and glossary consent are enforced before dispatch, independently of speech', async t => {
   t.mock.method(os, 'platform', () => 'linux')
@@ -27,10 +60,12 @@ test('upgrade, trigger and glossary consent are enforced before dispatch, indepe
   } } })
   const calls: any[] = []
   let reads = 0
-  const remove = ctx.on('miorin/draft-glossary/terms', async id => {
+  const key = 'miorin/draft-glossary/personal-references'
+  const remove = ctx.on(key, async id => {
     reads++
     assert.equal(id, 'current')
-    return [{ from: '麦芽', to: 'Maya' }]
+    return { match: text => text.includes('麦芽') ? [{ from: '麦芽', to: 'Maya', source: 'global' }] : [],
+      vocabulary: [{ text: 'Atlas', source: 'workspace' }] }
   })
   let reply = '然后先提交，等我确认。'
   ctx.provide('llm', {
@@ -71,14 +106,18 @@ test('upgrade, trigger and glossary consent are enforced before dispatch, indepe
   input.revision++
   const result = await api('polish', { ...input, trigger: 'auto' })
   assert.equal(result.termCount, 1)
-  assert.match(calls[1].system, /Maya/)
+  assert.equal(calls[1].system, calls[0].system)
+  assert.doesNotMatch(JSON.stringify(calls[1]), /Maya|麦芽|workspace|current/)
+  const content = calls[1].messages[0].content[0].text
+  assert.match(content, /Atlas/)
+  assert.ok(content.endsWith(original))
   assert.equal(reads, 1)
   remove()
   const editor = { ...input, sessionId: '', workspaceId: 'workspace-a' }
   await api('polish', { ...editor, workspaceId: 42 }, 400)
   const started = Promise.withResolvers<AbortSignal>()
-  const terms = Promise.withResolvers<{ from: string, to: string }[]>()
-  const release = ctx.on('miorin/draft-glossary/terms', async (id, signal, workspaceId) => {
+  const terms = Promise.withResolvers<undefined>()
+  const release = ctx.on(key, async (id, signal, workspaceId) => {
     assert.equal(id, '')
     assert.equal(workspaceId, editor.workspaceId)
     started.resolve(signal!)
@@ -88,7 +127,7 @@ test('upgrade, trigger and glossary consent are enforced before dispatch, indepe
   const lookup = await started.promise
   await api('settings', { revision: 8, preferences: { ...next.preferences, timeoutMs: 1200 } })
   assert.ok(lookup.aborted)
-  terms.resolve([{ from: '迟到', to: 'Late' }])
+  terms.resolve(undefined)
   assert.deepEqual(await pending, { status: 'cancelled', text: original, items: [], termCount: 0 })
   assert.equal(calls.length, 2)
   release()
@@ -102,10 +141,12 @@ test('upgrade, trigger and glossary consent are enforced before dispatch, indepe
   assert.deepEqual(before.localModels, [])
   await api('settings', local, 400)
   const offList = ctx.on('miorin/dictation-refine/local-instruct-models', async () => [{ id: 'editor', name: 'Offline' }])
-  const offRun = ctx.on('miorin/dictation-refine/local-polish', async (id, text) => {
+  const offRun = ctx.on('miorin/dictation-refine/local-edit', async (id, text, instructions, prefixes) => {
     assert.equal(id, 'editor')
     assert.equal(text, original)
-    return '先别提交，等我确认。'
+    assert.deepEqual(prefixes, [])
+    assert.equal(instructions, calls[0].system)
+    return { text: '先别提交，等我确认。', prefixCount: 0 }
   })
   await api('settings', { ...local, preferences: { ...local.preferences, provider: 'chosen' } }, 400)
   await api('settings', { ...local, preferences: { ...local.preferences, model: 'missing' } }, 400)

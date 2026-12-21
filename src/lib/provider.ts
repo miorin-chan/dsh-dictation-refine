@@ -89,9 +89,18 @@ async function readText(stream: AsyncIterable<StreamChunk>, signal: AbortSignal)
   return text
 }
 
+// There is no tokenizer on PreparedLlmCall. Use a conservative byte estimate
+// for optional context only. Reserve a full rewrite and template overhead.
+function prefixBudget(text: string, instructions: string, window: number, maxTokens?: number) {
+  const bytes = Buffer.byteLength(text)
+  const output = Math.max(bytes + 64, maxTokens ?? 0)
+  return window - 128 - Buffer.byteLength(instructions) - bytes - output
+}
+
 export async function polishProvider(
   ctx: Context, provider: string, model: string, text: string, instructions: string, signal: AbortSignal,
-): Promise<string> {
+  prefixes: readonly string[] = [],
+) {
   return cancellable(signal, async () => {
     const llm = ctx.get('llm')
     if (!llm || !model.trim() || !text.trim() || !instructions.trim()) throw new Error('Missing dictation model or input')
@@ -108,12 +117,19 @@ export async function polishProvider(
     if (call.config.provider !== provider || call.config.model !== model || !acceptsText(call)) {
       throw new Error('Dictation model unavailable')
     }
-    return readText(call.stream({
+    let prefixCount = prefixes.length
+    if (prefixCount) {
+      const budget = prefixBudget(text, instructions, call.context?.contextWindow ?? 4096, call.config.maxTokens)
+      while (prefixCount && Buffer.byteLength(prefixes[prefixCount - 1]) > budget) prefixCount--
+    }
+    const input = prefixCount ? prefixes[prefixCount - 1] + text : text
+    const output = await readText(call.stream({
       ...call.config,
       purpose: 'dictation-refine',
       system: instructions,
-      messages: [{ role: 'user', content: [{ type: 'text', text }] }],
+      messages: [{ role: 'user', content: [{ type: 'text', text: input }] }],
       signal,
     }), signal)
+    return { text: output, prefixCount }
   })
 }

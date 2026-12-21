@@ -7,11 +7,26 @@ export interface Preferences {
   terms: boolean
 }
 
+export const APPLE_REASONS = [
+  'unsupportedOS',
+  'noToolchain',
+  'deviceNotEligible',
+  'notEnabled',
+  'modelNotReady',
+  'unavailable',
+] as const
+export type AppleReason = (typeof APPLE_REASONS)[number]
+
+export function isAppleReason(value: unknown): value is AppleReason {
+  return typeof value === 'string' && (APPLE_REASONS as readonly string[]).includes(value)
+}
+
 export interface Plan { preferences: Preferences; revision: number }
 export interface Choice { id: string; name: string }
 export interface Settings extends Plan {
   macHost: boolean
   appleAvailable: boolean
+  appleReason?: AppleReason
   providers: Choice[]
   localModels: Choice[]
   renewConsent?: boolean

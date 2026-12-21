@@ -39,10 +39,11 @@ Review important details before sending.
   Refinement saves its own choice without changing the conversation model.
   Each attempt or retry sends the full transcript to the provider and may incur charges.
   Loading model lists may also use the network.
-- **Personal terms** are off by default.
-  If enabled, the model also receives effective personal and current workspace terms
-  from the draft glossary plugin, including terms absent from your dictation.
-  Refinement also works without that plugin.
+- **Personal terms** are off by default. When enabled, the model can use personal rules
+  that match the transcript and the global and workspace words you select in Draft Glossary.
+  Selected words may accompany every dictation, even when unmentioned.
+  Check names before sending. The full transcript takes priority when space is tight.
+  Refinement also works without Draft Glossary.
 
 Settings apply across the current profile. After upgrading, confirm saved DSH model choices again.
 Previously enabled Apple refinement starts in manual mode.

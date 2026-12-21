@@ -2,7 +2,21 @@ import { useEffect, useId, useState, useSyncExternalStore } from 'react'
 import type { registerVoice } from './voice.js'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KnobRow, KnobsPanel, KNOBS_INPUT_GROUP_CLASS } from '@miorin/dsh-plugin-knobs-ui'
-import { defaults, isPlan, modelName, needsConsent, valid, validTimeout, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
+import { defaults, isAppleReason, isPlan, modelName, needsConsent, valid, validTimeout, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
+
+const APPLE_REASON_KEY = {
+  unsupportedOS: 'appleUnsupportedOS',
+  noToolchain: 'appleNoToolchain',
+  deviceNotEligible: 'appleDeviceNotEligible',
+  notEnabled: 'appleNotEnabled',
+  modelNotReady: 'appleModelNotReady',
+  unavailable: 'needsApple',
+} as const
+
+function appleHintKey(saved: Settings) {
+  if (saved.appleAvailable) return 'appleHint'
+  return saved.appleReason ? APPLE_REASON_KEY[saved.appleReason] : 'needsApple'
+}
 
 type Catalog = { provider: string; models: Choice[] }
 function choices(data: unknown): data is Choice[] {
@@ -150,7 +164,7 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
                 ? { mode, target: 'provider', terms: false } : { mode })} />} />
         {draft.mode !== 'raw' && <>
           {(saved.macHost || saved.localModels.length > 0 || local) && <KnobRow title={t('model')} wrap="wide"
-            description={local ? t('localHint') : saved.macHost ? t(!saved.appleAvailable ? 'needsApple' : 'appleHint') : undefined}
+            description={local ? t('localHint') : saved.macHost ? t(appleHintKey(saved)) : undefined}
             control={<SegmentedControl<Preferences['target']> id={`${id}-target`} className="dr-mode" label={t('model')} disabled={locked} value={draft.target}
               options={[...(saved.macHost ? [{ value: 'apple' as const, label: t('apple'), disabled: !saved.appleAvailable && draft.target !== 'apple' }] : []),
                 ...(local || saved.localModels.length ? [{ value: 'local' as const, label: t('local') }] : []),
@@ -195,6 +209,7 @@ async function settings(signal: AbortSignal, body?: object): Promise<Settings> {
   if (!response.ok) throw response
   const data = await response.json()
   if (!choices(data?.providers) || !choices(data.localModels) || typeof data.macHost !== 'boolean' || typeof data.appleAvailable !== 'boolean'
+    || (data.appleReason !== undefined && !isAppleReason(data.appleReason))
     || !isPlan(data)) throw new Error('Invalid settings')
   return data as Settings
 }

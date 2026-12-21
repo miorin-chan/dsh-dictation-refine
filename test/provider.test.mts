@@ -87,11 +87,27 @@ test('sends only one request-only input and returns completed text without reaso
     { type: 'block-end', index: 1, block: { type: 'text', text: edited } },
     { type: 'text-delta', index: 2, text: ' 再决定。\n' }, stop,
   ])
-  assert.equal(await polish(), edited + ' 再决定。\n')
+  assert.deepEqual(await polish(), { text: edited + ' 再决定。\n', prefixCount: 0 })
   assert.deepEqual(requests, [{ ...route, reasoningEffort: 'off', maxTokens: 512, signal,
     purpose: 'dictation-refine', system: instructions,
     messages: [{ role: 'user', content: [{ type: 'text', text: transcript }] }],
   }])
+})
+
+test('prepared context can shrink optional data but never the original or reserved output', async () => {
+  const { llm, ctx, signal, requests } = fixture()
+  const prepare = llm.prepareCall
+  const prefixes = ['词\n', '词汇\n']
+  for (const available of [7, 6, 4, 3, 0]) {
+    const contextWindow = 128 + 512 + Buffer.byteLength(instructions + transcript) + available
+    llm.prepareCall = async (...args) => ({ ...await prepare(...args), context: { contextWindow } })
+    const result = await polishProvider(ctx, route.provider, route.model, transcript, instructions, signal, prefixes)
+    const count = available >= 7 ? 2 : available >= 4 ? 1 : 0
+    assert.deepEqual(result, { text: 'draft', prefixCount: count })
+    assert.equal(requests.at(-1)?.system, instructions)
+    assert.deepEqual(requests.at(-1)?.messages, [{ role: 'user', content: [{ type: 'text', text: (prefixes[count - 1] ?? '') + transcript }] }])
+  }
+  assert.equal(requests.length, 5)
 })
 
 test('rejects partial, truncated, failed, cancelled, empty and tool output without retry', async () => {
