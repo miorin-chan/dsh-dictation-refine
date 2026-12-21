@@ -92,8 +92,8 @@ ACP 和边记部各自处理长度上限、插入冲突、展示和版本历史�
 调用方不得自动改用新计划重发原文。
 
 `provider` 只从 `ctx.llm` 读取已登记的服务商和模型，并在用户授权后调用。
-选择写入润色自己的存储。
-`local` 要求服务商字段为空，模型标识来自可选 Host 事件 `miorin/dictation-refine/local-models` 返回的已就绪列表。
+选择写入润色自己的存储。`local` 要求服务商字段为空，
+模型标识来自可选 Host 事件 `miorin/dictation-refine/local-instruct-models` 返回的已就绪列表。
 仅这一分支调用 `miorin/dictation-refine/local-polish`，传入标识、原文、编辑指令和取消信号。
 无监听者时列表为空，已选模型调用失败保留原文。
 编辑器无需接触管理接口或权重文件。

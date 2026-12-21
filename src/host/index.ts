@@ -13,7 +13,7 @@ export const inject = ['storageDomain', 'connection']
 interface Term { from: string; to: string }
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    'miorin/dictation-refine/local-models'(): Promise<Choice[]>
+    'miorin/dictation-refine/local-instruct-models'(): Promise<Choice[]>
     'miorin/dictation-refine/local-polish'(id: string, text: string, instructions: string, signal: AbortSignal): Promise<string>
     'miorin/draft-glossary/terms'(sessionId: string, signal?: AbortSignal, workspaceId?: string): Promise<readonly Term[] | undefined>
   }
@@ -63,7 +63,7 @@ export async function apply(ctx: Context) {
     const body = request.method === 'POST' ? await request.json().catch(() => null) : undefined
     if (body !== undefined && (!valid(body?.preferences) || !Number.isSafeInteger(body.revision))) throw new Invalid()
     const apple = macHost && await appleAvailable(signal).catch(() => false)
-    const localModels = await ctx.serial('miorin/dictation-refine/local-models').catch(() => undefined) ?? []
+    const localModels = await ctx.serial('miorin/dictation-refine/local-instruct-models').catch(() => undefined) ?? []
     if (body) {
       const next: Preferences = body.preferences
       const { preferences: prev, revision } = plan()

@@ -101,7 +101,7 @@ test('upgrade, trigger and glossary consent are enforced before dispatch, indepe
   const before = await api('settings')
   assert.deepEqual(before.localModels, [])
   await api('settings', local, 400)
-  const offList = ctx.on('miorin/dictation-refine/local-models', async () => [{ id: 'editor', name: 'Offline' }])
+  const offList = ctx.on('miorin/dictation-refine/local-instruct-models', async () => [{ id: 'editor', name: 'Offline' }])
   const offRun = ctx.on('miorin/dictation-refine/local-polish', async (id, text) => {
     assert.equal(id, 'editor')
     assert.equal(text, original)
