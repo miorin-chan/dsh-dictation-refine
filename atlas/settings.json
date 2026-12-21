@@ -5,6 +5,8 @@
     {
       "id": "detail",
       "control": "detail",
+      "group": "@miorin/dsh-atlas-profile#voice",
+      "keywords": {"en":["Apple","refine"],"zh":["原文","听写","口述整理","润色"]},
       "title": {
         "de": "Diktat überarbeiten",
         "en": "Dictation refinement",
