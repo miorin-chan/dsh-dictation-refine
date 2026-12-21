@@ -26,13 +26,16 @@ function recorder(t: TestContext, mode: 'manual' | 'auto' | 'raw', workspaceId?:
       return true
     },
   })
-  const controller = createPassage('session', editor, async request => {
+  type Insert = typeof editor.insertText
+  const calls: { insert: Insert; respond(signal: AbortSignal): Promise<Response> } = {
+    insert: editor.insertText,
+    respond: async () => Response.json({ status: 'polished', text: refined, items: [item], termCount: 1 }),
+  }
+  const actions = { ...editor, insertText: ((text, span) => calls.insert(text, span)) as Insert }
+  const controller = createPassage('session', actions, async request => {
     assert.equal(request, token)
     return native
   }, 'Apple', () => workspaceId)
-  const calls = {
-    respond: async (_signal: AbortSignal) => Response.json({ status: 'polished', text: refined, items: [item], termCount: 1 }),
-  }
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { baseURI: 'https://local/' } })
   t.after(() => Reflect.deleteProperty(globalThis, 'document'))
   t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
@@ -60,7 +63,11 @@ function recorder(t: TestContext, mode: 'manual' | 'auto' | 'raw', workspaceId?:
     await controller.apply()
     controller.sync({ ...state }, false)
   }
-  return { calls, requests, state, token, controller, dictate, edit, apply, native }
+  function toggle(index: number) {
+    controller.toggleEdit(index)
+    controller.sync({ ...state }, false)
+  }
+  return { calls, requests, state, token, editor, controller, dictate, edit, apply, toggle, native }
 }
 
 test('original mode leaves the entire native transcript untouched and never asks a model', async t => {
@@ -206,6 +213,92 @@ test('native drafts with reference chips project into detect offsets and toggle 
   controller.sync(snapshot(), false)
   assert.equal(snapshot().draft, `@src/app.ts ${refined}`)
   assert.equal(controller.read().action?.kind, 'undo')
+})
+
+test('switching one edit rewrites only that word and survives chips, surrounding edits and a locked composer', async t => {
+  const f = recorder(t, 'manual')
+  await f.dictate()
+  await f.apply()
+  const spans: { start: number; end: number; text: string }[] = []
+  const insert = f.editor.insertText
+  f.calls.insert = (text, span) => { spans.push({ text, start: span.start, end: span.end }); return insert(text, span) }
+  const located = f.controller.locate()!
+  assert.equal(f.state.draft.slice(located.start, located.end), refined)
+  const edits = located.diff.flatMap((item, index) => item.kind === 'edit' ? [{ ...item, index }] : [])
+  assert.deepEqual(edits.map(item => [item.before, item.after]), [['然后，然后', ''], ['别', '']])
+  f.toggle(edits[1].index)
+  assert.equal(f.state.draft, '开头。先别提交，等我确认。末尾。')
+  assert.deepEqual(spans, [{ text: '别', start: 4, end: 4 }])
+  assert.equal(f.controller.read().action?.kind, 'undo')
+  f.edit('🙂' + f.state.draft)
+  assert.equal(f.controller.locate()?.start, 5)
+  f.controller.sync({ ...f.state }, false, true)
+  f.toggle(edits[0].index)
+  assert.equal(f.state.draft, '🙂开头。先别提交，等我确认。末尾。')
+  f.controller.sync({ ...f.state }, false)
+  f.toggle(edits[0].index)
+  assert.equal(f.state.draft, `🙂开头。${original}末尾。`)
+  assert.equal(f.controller.read().action?.kind, 'redo')
+  f.edit('全部改写')
+  assert.equal(f.controller.locate(), undefined)
+  f.toggle(edits[0].index)
+  assert.equal(f.state.draft, '全部改写')
+  assert.equal(f.requests.length, 1)
+})
+
+test('typed text can be refined from a selection, and repeated wording keeps its own undo', async t => {
+  const f = recorder(t, 'manual', 'ws-1')
+  const settle = () => new Promise(resolve => setTimeout(resolve, 5))
+  f.calls.respond = async () => Response.json({ status: 'polished', text: '好的' })
+  f.edit('好的。嗯好的 。结尾')
+  const select = async (start: number, end: number, draftRev = f.state.draftRev) => {
+    f.controller.select({ start, end, draftRev })
+    await settle()
+    return f.controller.read().action?.kind
+  }
+  assert.equal(await select(3, 7), 'selection')
+  assert.deepEqual(f.requests, [])
+  await f.apply()
+  assert.equal(f.state.draft, '好的。好的 。结尾')
+  assert.deepEqual(f.requests, [{ revision: 9, trigger: 'manual', text: '嗯好的', sessionId: 'session', workspaceId: 'ws-1' }])
+  assert.equal(f.controller.read().action?.kind, 'undo')
+  await f.apply()
+  assert.equal(f.state.draft, '好的。嗯好的 。结尾')
+  // A stale revision, an empty range and a finished selection offer nothing.
+  f.controller.clear()
+  f.controller.sync({ ...f.state }, false)
+  assert.equal(await select(0, 2, f.state.draftRev - 1), undefined)
+  assert.equal(await select(2, 2), undefined)
+  assert.equal(await select(0, 2), 'selection')
+  f.controller.select()
+  assert.equal(f.controller.read().action, undefined)
+})
+
+test('selections skip reference chips and text after a quote, but a plain arrow is not a quote', async t => {
+  const f = recorder(t, 'manual')
+  const chip = { occurrenceId: 1, source: 'file', ref: 'a.ts', label: 'a.ts', offset: 0, length: 5, clipboardText: '@a.ts' }
+  const offer = async (draft: string, start: number, end: number, quotes: boolean, occurrences: NativeDraft['occurrences'] = []) => {
+    f.controller.clear()
+    f.controller.sync({ draft, draftRev: 5, phase: 'plain', occurrences }, false, false, quotes)
+    f.controller.select({ start, end, draftRev: 5 })
+    await new Promise(resolve => setTimeout(resolve, 5))
+    return f.controller.read().action?.kind
+  }
+  assert.equal(await offer('@a.ts 检查这里', 0, 4, false, [chip]), undefined)
+  assert.equal(await offer('@a.ts 检查这里', 2, 4, false, [chip]), 'selection')
+  assert.equal(await offer('甲 -> 乙，再看这里', 7, 10, false), 'selection')
+  assert.equal(await offer('> 引文\n再看这里', 3, 5, true), undefined)
+  assert.equal(await offer('/goal 再看这里', 6, 8, false), undefined)
+})
+
+test('original mode offers nothing for a selection', async t => {
+  const f = recorder(t, 'raw')
+  f.edit('嗯好的')
+  f.controller.select({ start: 0, end: 3, draftRev: f.state.draftRev })
+  await new Promise(resolve => setTimeout(resolve, 5))
+  assert.equal(f.controller.read().action, undefined)
+  await f.apply()
+  assert.deepEqual(f.requests, [])
 })
 
 test('another editor receives structured outcomes, terms metadata and stops when its session ends', async t => {
