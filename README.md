@@ -10,7 +10,7 @@ Switching speech recognition engines keeps the same refinement settings.
 
 Install and enable `@miorin/dsh-dictation-refine` in the DSH plugin manager.
 Enable native voice input and select a recognizer.
-This source targets DSH `0.3.0-rc.4`. Use a local build for the new behavior.
+Use a local build for the new behavior.
 Choose a mode on the plugin detail page.
 
 | Mode | What happens after dictation |

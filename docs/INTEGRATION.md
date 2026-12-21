@@ -4,11 +4,10 @@
 
 ## 原生入口的实际条件
 
-检查对象是 DSH Desktop `0.3.0-rc.4`。
+检查对象为当前 DSH Desktop。
 运行时 Inspector 的 `speechController` 服务和 `@deepseek-ai/dsh-experimental-api-speech-to-text`
 的 `Transcript` 只提供 `text`、`audioSeconds` 和 `inferenceSeconds`。
-此版本未发现通用的转写后编辑事件。
-仅监听草稿变化无法区分听写、键入与粘贴，也无法参与首次插入前的处理。
+当前未发现通用的转写后编辑事件。仅监听草稿变化无法区分听写、键入与粘贴，也无法参与首次插入前的处理。
 
 `@deepseek-ai/dsh-experimental-client-ui-voice-input` 的 `src/client/mount.ts` 第 45–67 行把 `transcribe`、
 录音工厂和可观察状态一起注入 `conversation.input.activity`。
