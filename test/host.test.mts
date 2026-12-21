@@ -96,6 +96,32 @@ test('upgrade, trigger and glossary consent are enforced before dispatch, indepe
   reply = '   '
   assert.deepEqual(await api('polish', input), { status: 'failed', text: original, items: [], termCount: 0 })
   assert.doesNotMatch(calls[2].system, /Maya/)
+  // Same model id as a registered provider, but choosing it privately must never dispatch there.
+  const local = { revision: 9, preferences: { ...manual, target: 'local', provider: '' } }
+  const before = await api('settings')
+  assert.deepEqual(before.localModels, [])
+  await api('settings', local, 400)
+  const offList = ctx.on('miorin/dictation-refine/local-models', async () => [{ id: 'editor', name: 'Offline' }])
+  const offRun = ctx.on('miorin/dictation-refine/local-polish', async (id, text) => {
+    assert.equal(id, 'editor')
+    assert.equal(text, original)
+    return '先别提交，等我确认。'
+  })
+  await api('settings', { ...local, preferences: { ...local.preferences, provider: 'chosen' } }, 400)
+  await api('settings', { ...local, preferences: { ...local.preferences, model: 'missing' } }, 400)
+  const savedLocal = await api('settings', local)
+  assert.deepEqual(savedLocal.providers, before.providers)
+  assert.deepEqual(savedLocal.preferences, local.preferences)
+  input.revision++
+  assert.equal((await api('polish', input)).text, '先别提交，等我确认。')
+  offList()
+  offRun()
+  assert.deepEqual((await api('settings')).preferences, local.preferences)
+  assert.deepEqual(await api('polish', input), { status: 'failed', text: original, items: [], termCount: 0 })
+  assert.equal(calls.length, 3)
+  await api('settings', { revision: 10, preferences: manual }, 400)
+  await api('settings', { revision: 10, preferences: manual, consent: 'transcript' })
+  assert.deepEqual((await api('plan')).preferences, manual)
   await mounted.dispose()
   assert.equal(routes.size, 0)
 })

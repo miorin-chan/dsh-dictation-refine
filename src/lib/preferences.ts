@@ -1,6 +1,6 @@
 export interface Preferences {
   mode: 'raw' | 'manual' | 'auto'
-  target: 'apple' | 'provider'
+  target: 'apple' | 'provider' | 'local'
   provider: string
   model: string
   timeoutMs: number
@@ -13,6 +13,7 @@ export interface Settings extends Plan {
   macHost: boolean
   appleAvailable: boolean
   providers: Choice[]
+  localModels: Choice[]
   renewConsent?: boolean
 }
 
@@ -31,8 +32,9 @@ function identifier(value: unknown): value is string {
 export function valid(value: unknown): value is Preferences {
   if (!value || typeof value !== 'object' || Object.keys(value).length !== 6) return false
   const { mode, target, provider, model, terms, timeoutMs } = value as Partial<Preferences>
-  return (mode === 'raw' || mode === 'manual' || mode === 'auto') && (target === 'apple' || target === 'provider')
-    && identifier(provider) && identifier(model) && (mode === 'raw' || target === 'apple' || !!(provider && model))
+  return (mode === 'raw' || mode === 'manual' || mode === 'auto') && identifier(provider) && identifier(model)
+    && (target === 'apple' || (target === 'local' && !provider && !!model)
+      || (target === 'provider' && (mode === 'raw' || !!(provider && model))))
     && validTimeout(timeoutMs) && typeof terms === 'boolean' && (mode !== 'raw' || !terms)
 }
 

@@ -60,7 +60,7 @@ export async function forEditor(sessionId: string, signal: AbortSignal, appleLab
   if (!plan || signal.aborted) return
   const { target, provider, model, mode } = plan.preferences
   return {
-    model: target === 'apple' ? appleLabel : `${provider} / ${model}`,
+    model: target === 'apple' ? appleLabel : target === 'local' ? model : `${provider} / ${model}`,
     revision: plan.revision,
     automatic: mode === 'auto',
     async refine(original: string, stop: AbortSignal, trigger: 'manual' | 'auto') {

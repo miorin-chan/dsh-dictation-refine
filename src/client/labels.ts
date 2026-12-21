@@ -3,6 +3,8 @@ import { KNOBS_LABELS } from '@miorin/dsh-plugin-knobs-ui'
 export const LABELS = {
   zh: {
     ...KNOBS_LABELS.zh,
+    local: "本地模型",
+    localHint: "仅在运行 DSH 的主机上润色。小模型可能改错数字或否定词，建议先手动核对。",
     offline: "当前未接入原生听写。可以保存设置，启用原生语音输入后再试。",
     title: "听写后",
     apple: "Apple 端侧",
@@ -59,6 +61,8 @@ export const LABELS = {
   },
   en: {
     ...KNOBS_LABELS.en,
+    local: "Local",
+    localHint: "Runs on the DSH host. Try Manual first and check numbers and negations.",
     offline: "Native dictation is not connected. You can save settings and try again after enabling voice input.",
     title: "After dictation",
     apple: "Apple",
@@ -115,6 +119,8 @@ export const LABELS = {
   },
   ja: {
     ...KNOBS_LABELS.ja,
+    local: "ローカル",
+    localHint: "DSH ホストで処理します。まず手動で数字と否定表現を確認してください。",
     offline: "音声入力に接続されていません。設定を保存し、音声入力を有効にしてから再試行してください。",
     title: "音声入力後",
     apple: "Apple",
@@ -171,6 +177,8 @@ export const LABELS = {
   },
   de: {
     ...KNOBS_LABELS.de,
+    local: "Lokal",
+    localHint: "Läuft auf dem DSH-Host. Prüfe Zahlen und Verneinungen zunächst im manuellen Modus.",
     offline: "Diktierfunktion nicht verbunden. Einstellungen speichern und nach Aktivierung der Spracheingabe erneut versuchen.",
     title: "Nach dem Diktat",
     apple: "Apple",
@@ -227,6 +235,8 @@ export const LABELS = {
   },
   fr: {
     ...KNOBS_LABELS.fr,
+    local: "Local",
+    localHint: "Traitement sur l’hôte DSH. Vérifiez d’abord les nombres et les négations en mode manuel.",
     offline: "Dictée non connectée. Enregistrez vos réglages et réessayez après avoir activé la saisie vocale.",
     title: "Après la dictée",
     apple: "Apple",
@@ -283,6 +293,8 @@ export const LABELS = {
   },
   es: {
     ...KNOBS_LABELS.es,
+    local: "Local",
+    localHint: "Se ejecuta en el equipo con DSH. Comprueba primero los números y las negaciones en modo manual.",
     offline: "Dictado nativo sin conexión. Guarda los ajustes y vuelve a intentarlo tras activar la entrada de voz.",
     title: "Tras el dictado",
     apple: "Apple",
@@ -339,6 +351,8 @@ export const LABELS = {
   },
   pt: {
     ...KNOBS_LABELS.pt,
+    local: "Local",
+    localHint: "Executado no computador com DSH. Confira primeiro os números e as negações no modo manual.",
     offline: "Ditado nativo desconectado. Salve os ajustes e tente de novo após ativar a entrada de voz.",
     title: "Após o ditado",
     apple: "Apple",
@@ -395,6 +409,8 @@ export const LABELS = {
   },
   ru: {
     ...KNOBS_LABELS.ru,
+    local: "Локально",
+    localHint: "Обработка на хосте DSH. Сначала проверьте числа и отрицания в ручном режиме.",
     offline: "Диктовка не подключена. Сохраните настройки и повторите попытку после включения голосового ввода.",
     title: "После диктовки",
     apple: "Apple",

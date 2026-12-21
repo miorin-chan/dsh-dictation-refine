@@ -30,7 +30,13 @@ Review important details before sending.
 - **Apple** processes text on the Mac running the DSH host.
   It requires macOS 26 or newer, Swift and an available system language model.
   Speech recognition has separate network settings.
-- **DSH** asks you to choose a provider and model and confirm when to send text.
+- **Local** appears after you download a model in the optional **Local models for dictation refinement** plugin.
+  Reopen dictation refinement, choose **Manual**, then **Local**, and pick a model.
+  Check dates and negations. Switching to Local raises a 3-second default wait to 15 seconds.
+  You can also warm up the model in its plugin.
+  Neither downloading nor warming up selects a model or registers it with DSH.
+- **DSH** asks you to choose a registered provider and model and confirm when to send text.
+  Refinement saves its own choice without changing the conversation model.
   Each attempt or retry sends the full transcript to the provider and may incur charges.
   Loading model lists may also use the network.
 - **Personal terms** are off by default.

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Diktat überarbeiten",
-    "description": "Überarbeite Diktate manuell oder automatisch mit Apple auf dem Gerät oder einem ausgewählten DSH-Modell.",
+    "description": "Überarbeite Diktate manuell oder automatisch mit einem lokalen Modell oder einem DSH-Modell.",
     "detail": "docs/DETAIL.de.md"
   }
 }

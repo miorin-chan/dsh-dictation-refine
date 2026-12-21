@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Revisión del dictado",
-    "description": "Revisa el dictado a mano o automáticamente con Apple en el dispositivo o el modelo de DSH que elijas.",
+    "description": "Revisa el dictado a mano o automáticamente con un modelo local o de DSH.",
     "detail": "docs/DETAIL.es.md"
   }
 }

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Révision de la dictée",
-    "description": "Révisez vos dictées à la demande ou automatiquement avec Apple sur l’appareil ou le modèle DSH de votre choix.",
+    "description": "Révisez vos dictées à la demande ou automatiquement avec un modèle local ou un modèle DSH.",
     "detail": "docs/DETAIL.fr.md"
   }
 }

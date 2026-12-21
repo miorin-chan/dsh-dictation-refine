@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Dictation refinement",
-    "description": "Refine dictation manually or automatically with Apple on device or a DSH model you select.",
+    "description": "Refine dictation manually or automatically with a local model or a model from DSH.",
     "detail": "docs/DETAIL.en.md"
   }
 }

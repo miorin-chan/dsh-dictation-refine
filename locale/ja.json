@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "口述の推敲",
-    "description": "Apple のオンデバイスモデルまたは選択した DSH モデルで音声入力を手動または自動で推敲します。",
+    "description": "ローカルモデルまたは DSH のモデルで音声入力を手動または自動で推敲します。",
     "detail": "docs/DETAIL.ja.md"
   }
 }

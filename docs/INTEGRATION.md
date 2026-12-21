@@ -80,16 +80,23 @@ ACP 和边记部各自处理长度上限、插入冲突、展示和版本历史�
 | 路由 | 输入与行为 |
 | --- | --- |
 | `GET /plan` | 返回 `{ revision, preferences }`。读取本地偏好，不探测模型。 |
-| `GET /settings` | 额外返回 `macHost`、`appleAvailable`、`providers` 和可选的 `renewConsent`。 |
+| `GET /settings` | 额外返回 `macHost`、`appleAvailable`、`providers`、`localModels` 和可选的 `renewConsent`。 |
 | `GET /models?provider=…` | 列出指定服务商的模型。查询可能联网。 |
 | `POST /settings` | 传 `revision` 和完整 `preferences`。新增 DSH 外发、更换服务商或模型、改为自动、启用术语时确认 `consent: 'transcript'`，此时若带词条还需 `termsConsent: true`。 |
 | `POST /polish` | 传 `{ revision, text, trigger, sessionId?, workspaceId? }`，其中 `trigger` 为 `manual` 或 `auto`。只使用宿主已保存的目标。 |
 
-`preferences` 有 `mode`（`raw`、`manual`、`auto`）、`target`（`apple`、`provider`）、
-`provider`、`model`、`timeoutMs` 和 `terms`。
+`preferences` 有 `mode`（`raw`、`manual`、`auto`）、`target`（`apple`、`provider`、
+`local`）、`provider`、`model`、`timeoutMs` 和 `terms`。
 更改设置使旧计划失效，取消尚未完成的请求。过期版本、原文模式或手动模式中的自动请求返回 409。
 非法输入返回 400，错误媒体类型返回 415。
 调用方不得自动改用新计划重发原文。
+
+`provider` 只从 `ctx.llm` 读取已登记的服务商和模型，并在用户授权后调用。
+选择写入润色自己的存储。
+`local` 要求服务商字段为空，模型标识来自可选 Host 事件 `miorin/dictation-refine/local-models` 返回的已就绪列表。
+仅这一分支调用 `miorin/dictation-refine/local-polish`，传入标识、原文、编辑指令和取消信号。
+无监听者时列表为空，已选模型调用失败保留原文。
+编辑器无需接触管理接口或权重文件。
 
 润色返回 `{ status, text, items, termCount }`。
 `polished` 表示有变化，`unchanged` 表示未变，`failed`、`timeout`、`cancelled` 返回原文。

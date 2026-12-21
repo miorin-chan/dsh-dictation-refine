@@ -2,7 +2,7 @@ import { useEffect, useId, useState, useSyncExternalStore } from 'react'
 import type { registerVoice } from './voice.js'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KnobRow, KnobsPanel, KNOBS_INPUT_GROUP_CLASS } from '@miorin/dsh-plugin-knobs-ui'
-import { isPlan, needsConsent, valid, validTimeout, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
+import { defaults, isPlan, needsConsent, valid, validTimeout, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
 
 type Catalog = { provider: string; models: Choice[] }
 function choices(data: unknown): data is Choice[] {
@@ -117,10 +117,13 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
     const original = saved.preferences
     const locked = saving || state === 'conflict'
     const pending = needsConsent(original, draft)
+    const local = draft.target === 'local'
+    const localMissing = local && !!draft.model && !saved.localModels.some(m => m.id === draft.model)
     const validModel = catalog?.models.some(item => item.id === draft.model)
     const issue = !saved.providers.length ? 'needsProvider' : failed ? 'modelsFailed' : !provider ? draft.provider ? 'missingProvider' : undefined
       : !catalog ? 'modelsLoading' : !catalog.models.length ? 'noModels' : draft.model && !validModel ? 'missingModel' : undefined
-    const active = original.mode === 'raw' ? t('raw') : `${t(original.mode)} · ${modelName(original, t('apple'))}${original.terms ? ` · ${t('terms')}` : ''}`
+    const name = original.target === 'local' ? saved.localModels.find(m => m.id === original.model)?.name : undefined
+    const active = original.mode === 'raw' ? t('raw') : `${t(original.mode)} · ${name ?? modelName(original, t('apple'))}${original.terms ? ` · ${t('terms')}` : ''}`
     function edit(patch: Partial<Preferences>, confirm = false) {
       if (locked) return
       const next = { ...draft!, ...patch }
@@ -142,13 +145,22 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
           control={<SegmentedControl id={id} className="dr-mode" label={t('title')} disabled={locked} value={draft.mode}
             options={(['raw', 'manual', 'auto'] as const).map(value => ({ value, label: t(value) }))}
             onChange={mode => edit(mode === 'raw' ? { ...original, mode, terms: false }
+              : localMissing && draft.mode === 'raw' ? { mode, model: '' }
               : draft.target === 'apple' && !saved.appleAvailable && draft.mode === 'raw'
                 ? { mode, target: 'provider', terms: false } : { mode })} />} />
         {draft.mode !== 'raw' && <>
-          {saved.macHost && <KnobRow title={t('model')} wrap="wide" description={t(!saved.appleAvailable ? 'needsApple' : 'appleHint')}
-            control={<SegmentedControl id={`${id}-target`} className="dr-mode" label={t('model')} disabled={locked} value={draft.target}
-              options={[{ value: 'apple', label: t('apple'), disabled: !saved.appleAvailable && draft.target !== 'apple' },
-                { value: 'provider', label: t('provider') }]} onChange={target => edit({ target, terms: false })} />} />}
+          {(saved.macHost || saved.localModels.length > 0 || local) && <KnobRow title={t('model')} wrap="wide"
+            description={local ? t('localHint') : saved.macHost ? t(!saved.appleAvailable ? 'needsApple' : 'appleHint') : undefined}
+            control={<SegmentedControl<Preferences['target']> id={`${id}-target`} className="dr-mode" label={t('model')} disabled={locked} value={draft.target}
+              options={[...(saved.macHost ? [{ value: 'apple' as const, label: t('apple'), disabled: !saved.appleAvailable && draft.target !== 'apple' }] : []),
+                ...(local || saved.localModels.length ? [{ value: 'local' as const, label: t('local') }] : []),
+                { value: 'provider', label: t('provider') }]} onChange={target => edit({ target, terms: false,
+                  ...((local || target === 'local') && { provider: '', model: '' }) })} />} />}
+          {local && <KnobRow title={t('local')} wrap="wide"
+            feedback={localMissing || !saved.localModels.length ? { tone: 'alert', text: t('missingModel') } : undefined}
+            control={<Select label={t('local')} value={draft.model} items={saved.localModels} placeholder={t('choose')}
+              disabled={locked} onChange={model => edit({ model, terms: false,
+                timeoutMs: original.target !== 'local' && draft.timeoutMs === defaults.timeoutMs ? 15000 : draft.timeoutMs })} />} />}
           {usingDSH && <>
             <KnobRow title={t('service')} description={t('privacy')} wrap="wide"
               control={<Select label={t('service')} value={draft.provider} placeholder={t('choose')} items={saved.providers}
@@ -169,14 +181,14 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
               + (draft.terms ? ` ${t('termsHint')}` : '')} /> : <p role="status">{t('pending')}</p>)}
         </>}
         {state === 'conflict' && refresh}
-        {pending && !locked && <Button size="sm" onClick={() => setChanges(undefined)}>{t('cancel')}</Button>}
+        {(pending || (local && !draft.model)) && !locked && <Button size="sm" onClick={() => setChanges(undefined)}>{t('cancel')}</Button>}
       </KnobsPanel>
     </div>
   }
 }
 
 export function modelName(prefs: Preferences, apple: string) {
-  return prefs.target === 'apple' ? apple : `${prefs.provider} / ${prefs.model}`
+  return prefs.target === 'apple' ? apple : prefs.target === 'local' ? prefs.model : `${prefs.provider} / ${prefs.model}`
 }
 
 async function settings(signal: AbortSignal, body?: object): Promise<Settings> {
@@ -186,7 +198,7 @@ async function settings(signal: AbortSignal, body?: object): Promise<Settings> {
   })
   if (!response.ok) throw response
   const data = await response.json()
-  if (!choices(data?.providers) || typeof data.macHost !== 'boolean' || typeof data.appleAvailable !== 'boolean'
+  if (!choices(data?.providers) || !choices(data.localModels) || typeof data.macHost !== 'boolean' || typeof data.appleAvailable !== 'boolean'
     || !isPlan(data)) throw new Error('Invalid settings')
   return data as Settings
 }

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "口述润色",
-    "description": "用 Apple 端侧或选定的 DSH 模型手动或自动润色听写，随时对照原话。",
+    "description": "选用本机或 DSH 模型，手动或自动润色听写，随时对照原话。",
     "detail": "docs/DETAIL.zh.md"
   }
 }
