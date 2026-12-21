@@ -30,6 +30,7 @@
     "licenses",
     "THIRD-PARTY-NOTICES.md",
     "cordis.patch.yml",
+    "atlas/settings.json",
     "locale/*.json",
     "icon.svg",
     "README.md",

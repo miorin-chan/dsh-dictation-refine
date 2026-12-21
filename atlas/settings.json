@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "owner": "@miorin/dsh-dictation-refine",
+  "items": [
+    {
+      "id": "detail",
+      "control": "detail",
+      "title": {
+        "de": "Diktat überarbeiten",
+        "en": "Dictation refinement",
+        "es": "Revisión del dictado",
+        "fr": "Révision de la dictée",
+        "ja": "口述の推敲",
+        "pt": "Revisão do ditado",
+        "ru": "Правка диктовки",
+        "zh": "口述润色"
+      }
+    }
+  ]
+}
