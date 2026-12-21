@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ComponentType } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { LocaleNamespaceMap, PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createPassage, type Passage, type Transcribe } from '../lib/passage.js'
@@ -77,25 +77,32 @@ function controls(ctx: Context, ui: UI, Native: ComponentType<Props>) {
     useLayoutEffect(() => passage.clear, [passage])
     useLayoutEffect(() => { if (draft) passage.sync(draft, expanded) }, [draft, entry, expanded, passage])
     const polishing = expanded && entry?.running
-    // While waiting for the model, Escape keeps the transcript. The native recorder's
-    // own Escape handler discards the entire recording, including a completed transcript.
+    const activity = useRef<HTMLDivElement>(null)
+    // Let focused controls handle Escape first. The native recorder's document
+    // listener discards the transcript even when another control consumed Escape.
     useLayoutEffect(() => {
       if (!polishing) return
       const keep = (event: KeyboardEvent) => {
-        if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
-        event.preventDefault()
+        if (event.key !== 'Escape') return
         event.stopPropagation()
+        if (event.isComposing || event.defaultPrevented || event.repeat || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return
+        if (ui.isBehindModal(activity.current)) {
+          event.preventDefault()
+          return ui.closeTopModal(document)
+        }
+        if (event.target instanceof Element && event.target.closest('input,textarea,[contenteditable=true]:not([data-composer-input])')) return
+        event.preventDefault()
         polishing.abort()
       }
-      window.addEventListener('keydown', keep, true)
-      return () => window.removeEventListener('keydown', keep, true)
+      document.body.addEventListener('keydown', keep)
+      return () => document.body.removeEventListener('keydown', keep)
     }, [polishing])
     const t = ctx.locale.bind('dsh-dictation-refine')
     return <>
       <div style={{ display: polishing ? 'none' : 'contents' }}>
         <Native {...props} transcribe={passage.transcribe} onActiveChange={active} />
       </div>
-      {polishing && entry && <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', minWidth: 0 }}>
+      {polishing && entry && <div ref={activity} style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', minWidth: 0 }}>
         <StateDot state="ongoing" />
         <span role="status" style={{ flex: 1, fontSize: 12, color: 'var(--dsw-alias-label-secondary)', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
           {t('busy')} · {modelName(entry.plan.preferences, t('apple'))}
