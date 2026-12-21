@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Affinage des dictées",
-    "description": "Révisez dictées et brouillons dans le champ de saisie, corrigez les erreurs de transcription selon le contexte et annulez les modifications.",
+    "title": "Révision de la dictée",
+    "description": "Révisez vos dictées à la demande ou automatiquement avec Apple sur l’appareil ou le modèle DSH de votre choix.",
     "detail": "docs/DETAIL.fr.md"
   }
 }

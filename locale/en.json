@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Dictation refine",
-    "description": "Refine dictation and drafts in the composer, correct misheard words in context and undo changes.",
+    "title": "Dictation refinement",
+    "description": "Refine dictation manually or automatically with Apple on device or a DSH model you select.",
     "detail": "docs/DETAIL.en.md"
   }
 }

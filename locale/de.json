@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Diktat-Verfeinerung",
-    "description": "Überarbeite Diktate und Entwürfe im Eingabefeld, korrigiere falsch erkannte Wörter im Kontext und mache Änderungen rückgängig.",
+    "title": "Diktat überarbeiten",
+    "description": "Überarbeite Diktate manuell oder automatisch mit Apple auf dem Gerät oder einem ausgewählten DSH-Modell.",
     "detail": "docs/DETAIL.de.md"
   }
 }

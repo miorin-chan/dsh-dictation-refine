@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Refinamento de ditado",
-    "description": "Revise ditados e rascunhos no campo de texto, corrija erros de transcrição pelo contexto e desfaça alterações.",
+    "title": "Revisão do ditado",
+    "description": "Revise o ditado manual ou automaticamente com a Apple no dispositivo ou um modelo do DSH à sua escolha.",
     "detail": "docs/DETAIL.pt.md"
   }
 }

@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "口述整理",
-    "description": "在输入框里润色听写和草稿，按语境纠正误听，改动可撤销。",
+    "title": "口述润色",
+    "description": "用 Apple 端侧或选定的 DSH 模型手动或自动润色听写，随时对照原话。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

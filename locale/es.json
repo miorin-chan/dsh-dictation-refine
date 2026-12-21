@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Refinamiento de dictado",
-    "description": "Revisa dictados y borradores en el campo de texto, corrige errores de transcripción según el contexto y deshaz cambios.",
+    "title": "Revisión del dictado",
+    "description": "Revisa el dictado a mano o automáticamente con Apple en el dispositivo o el modelo de DSH que elijas.",
     "detail": "docs/DETAIL.es.md"
   }
 }
