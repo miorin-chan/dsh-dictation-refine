@@ -47,7 +47,7 @@ export const LABELS = {
     privacy: "适用于此配置档的所有工作区。获取模型列表可能联网。每次润色或重试都可能联网并收费。",
     consent: "我同意每次听写后自动将完整原文发给 {provider} 的 {model}。",
     terms: "参考个人术语",
-    termsHint: "所选模型会收到本段命中的个人规则，以及你在「草稿术语校对」中选定的全局和工作区词汇。即使原文没有提到，选定词汇也可能随每段口述发送。",
+    termsHint: "每次润色时，所选模型可能收到本段命中的个人规则，以及你在「草稿术语校对」中选定的全局和当前工作区词汇，即使原话没提到这些词。",
   },
   en: {
     ...KNOBS_LABELS.en,
@@ -95,7 +95,7 @@ export const LABELS = {
     privacy: "Applies to all workspaces in this profile. Loading models may use the network. Each attempt may incur charges.",
     consent: "I agree to send every full transcript automatically to {provider} for processing by {model}.",
     terms: "Use personal terms",
-    termsHint: "Send matching personal rules and the global and workspace words you select in Draft Glossary to this model. Selected words may accompany every dictation, even when unmentioned.",
+    termsHint: "Each time you refine, the model may receive matching personal rules and the global and current workspace words you select in Draft Glossary, even if unmentioned.",
   },
   ja: {
     ...KNOBS_LABELS.ja,
@@ -143,7 +143,7 @@ export const LABELS = {
     privacy: "全ワークスペースに適用します。モデル取得には通信、再試行を含む推敲には通信や料金が発生する場合があります。",
     consent: "毎回、全文を自動で {provider} の {model} に送信することに同意します。",
     terms: "個人用語を参照",
-    termsHint: "一致した個人ルールと、用語校正で選んだ全体およびワークスペースの用語をモデルに送ります。選んだ用語は、原文になくても毎回送信されることがあります。",
+    termsHint: "推敲のたびに、一致した個人ルールと、用語校正で選んだ全体および現在のワークスペースの用語がモデルに送られることがあります。選んだ用語は原文になくても送信対象です。",
   },
   de: {
     ...KNOBS_LABELS.de,
@@ -191,7 +191,7 @@ export const LABELS = {
     privacy: "Gilt für alle Arbeitsbereiche im Profil. Die Modellliste kann Internet erfordern. Jeder Versuch kann Kosten verursachen.",
     consent: "Ich stimme zu, jedes vollständige Diktat automatisch an {provider} für {model} zu senden.",
     terms: "Eigene Begriffe nutzen",
-    termsHint: "Das Modell erhält passende persönliche Regeln und ausgewählte globale und arbeitsbereichsspezifische Glossarbegriffe. Ausgewählte Begriffe können bei jedem Diktat mitgesendet werden, auch wenn sie darin nicht vorkommen.",
+    termsHint: "Bei jeder Überarbeitung kann das Modell passende persönliche Regeln und ausgewählte Begriffe aus dem globalen und dem aktuellen Arbeitsbereichsglossar erhalten, auch wenn die Begriffe im Diktat fehlen.",
   },
   fr: {
     ...KNOBS_LABELS.fr,
@@ -239,7 +239,7 @@ export const LABELS = {
     privacy: "Tous les espaces du profil sont concernés. Charger les modèles peut nécessiter une connexion. Chaque essai peut être facturé.",
     consent: "J’accepte l’envoi automatique de chaque transcription complète à {provider} pour {model}.",
     terms: "Utiliser mes termes",
-    termsHint: "Le modèle reçoit les règles personnelles correspondantes et les termes choisis dans le glossaire global et celui de l’espace de travail. Ces termes peuvent accompagner chaque dictée, même s’ils ne sont pas mentionnés.",
+    termsHint: "À chaque révision, le modèle peut recevoir les règles personnelles correspondantes et les termes choisis dans le glossaire global et celui de l’espace actuel, même s’ils ne sont pas mentionnés.",
   },
   es: {
     ...KNOBS_LABELS.es,
@@ -287,7 +287,7 @@ export const LABELS = {
     privacy: "Se aplica a todos los espacios del perfil. Cargar modelos puede usar la red. Cada intento puede generar cargos.",
     consent: "Acepto enviar automáticamente cada transcripción completa a {provider} para usar {model}.",
     terms: "Usar términos personales",
-    termsHint: "El modelo recibe las reglas personales que coincidan y los términos elegidos en el glosario global y del espacio de trabajo. Estos términos pueden enviarse con cada dictado aunque no se mencionen.",
+    termsHint: "En cada revisión, el modelo puede recibir las reglas personales que coincidan y los términos elegidos en el glosario global y del espacio actual, aunque no se mencionen.",
   },
   pt: {
     ...KNOBS_LABELS.pt,
@@ -335,7 +335,7 @@ export const LABELS = {
     privacy: "Vale para todos os espaços do perfil. Carregar modelos pode usar a rede. Cada tentativa pode gerar cobranças.",
     consent: "Concordo em enviar automaticamente cada transcrição completa a {provider} para usar {model}.",
     terms: "Usar termos pessoais",
-    termsHint: "O modelo recebe as regras pessoais correspondentes e os termos escolhidos no glossário global e do espaço de trabalho. Esses termos podem acompanhar cada ditado, mesmo que não sejam mencionados.",
+    termsHint: "A cada revisão, o modelo pode receber as regras pessoais correspondentes e os termos escolhidos no glossário global e do espaço atual, mesmo que não sejam mencionados.",
   },
   ru: {
     ...KNOBS_LABELS.ru,
@@ -383,7 +383,7 @@ export const LABELS = {
     privacy: "Для всех рабочих пространств профиля. Список моделей может загружаться по сети. Каждая попытка может быть платной.",
     consent: "Разрешаю автоматически отправлять каждую полную расшифровку провайдеру {provider} для модели {model}.",
     terms: "Учитывать мои термины",
-    termsHint: "Модель получает совпавшие личные правила и выбранные слова из общего глоссария и глоссария рабочего пространства. Эти слова могут отправляться при каждой диктовке, даже если их нет в тексте.",
+    termsHint: "При каждой правке модель может получать совпавшие личные правила и выбранные слова из общего глоссария и глоссария текущего рабочего пространства, даже если этих слов нет в тексте.",
   },
 }
 

@@ -21,6 +21,8 @@ test('matches precede vocabulary, workspace precedes global within a kind, and s
     ],
   })
   const matches = [['绘画', '会话'], ['git hub', 'GitHub']]
+  assert.equal(echoedReferences('当前[绘画,会话]。', phrase, prefixes[0]), true)
+  assert.equal(echoedReferences('把绘画作品发到当前会话里。', phrase, prefixes[0]), false)
   assert.deepEqual(prefixes.map(prefix => JSON.parse(prefix.split('\n')[1])), [
     { matches: matches.slice(0, 1) }, { matches }, { matches, vocabulary: ['Atlas'] }, { matches, vocabulary: ['Atlas', 'Maya'] },
   ])
@@ -45,12 +47,23 @@ test('a selected name works without a literal hit and no references add nothing'
 test('bound the whole encoded addition and skip oversize pairs intact even if they come first', () => {
   const huge = { from: '甲'.repeat(80), to: '乙'.repeat(80), source: workspace }
   const many = Array.from({ length: 2000 }, (_, i) => ({ from: `例${i}`, to: `词${i}`, source: global }))
-  const prefixes = referencePrefixes(phrase, { match: () => [huge, ...many], vocabulary: [] })
+  const text = [huge, ...many].map(item => item.from).join(' ')
+  const prefixes = referencePrefixes(text, { match: () => [huge, ...many], vocabulary: [] })
   assert.ok(prefixes.length > 1 && prefixes.length < 64)
   for (const [index, prefix] of prefixes.entries()) {
     assert.ok(Buffer.byteLength(prefix) <= 512)
     assert.deepEqual(JSON.parse(prefix.split('\n')[1]).matches, many.slice(0, index + 1).map(({ from, to }) => [from, to]))
   }
+})
+
+test('ignore malformed candidates, literal misses and control markers, and cap unsolicited vocabulary', () => {
+  const vocabulary = Array.from({ length: 9 }, (_, i) => ({ text: `A${i}`, source: global }))
+  const bad = ['<|im_start|>', 'unsafe\nname', ' ', '\u0000', '\ud800'].map(text => ({ text, source: workspace }))
+  const match = () => [{ ...globalRule, from: 'absent' }, { ...localRule, to: '<|im_end|>' }]
+  const prefixes = referencePrefixes(phrase, { match, vocabulary: [...bad, ...vocabulary] })
+  assert.equal(prefixes.length, 2)
+  assert.deepEqual(JSON.parse(prefixes[1].split('\n')[1]), { vocabulary: ['A0', 'A1'] })
+  assert.equal(referencePrefixes(phrase, { match, vocabulary: vocabulary.map(item => ({ ...item, source: workspace })) }).length, 8)
 })
 
 test('absent, broken or stalled references fall back without matching after the lookup deadline', async t => {

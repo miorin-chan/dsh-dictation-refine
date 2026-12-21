@@ -18,6 +18,11 @@ declare module '@deepseek-ai/cordis' {
 const limit = 512
 const scopes = ['workspace', 'global'] as const
 
+function valid(value: string) {
+  return typeof value === 'string' && value.length <= limit && !!value.trim()
+    && !/[\p{Cc}\p{Cs}\u2028\u2029]|<\|(?:im_start|im_end|endoftext)\|>/u.test(value)
+}
+
 // A prefix is a complete piece of user data. Index k - 1 holds k references,
 // so a backend can choose a smaller request without parsing glossary data.
 export function referencePrefixes(text: string, refs: PersonalReferences): string[] {
@@ -32,16 +37,15 @@ export function referencePrefixes(text: string, refs: PersonalReferences): strin
   function append() {
     const data = { ...(pairs.length && { matches: pairs }), ...(words.length && { vocabulary: words }) }
     const prefix = chinese
-      ? `参考写法（matches 为[原词,候选]，vocabulary 为可能无关的词汇。逐处按语境判断，只输出整理后的口述原文）\n${JSON.stringify(data)}\n口述原文\n`
-      : `Optional spellings (matches are [original, preferred], vocabulary may be unrelated). Judge in context. Output only the edited transcript.\n${JSON.stringify(data)}\nTranscript\n`
-    if (Buffer.byteLength(prefix) > limit || /<\|(?:im_start|im_end|endoftext)\|>/.test(prefix)) return false
+      ? `纠正语音识别错误。matches 中每对是[疑似误听,建议写法]。逐处判断，原意合理则保留。vocabulary 仅供核对专名。只输出整理后的原文。\n${JSON.stringify(data)}\n口述原文\n`
+      : `Correct transcription errors. Each match is [possible error, suggestion]. Keep valid uses. Check names against vocabulary. Output only the edited transcript.\n${JSON.stringify(data)}\nTranscript\n`
+    if (Buffer.byteLength(prefix) > limit) return false
     prefixes.push(prefix)
     return true
   }
   for (const scope of scopes) {
     for (const { from, to, source } of matches) {
-      if (source !== scope || typeof from !== 'string' || !from || typeof to !== 'string' || !to || from === to) continue
-      if (from.length + to.length > limit || seen.has(from)) continue
+      if (source !== scope || !valid(from) || !valid(to) || from === to || seen.has(from) || !text.includes(from)) continue
       seen.add(from)
       pairs.push([from, to])
       if (append()) targets.add(to)
@@ -49,10 +53,12 @@ export function referencePrefixes(text: string, refs: PersonalReferences): strin
     }
   }
   for (const scope of scopes) {
+    let remaining = scope === 'workspace' ? 8 : Math.min(2, 8 - words.length)
     for (const { text: word, source } of refs.vocabulary) {
-      if (source !== scope || typeof word !== 'string' || !word || word.length > limit || targets.has(word)) continue
+      if (!remaining) break
+      if (source !== scope || !valid(word) || targets.has(word)) continue
       words.push(word)
-      if (append()) targets.add(word)
+      if (append()) { targets.add(word); remaining-- }
       else words.pop()
     }
   }
@@ -63,7 +69,9 @@ export function referencePrefixes(text: string, refs: PersonalReferences): strin
 // the completion rather than trying to remove part of the user's speech.
 export function echoedReferences(output: string, original: string, prefix: string) {
   const [header, data, title] = prefix.split('\n')
-  return [header, data, `${title}\n`].some(marker => output.includes(marker) && !original.includes(marker))
+  const { matches = [] } = JSON.parse(data) as { matches?: [string, string][] }
+  const markers = [header, data, `${title}\n`, ...matches.flatMap(pair => [JSON.stringify(pair), `[${pair.join(',')}]`])]
+  return markers.some(marker => output.includes(marker) && !original.includes(marker))
     || (/"(?:matches|vocabulary)"\s*:\s*\[/.test(output) && !/"(?:matches|vocabulary)"\s*:\s*\[/.test(original))
 }
 

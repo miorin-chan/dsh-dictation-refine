@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { test } from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import * as refine from '../index.js'
+
+// Optional sibling checkout, never a runtime or package dependency.
+const bundle = process.env.DICTATION_GLOSSARY_DIR
+test('one real glossary and refinement host share only scoped matches and selected words', {
+  skip: !bundle && 'Set DICTATION_GLOSSARY_DIR to the built Draft Glossary checkout',
+}, async t => {
+  const glossary = await import(pathToFileURL(resolve(bundle!, 'index.js')).href)
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const spaces = ['a', 'b'].map(id => ({ id, title: id, path: `/${id}`, sessionIds: [`session-${id}`] }))
+  ctx.provide('workspaceRegistry', { list: () => spaces, get: id => spaces.find(s => s.id === id) })
+  ctx.provide('sessionPersistence', { stat: async () => undefined })
+  const routes = new Map()
+  ctx.provide('connection', { fetch: { register(route) {
+    routes.set(route.path, route)
+    return () => routes.delete(route.path)
+  } } })
+  const settings = { format: 2, revision: 1, preferences: { mode: 'manual', target: 'provider', provider: 'test',
+    model: 'editor', terms: true, timeoutMs: 3000 } }
+  let global
+  const workspaces = new Map()
+  ctx.provide('storageDomain', { async open(spec) {
+    if (spec.name === 'dictation_refine') return { table: () => ({ get: () => settings }), close() {} }
+    assert.equal(spec.name, 'qwen3_glossary')
+    global ??= spec.global.initial
+    return {
+      global: { get: () => global, set: async value => { global = spec.global.schema.parse(value) } },
+      table: () => ({ get: id => workspaces.get(id), put: async (id, value) => {
+        workspaces.set(id, spec.tables.workspaces.valueSchema.parse(value))
+      } }), close() {},
+    }
+  } })
+  const sent: string[] = []
+  let echo = false
+  ctx.provide('llm', {
+    listProviders: () => [{ id: 'test', name: 'Test' }],
+    listModels: async () => [{ provider: 'test', id: 'editor', name: 'Editor' }],
+    prepareCall: async config => ({ config, async *stream(request) {
+      assert.doesNotMatch(request.system, /Atlas|Maya|XYZ|project999|绘画|vocabulary/)
+      const text = request.messages[0].content[0].text
+      sent.push(text)
+      yield { type: 'text-delta', index: 0, text: echo ? text : '测试结果。' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    } }),
+  })
+  const mounted = await ctx.plugin(glossary)
+  await ctx.plugin(refine)
+  async function call(path: string, body: object) {
+    const response = await routes.get(path).fetch(new Request(`http://localhost${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }))
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  async function save(workspaceId: string | null, rules: object[], selected: string[] = [], excluded: string[] = []) {
+    const path = '/api/draft-glossary'
+    const { version } = await call(path, { action: 'list', workspaceId })
+    return call(path, { action: 'save', workspaceId, rules, version, selected, excluded })
+  }
+  async function edit(text: string, count: number, sessionId = 'session-a', workspaceId?: string) {
+    const before = sent.length
+    const result = await call('/api/dictation-refine/polish', { text, sessionId, workspaceId, trigger: 'manual', revision: 1 })
+    assert.equal(sent.length, before + 1)
+    assert.equal(result.termCount, count)
+    assert.equal(result.status, echo ? 'failed' : 'polished')
+    if (echo) assert.equal(result.text, text)
+    const message = sent.at(-1)!
+    assert.ok(message.endsWith(text))
+    if (!count) assert.equal(message, text)
+    else assert.ok(Buffer.byteLength(message) - Buffer.byteLength(text) <= 512)
+    return message
+  }
+  const rules = (prefix: string) => Array.from({ length: 1000 }, (_, i) => ({ from: prefix + i, to: prefix.toUpperCase() + i }))
+  const plain = '  等我确认再提交。\n'
+  const empty = await edit(plain, 0)
+  await save(null, rules('product'))
+  await save('a', rules('project'))
+  assert.equal(await edit(plain, 0), empty)
+  assert.match(await edit('检查 project999 和 project999。', 1), /PROJECT999/)
+  await save(null, [{ from: 'Maya', to: 'Maya' }, { from: '绘画', to: '会话' }], ['Maya'])
+  await save('a', [{ from: 'Atlas', to: 'Atlas' }, { from: '绘画', to: '绘画' }], ['Atlas'], ['Maya'])
+  const sample = '  看看绘画作品。\n'
+  const a = await edit(sample, 1)
+  assert.match(a, /Atlas/)
+  assert.doesNotMatch(a, /Maya|会话/)
+  assert.equal(await edit(sample, 1, '', 'a'), a)
+  const b = await edit(sample, 2, 'session-b')
+  assert.match(b, /Maya/)
+  assert.match(b, /会话/)
+  assert.doesNotMatch(b, /Atlas/)
+  assert.equal(await edit(sample, 2, ''), b)
+  await edit(sample, 0, 'session-a', 'b')
+  await edit(sample, 0, '', 'missing')
+  echo = true
+  await edit(sample, 1)
+  echo = false
+  await mounted.dispose()
+  await edit(sample, 0)
+})
