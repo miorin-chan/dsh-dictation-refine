@@ -52,7 +52,7 @@ export function apply(ctx) {
   execFileSync(process.execPath, [join(root, 'tools/dsh-web-dev.mts'), 'prepare', '--workspace', workspace, '--home', home,
     '--prebuilt-plugin', speech, '--prebuilt-plugin', resolve(import.meta.dirname, '..')], { timeout: 45000 })
   await withEnvironment({ home, workspace }, { model: { reply: polished } }, scheme, 'zh', async url => {
-    const page = await open(url, { scheme, viewport: { width: 1200, height: 860, deviceScaleFactor: 1 } })
+    const page = await open(url, { scheme, viewport: { width: 1200, height: 860, deviceScaleFactor: 2 } })
     const editor = '[data-composer-input]'
     const wait = (selector: string) => page.waitFor(`Boolean(${bySel(selector)})`, 8000)
     const click = async (selector: string) => { await wait(selector); await page.click(bySel(selector)) }
@@ -62,10 +62,12 @@ export function apply(ctx) {
     /** Every edit in the review, and whether the review stands exactly where the text was. */
     const review = () => page.eval(`(()=>{
       const layer = document.querySelector('${layer}'), editor = document.querySelector('${editor}')
+      const scroll = document.querySelector('[data-input-scroll]')
       if (!layer) return { hidden: getComputedStyle(editor).opacity === '0', minHeight: editor.style.minHeight }
       const a = layer.getBoundingClientRect(), b = editor.getBoundingClientRect()
       return { edits: [...layer.querySelectorAll('[data-voice-edit]')].map(e => [e.textContent, e.getAttribute('aria-pressed')]),
-        covers: ['left', 'top', 'width', 'height'].every(k => Math.abs(a[k] - b[k]) < 1) && getComputedStyle(editor).opacity === '0' } })()`)
+        covers: ['left', 'top', 'width', 'height'].every(k => Math.abs(a[k] - b[k]) < 0.5) && getComputedStyle(editor).opacity === '0'
+          && scroll.offsetHeight === scroll.clientHeight && layer.offsetHeight === layer.clientHeight } })()`)
     const closed = { hidden: false, minHeight: '' }
     const reviewed = (...edits: [string, boolean][]) => ({ edits: edits.map(([text, on]) => [text, String(on)]), covers: true })
     const swap = (text: string) => press(text, layer)
@@ -157,6 +159,13 @@ export function apply(ctx) {
       assert.deepEqual(await review(), refined)
       assert.deepEqual(await at('说明', 0, layer), await at('说明', 0))
       assert.equal(await height(), resting)
+      // Fractional Retina widths (as from calc(column * 0.64)) must not spawn a horizontal scrollbar on the scrollport.
+      await page.eval(`const c = document.querySelector('[data-composer-card]'); c.style.width = (Math.floor(c.getBoundingClientRect().width) + 0.5) + 'px'`)
+      await sleep(100)
+      assert.deepEqual(await review(), refined)
+      assert.equal(await height(), resting)
+      await page.eval(`document.querySelector('[data-composer-card]').style.width = ''`)
+      await sleep(100)
       await shot('review')
 
       // Hovering shows the old wording struck through. One click swaps it, another swaps back.
