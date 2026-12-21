@@ -27,8 +27,6 @@
     "lib/references.js",
     "lib/polish.js",
     "native/apple-helper.swift",
-    "licenses",
-    "THIRD-PARTY-NOTICES.md",
     "cordis.patch.yml",
     "atlas/settings.json",
     "locale/*.json",
