@@ -1,11 +1,10 @@
 import * as React from 'react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType } from 'react'
+import { createPortal } from 'react-dom'
 import type { Context } from '@deepseek-ai/cordis'
 import type { LocaleNamespaceMap, PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createRefinementControls, refinementMessages } from '@miorin/dsh-voice-dictation/refinement-react'
 import { createPassage, type Transcribe } from '../lib/passage.js'
-import { InlineDiff } from './inline-diff.js'
-import { editorNear, markRanges, type MarkRanges } from './surface.js'
 import type { UI } from './settings.js'
 
 const slot = 'conversation.input.activity'
@@ -13,8 +12,11 @@ type Props = PropsRuntime<typeof slot> & { transcribe: Transcribe }
 type Selection = ReturnType<Props['inputActions']['captureInsertion']>
 type WorkspaceCatalog = { readonly items: readonly { readonly workspaceId: string; readonly sessionIds: readonly string[] }[] }
 
+const editorNear = (anchor: Element | null) =>
+  anchor?.closest('[data-composer-card]')?.querySelector<HTMLElement>('[data-composer-input]')
+
 function controls(ctx: Context, ui: UI, Native: ComponentType<Props>) {
-  const { RefinementActivityRow, RefinementControls } = createRefinementControls(React, ui)
+  const { RefinementActivityRow, RefinementControls } = createRefinementControls(React, ui, createPortal)
   const subscribeLocale = (listener: () => void) => ctx.locale.subscribe?.(listener) ?? (() => {})
   const readLocale = () => ctx.locale.getSnapshot?.().active ?? ctx.locale.getLocale?.().active ?? 'en'
 
@@ -35,7 +37,6 @@ function controls(ctx: Context, ui: UI, Native: ComponentType<Props>) {
     const [expanded, setExpanded] = useState(false)
     const anchor = useRef<HTMLSpanElement>(null)
     const [selected, setSelected] = useState<Selection>()
-    const [marked, setMarked] = useState<{ editor: HTMLElement; ranges: MarkRanges }>()
     const draft = useInput(state => (view.polishing || view.action || selected) ? state : undefined)
     const active = useCallback((value: boolean) => {
       if (value) passage.clear()
@@ -60,16 +61,11 @@ function controls(ctx: Context, ui: UI, Native: ComponentType<Props>) {
       document.addEventListener('selectionchange', read)
       return () => { cancelAnimationFrame(frame); document.removeEventListener('selectionchange', read) }
     }, [inputActions])
-    // Keep this order: locate the passage in the new draft, then follow the selection and the marks.
+    // Keep this order: locate the passage in the new draft, then follow the selection.
     useLayoutEffect(() => {
       if (draft) passage.sync(draft, expanded, locked, !!editorNear(anchor.current)?.querySelector('[data-composer-quote]'))
     }, [draft, expanded, locked, passage])
     useLayoutEffect(() => passage.select(expanded ? undefined : selected), [draft, expanded, passage, selected])
-    useLayoutEffect(() => {
-      const editor = editorNear(anchor.current), located = draft && !expanded && passage.locate()
-      const ranges = editor && located ? markRanges(editor, draft, located) : undefined
-      setMarked(editor && ranges?.size ? { editor, ranges } : undefined)
-    }, [draft, expanded, passage, view])
     const polishing = expanded ? view.polishing : undefined
     const activity = useRef<HTMLDivElement>(null)
     // Let focused controls handle Escape first. The native recorder's document
@@ -100,10 +96,10 @@ function controls(ctx: Context, ui: UI, Native: ComponentType<Props>) {
       {!expanded && view.action && (
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginInlineStart: 4 }}>
           <RefinementControls action={view.action} apply={() => void passage.apply()} toggle={passage.toggleEdit}
+            review={passage.review} editor={() => editorNear(anchor.current)} chips={draft?.occurrences.map(chip => chip.label)}
             disabled={locked} messages={messages} />
         </span>
       )}
-      {marked && <InlineDiff {...marked} toggle={passage.toggleEdit} disabled={locked} messages={messages} />}
     </>
   }
   return function Voice(props: Props) { return <Recorder key={props.sessionId} {...props} /> }

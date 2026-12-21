@@ -15,7 +15,7 @@ export interface NativePassageView {
   readonly action?: DictationAction
 }
 
-export const ATOM = '\ufffc'
+const ATOM = '\ufffc'
 
 /**
  * Project DSH's clipboard-text draft into detect/TokenSpan coordinates using
@@ -33,18 +33,6 @@ export function projectNativeDraft(state: NativeDraft): DraftSnapshot | undefine
     cursor = occ.offset + occ.length
   }
   return { text: text + state.draft.slice(cursor), revision: state.draftRev }
-}
-
-/** Replace only the characters that differ, keeping the caret and native undo close to the change. */
-function narrowEdit(before: string, after: string, offset: number) {
-  const limit = Math.min(before.length, after.length)
-  let head = 0
-  while (head < limit && before[head] === after[head]) head++
-  if (/[\uD800-\uDBFF]/.test(before[head - 1] ?? '')) head--
-  let tail = 0
-  while (tail < limit - head && before.at(-1 - tail) === after.at(-1 - tail)) tail++
-  if (/[\uDC00-\uDFFF]/.test(before.at(-tail || before.length) ?? '')) tail--
-  return { text: after.slice(head, after.length - tail), start: offset + head, end: offset + before.length - tail }
 }
 
 async function readPlan(signal: AbortSignal) {
@@ -152,8 +140,7 @@ export function createPassage(
       replace(text, range) {
         const draft = readDraft()
         if (range.revision === undefined || draft?.revision !== range.revision) return { kind: 'failed' }
-        const edit = narrowEdit(draft.text.slice(range.start, range.end), text, range.start)
-        const ok = actions.insertText(edit.text, { start: edit.start, end: edit.end, draftRev: range.revision })
+        const ok = actions.insertText(text, { start: range.start, end: range.end, draftRev: range.revision })
         return ok ? { kind: 'pending', pending: { fragment: text, afterRevision: range.revision } } : { kind: 'failed' }
       },
     }),
@@ -225,7 +212,7 @@ export function createPassage(
   }
 
   return {
-    transcribe, apply: refinement.apply, toggleEdit: refinement.toggle, locate: refinement.locate,
+    transcribe, apply: refinement.apply, toggleEdit: refinement.toggle, review: refinement.review,
     select, sync, clear, read: () => view,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
   }

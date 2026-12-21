@@ -1,6 +1,6 @@
 /**
- * Drive the native composer in a disposable DSH Web profile: refine a dictation, preview and
- * switch single edits in place, then refine typed text from a selection.
+ * Drive the native composer in a disposable DSH Web profile: refine a dictation, compare and
+ * switch single edits over the text itself, then refine typed text from a selection.
  *
  *   node scripts/verify-web.mts [--dark] [--shots <dir>]
  *
@@ -58,15 +58,24 @@ export function apply(ctx) {
     const click = async (selector: string) => { await wait(selector); await page.click(bySel(selector)) }
     const action = (kind: string) => `[data-voice-action=${kind}]`
     const expectDraft = (text: string) => page.waitFor(`document.querySelector('${editor}').textContent === ${JSON.stringify(text)}`, 5000)
-    const marks = () => page.eval(`Object.fromEntries([...CSS.highlights].filter(([k]) => k.startsWith('dictation-refine-'))
-      .map(([k, v]) => [k.split('-').at(-1), [...v].map(String)]))`)
+    const layer = '[data-voice-review]'
+    /** Every edit in the review, and whether the review stands exactly where the text was. */
+    const review = () => page.eval(`(()=>{
+      const layer = document.querySelector('${layer}'), editor = document.querySelector('${editor}')
+      if (!layer) return { hidden: getComputedStyle(editor).opacity === '0', minHeight: editor.style.minHeight }
+      const a = layer.getBoundingClientRect(), b = editor.getBoundingClientRect()
+      return { edits: [...layer.querySelectorAll('[data-voice-edit]')].map(e => [e.textContent, e.getAttribute('aria-pressed')]),
+        covers: ['left', 'top', 'width', 'height'].every(k => Math.abs(a[k] - b[k]) < 1) && getComputedStyle(editor).opacity === '0' } })()`)
+    const closed = { hidden: false, minHeight: '' }
+    const reviewed = (...edits: [string, boolean][]) => ({ edits: edits.map(([text, on]) => [text, String(on)]), covers: true })
+    const swap = (text: string) => press(text, layer)
     const shot = async (name: string) => { if (shots) await page.shot(join(shots, `${scheme}-${name}.png`)) }
     const mouse = (type: string, point: object, extra: object = {}) =>
       page.session.send('Input.dispatchMouseEvent', { type, ...point, ...extra })
     /** The centre of some draft text, so clicks and drags land where a reader would aim. */
-    const at = async (text: string, edge = 0.5) => {
+    const at = async (text: string, edge = 0.5, box = editor) => {
       const point = await page.eval(`(()=>{
-        const walker = document.createTreeWalker(document.querySelector('${editor}'), NodeFilter.SHOW_TEXT)
+        const walker = document.createTreeWalker(document.querySelector('${box}'), NodeFilter.SHOW_TEXT)
         for (let node; node = walker.nextNode();) {
           const start = node.data.indexOf(${JSON.stringify(text)})
           if (start < 0) continue
@@ -78,13 +87,11 @@ export function apply(ctx) {
       assert.ok(point && typeof point === 'object', `no text ${text}`)
       return point
     }
-    const press = async (text: string, clickCount = 1) => {
-      const point = await at(text)
+    const press = async (text: string, box = editor) => {
+      const point = await at(text, 0.5, box)
       await mouse('mouseMoved', point)
-      for (let count = 1; count <= clickCount; count++) {
-        await mouse('mousePressed', point, { button: 'left', buttons: 1, clickCount: count })
-        await mouse('mouseReleased', point, { button: 'left', clickCount: count })
-      }
+      await mouse('mousePressed', point, { button: 'left', buttons: 1, clickCount: 1 })
+      await mouse('mouseReleased', point, { button: 'left', clickCount: 1 })
       await sleep(250)
     }
     /** Lexical follows the browser selection about one frame later, sooner than a person acts. */
@@ -132,83 +139,97 @@ export function apply(ctx) {
       await page.key('End')
       await settle()
 
-      // A dictation arrives verbatim, then every edit is marked in the refined text.
+      // A dictation arrives verbatim. Refining it shows every edit where the text stands.
       const dictate = byText('', '[data-composer-card] button[aria-label*="语音"], [data-composer-card] button[aria-label*="录音"], [data-composer-card] button[aria-label*="听写"]')
       await page.waitFor(`Boolean(${dictate})`, 8000)
       await page.click(dictate)
       await sleep(900)
       await click('[aria-label="停止并识别"]')
       await expectDraft('说明：' + spoken)
+      await shot('dictated')
+      const height = () => page.eval(`document.querySelector('[data-composer-card]').getBoundingClientRect().height`)
+      const resting = await height()
       await click(action('refine'))
       await expectDraft('说明：' + polished)
-      await wait(action('undo'))
+      await wait(layer)
       await sleep(200)
-      assert.deepEqual(await marks(), { changed: ['会话', '。'], removed: ['把'], restored: [] })
-      await shot('marked')
+      const refined = reviewed(['嗯，', true], ['会话', true], ['。', true])
+      assert.deepEqual(await review(), refined)
+      assert.deepEqual(await at('说明', 0, layer), await at('说明', 0))
+      assert.equal(await height(), resting)
+      await shot('review')
 
       // Hovering shows the old wording struck through. One click swaps it, another swaps back.
-      await mouse('mouseMoved', await at('会话'))
-      await page.waitFor(`document.querySelector('.dr-edit:popover-open del')?.textContent === '绘画'`, 3000)
-      assert.equal(await page.eval(`getComputedStyle(document.querySelector('.dr-edit del')).textDecorationLine`), 'line-through')
+      const card = `[...document.querySelectorAll('${layer} [popover]:popover-open')].map(e => [e.textContent, getComputedStyle(e.firstElementChild).textDecorationLine])`
+      await mouse('mouseMoved', await at('会话', 0.5, layer))
+      await sleep(200)
+      assert.deepEqual(await page.eval(card), [['绘画', 'line-through']])
       await shot('hover')
-      await press('会话')
+      await swap('会话')
       await expectDraft('说明：' + polished.replace('会话', '绘画'))
-      assert.deepEqual(await marks(), { changed: ['。'], removed: ['把'], restored: ['绘画'] })
-      await page.waitFor(`document.querySelector('.dr-edit:popover-open ins')?.textContent === '会话'`, 3000)
+      assert.deepEqual(await review(), reviewed(['嗯，', true], ['绘画', false], ['。', true]))
+      assert.deepEqual(await page.eval(card), [['会话', 'none']])
       await shot('restored')
-      await press('绘画')
-      await expectDraft('说明：' + polished)
-      await press('会话', 2)
-      await expectDraft('说明：' + polished)
-      await press('把')
+      await swap('绘画')
+      await swap('嗯，')
       await expectDraft('说明：嗯，' + polished)
-      await press('嗯，')
+      await swap('嗯，')
+      await swap('。')
+      await expectDraft('说明：' + polished.slice(0, -1))
+      assert.deepEqual(await review(), reviewed(['嗯，', true], ['会话', true], ['。', false]))
+      await shot('rejected')
+      await swap('。')
       await expectDraft('说明：' + polished)
 
-      // One native undo reverts one switched word, and the marks follow it.
-      await press('会话')
-      await expectDraft('说明：' + polished.replace('会话', '绘画'))
+      // The keyboard still belongs to the composer: its own undo reverts one switched word.
+      await swap('会话')
       const undoKey = { key: 'z', code: 'KeyZ', windowsVirtualKeyCode: 90, modifiers: process.platform === 'darwin' ? 4 : 2 }
       await page.session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...undoKey })
       await page.session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...undoKey })
       await expectDraft('说明：' + polished)
       await sleep(200)
-      assert.deepEqual(await marks(), { changed: ['会话', '。'], removed: ['把'], restored: [] })
+      assert.deepEqual(await review(), refined)
 
-      // Typing after the passage keeps the marks.
-      await page.key('End')
+      // The whole passage switches from the toolbar, only while the comparison is open.
+      await click(action('undo'))
+      await expectDraft('说明：' + spoken)
+      await shot('original')
+      await click(action('redo'))
+      await expectDraft('说明：' + polished)
+      await click(action('done'))
+      await sleep(200)
+      assert.deepEqual(await review(), closed)
+      assert.deepEqual(await page.eval(`[...document.querySelectorAll('[data-voice-action]')].map(e => e.dataset.voiceAction)`), ['compare'])
+      await shot('done')
+      await click(action('compare'))
+      await wait(layer)
+      await page.key('Escape')
+      await sleep(200)
+      assert.deepEqual(await review(), closed)
+
+      // Typing returns the text field and keeps the comparison available.
+      await page.eval('document.activeElement.blur()')
+      await click(action('compare'))
+      await wait(layer)
       await settle()
       await page.session.send('Input.insertText', { text: '谢谢' })
+      await expectDraft('说明：' + polished + '谢谢')
       await sleep(200)
-      assert.deepEqual(await marks(), { changed: ['会话', '。'], removed: ['把'], restored: [] })
-
-      // The details window switches the same edits without moving focus out of the dialog.
+      assert.deepEqual(await review(), closed)
       await click(action('compare'))
-      await wait('[data-voice-diff]')
-      await sleep(300)
-      await shot('details')
-      await page.click(bySel('[data-voice-edit]:nth-of-type(3)'))
-      await sleep(250)
-      assert.deepEqual(await page.eval(`[...document.querySelectorAll('[data-voice-edit]')].map(e => [e.innerText, e.getAttribute('aria-pressed')])`),
-        [['嗯，', 'true'], ['绘画会话', 'false'], ['。', 'true']])
-      assert.equal(await page.eval(`Boolean(document.activeElement.closest('[role=dialog],dialog'))`), true)
-      const mixed = '说明：' + polished.replace('会话', '绘画') + '谢谢'
-      await expectDraft(mixed)
-      await page.key('Escape')
-      await sleep(300)
-
-      // Undo and redo keep working on the whole passage and send nothing new.
-      await click(action('undo'))
-      await expectDraft('说明：' + spoken + '谢谢')
-      await click(action('redo'))
-      await expectDraft(mixed)
+      await wait(layer)
+      assert.deepEqual(await review(), refined)
+      await click(action('done'))
       assert.deepEqual(await page.eval('window.polishRequests'), [spoken])
 
       // Typed text: the button follows the selection, by mouse and by keyboard.
-      await page.eval(`(()=>{const el=document.querySelector('${editor}');el.focus();getSelection().selectAllChildren(el)})()`)
-      await sleep(200)
-      await page.session.send('Input.insertText', { text: '保留 A -> B，嗯，改这一句，保留结尾' })
-      await sleep(300)
+      const replaceAll = async (text: string) => {
+        await page.eval(`(()=>{const el=document.querySelector('${editor}');el.focus();getSelection().selectAllChildren(el)})()`)
+        await sleep(200)
+        await page.session.send('Input.insertText', { text })
+        await sleep(300)
+      }
+      await replaceAll('保留 A -> B，嗯，改这一句，保留结尾')
       assert.equal(await page.eval(`Boolean(${bySel('[data-voice-action]')})`), false)
       await drag('嗯，', '改这一句')
       await wait(action('selection'))
@@ -219,20 +240,44 @@ export function apply(ctx) {
       await click(action('selection'))
       await expectDraft(`保留 A -> B，${polished}，保留结尾`)
       assert.deepEqual(await page.eval('window.polishRequests'), [spoken, '嗯，改这一句'])
-      await wait(action('undo'))
+      await wait(layer)
       await shot('selection-refined')
       await click(action('undo'))
       await expectDraft('保留 A -> B，嗯，改这一句，保留结尾')
-
-      // Changing the passage by hand retires its marks.
       await click(action('redo'))
-      await expectDraft(`保留 A -> B，${polished}，保留结尾`)
+      await click(action('done'))
+      // The refinement brought in a negation, so the comparison asks for a second look.
+      await wait(`${action('compare')} [data-voice-warning]`)
+      await shot('warning')
+
+      // Changing the passage by hand retires its comparison.
       await press('侧边栏')
       await page.session.send('Input.insertText', { text: '新' })
       await sleep(300)
-      assert.deepEqual(await marks(), {})
       assert.equal(await page.eval(`Boolean(${bySel('[data-voice-action]')})`), false)
-      console.log(scheme, 'inline edits, details window and selection passed')
+
+      // In a long draft the comparison wraps and scrolls with the text, and stays inside the card.
+      const line = (n: number) => `第${n}行，这一行写得比较长，用来确认换行和滚动都与原来的文字一致，不会错位。`
+      await replaceAll(Array.from({ length: 24 }, (_, i) => line(i + 1)).join('') + '嗯，最后一句')
+      await drag('嗯，', '最后一句')
+      await click(action('selection'))
+      await wait(layer)
+      await sleep(300)
+      assert.equal((await review() as { covers?: boolean }).covers, true)
+      for (const text of ['第23行', '第1行']) assert.deepEqual(await at(text, 0, layer), await at(text, 0))
+      assert.equal(await page.eval(`(()=>{
+        const box = document.querySelector('[data-input-scroll]').getBoundingClientRect()
+        const edit = document.querySelector('${layer} [data-voice-edit]').getBoundingClientRect()
+        return edit.top >= box.top - 1 && edit.bottom <= box.bottom + 1 })()`), true)
+      await shot('long')
+
+      // Enter sends the text that the comparison shows.
+      await page.key('Enter')
+      await expectDraft('')
+      await sleep(300)
+      assert.deepEqual(await review(), closed)
+      await shot('sent')
+      console.log(scheme, 'in-place comparison and selection passed')
     } catch (error) {
       await shot('failure')
       console.log(await page.eval(`({ draft: document.querySelector('${editor}')?.textContent, controls: [...document.querySelectorAll('[data-voice-action]')].map(e => e.dataset.voiceAction) })`))

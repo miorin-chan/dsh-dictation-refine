@@ -21,7 +21,7 @@ const browser = { window: { __ModuleLoader__: { load: (item: Module) => registra
 runInNewContext(code, browser)
 
 function mount(ui?: Record<string, unknown>) {
-  const plugin = registrations[0].factory(key => key === primitives ? ui : require(key))
+  const plugin = registrations[0].factory(key => key === primitives ? ui : key === 'react-dom' ? {} : require(key))
   const effects: (() => void)[] = []
   const texts = new Map<string, Labels>()
   const entries = new Set<Entry>()

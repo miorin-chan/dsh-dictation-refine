@@ -63,7 +63,7 @@ function recorder(t: TestContext, mode: 'manual' | 'auto' | 'raw', workspaceId?:
     await controller.apply()
     controller.sync({ ...state }, false)
   }
-  function toggle(index: number) {
+  function toggle(index?: number) {
     controller.toggleEdit(index)
     controller.sync({ ...state }, false)
   }
@@ -89,9 +89,9 @@ test('manual starts verbatim, follows surrounding edits and toggles both version
   assert.deepEqual(f.controller.read().action?.items, [item])
   assert.equal(f.controller.read().action?.termCount, 1)
   f.edit('补充。' + f.state.draft)
-  await f.apply()
+  f.toggle()
   assert.equal(f.state.draft, `补充。📌 开头。${original}末尾。`)
-  await f.apply()
+  f.toggle()
   assert.equal(f.state.draft, `补充。📌 开头。${refined}末尾。`)
   assert.deepEqual(f.requests, [{ revision: 9, trigger: 'manual', text: original, sessionId: 'session', workspaceId: 'ws-1' }])
   f.edit(f.state.draft + refined)
@@ -105,7 +105,7 @@ test('auto returns only the changed standard text for native insertion, with con
   assert.equal(f.state.draft, '开头。末尾。')
   f.controller.sync(f.state, true)
   f.edit('在别处插入。' + refined)
-  await f.apply()
+  f.toggle()
   assert.equal(f.state.draft, '在别处插入。' + original)
   assert.equal(f.requests.length, 1)
   await f.controller.transcribe(f.token, signal)
@@ -118,9 +118,9 @@ test('short versions can be redone, but moving one into another draft ends the a
   f.native.value.text = '好'
   f.calls.respond = async () => Response.json({ status: 'polished', text: '好。' })
   await f.dictate()
-  await f.apply()
+  f.toggle()
   assert.equal(f.state.draft, '开头。好末尾。')
-  await f.apply()
+  f.toggle()
   assert.equal(f.state.draft, '开头。好。末尾。')
   f.edit('另一个开头。好。')
   assert.equal(f.controller.read().action, undefined)
@@ -204,43 +204,41 @@ test('native drafts with reference chips project into detect offsets and toggle 
   assert.equal(controller.read().action?.kind, 'undo')
   assert.equal(snapshot().draft, `@src/app.ts ${refined}`)
 
-  await controller.apply()
+  controller.review(true)
+  assert.equal(controller.read().action?.review?.head, '\ufffc ')
+  controller.toggleEdit()
   controller.sync(snapshot(), false)
   assert.equal(snapshot().draft, `@src/app.ts ${original}`)
   assert.equal(controller.read().action?.kind, 'redo')
 
-  await controller.apply()
+  controller.toggleEdit()
   controller.sync(snapshot(), false)
   assert.equal(snapshot().draft, `@src/app.ts ${refined}`)
   assert.equal(controller.read().action?.kind, 'undo')
 })
 
-test('switching one edit rewrites only that word and survives chips, surrounding edits and a locked composer', async t => {
+test('switching one edit changes only that word and survives chips, surrounding edits and a locked composer', async t => {
   const f = recorder(t, 'manual')
   await f.dictate()
   await f.apply()
-  const spans: { start: number; end: number; text: string }[] = []
-  const insert = f.editor.insertText
-  f.calls.insert = (text, span) => { spans.push({ text, start: span.start, end: span.end }); return insert(text, span) }
-  const located = f.controller.locate()!
-  assert.equal(f.state.draft.slice(located.start, located.end), refined)
-  const edits = located.diff.flatMap((item, index) => item.kind === 'edit' ? [{ ...item, index }] : [])
+  const action = () => f.controller.read().action
+  assert.deepEqual(action()?.review, { head: '开头。', tail: '末尾。' })
+  const edits = action()!.diff!.flatMap((item, index) => item.kind === 'edit' ? [{ ...item, index }] : [])
   assert.deepEqual(edits.map(item => [item.before, item.after]), [['然后，然后', ''], ['别', '']])
   f.toggle(edits[1].index)
   assert.equal(f.state.draft, '开头。先别提交，等我确认。末尾。')
-  assert.deepEqual(spans, [{ text: '别', start: 4, end: 4 }])
-  assert.equal(f.controller.read().action?.kind, 'undo')
+  assert.equal(action()?.kind, 'undo')
   f.edit('🙂' + f.state.draft)
-  assert.equal(f.controller.locate()?.start, 5)
+  assert.equal(action()?.review, undefined)
   f.controller.sync({ ...f.state }, false, true)
   f.toggle(edits[0].index)
   assert.equal(f.state.draft, '🙂开头。先别提交，等我确认。末尾。')
   f.controller.sync({ ...f.state }, false)
   f.toggle(edits[0].index)
   assert.equal(f.state.draft, `🙂开头。${original}末尾。`)
-  assert.equal(f.controller.read().action?.kind, 'redo')
+  assert.equal(action()?.kind, 'redo')
   f.edit('全部改写')
-  assert.equal(f.controller.locate(), undefined)
+  assert.equal(action(), undefined)
   f.toggle(edits[0].index)
   assert.equal(f.state.draft, '全部改写')
   assert.equal(f.requests.length, 1)
@@ -262,7 +260,7 @@ test('typed text can be refined from a selection, and repeated wording keeps its
   assert.equal(f.state.draft, '好的。好的 。结尾')
   assert.deepEqual(f.requests, [{ revision: 9, trigger: 'manual', text: '嗯好的', sessionId: 'session', workspaceId: 'ws-1' }])
   assert.equal(f.controller.read().action?.kind, 'undo')
-  await f.apply()
+  f.toggle()
   assert.equal(f.state.draft, '好的。嗯好的 。结尾')
   // A stale revision, an empty range and a finished selection offer nothing.
   f.controller.clear()

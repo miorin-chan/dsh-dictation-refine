@@ -3,7 +3,7 @@
 English | [中文](README.zh.md)
 
 Refine the latest dictation, or any text you select, with a model you choose.
-Changed words are marked in the message box, so you can take back a single one.
+Changes are compared in the message box itself, so you can take back a single word.
 Switching speech recognition engines keeps the same refinement settings.
 
 ## Get started
@@ -19,13 +19,17 @@ Choose a mode on the plugin detail page.
 | Manual | DSH inserts the transcript first. Press the refine button beside the microphone to send that passage. |
 | Automatic | The model runs before native insertion. Choose **Keep original** while waiting to skip this attempt. |
 
-After a refinement, changed words have a green background.
-A dotted red underline marks a word next to removed text.
-Point at a mark to see the old wording struck through.
-Click to restore it, and click again to reapply the change.
-The same button beside the microphone toggles undo and redo for the whole passage.
-Open the comparison to see the selected model, the term count and every edit.
-None of this contacts the model again. Check changes such as “do not commit” becoming “commit”.
+After a manual refinement, the message box shows the changes in place.
+New wording has a green background and removed words are struck through in red.
+Point at new wording to see what it replaced.
+Click a change to switch it, and click again to switch back.
+The curved arrow switches the whole passage.
+Press the check button, `Esc` or simply keep typing to finish.
+`Enter` sends the text you see.
+
+Afterwards, and after every automatic refinement, a compare button stays beside the microphone.
+Its tooltip names the model and the term count. None of this contacts the model again.
+An orange dot asks you to check changes such as “do not commit” becoming “commit”.
 Hints also cover numbers and dates. They can miss changes or flag harmless ones.
 Review important details before sending.
 
@@ -36,8 +40,7 @@ Only the selection is sent, and only when you press the button.
 Typed and pasted text works too.
 The button stays hidden in Original mode and for selections that contain reference chips or follow a block quote.
 
-ACP sessions and Sideby Note offer the same button.
-Their plain text fields cannot mark words in place, so switch single edits in the comparison window there.
+ACP sessions and Sideby Note offer the same button and the same comparison.
 
 ## Models and privacy
 
