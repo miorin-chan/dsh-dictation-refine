@@ -1,4 +1,5 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useState, useSyncExternalStore } from 'react'
+import type { registerVoice } from './voice.js'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KnobRow, KnobsPanel, KNOBS_INPUT_GROUP_CLASS } from '@miorin/dsh-plugin-knobs-ui'
 import { isPlan, needsConsent, valid, validTimeout, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
@@ -52,7 +53,8 @@ function useModels(provider: string) {
     failed: !!provider && failed === provider, retry: () => setAttempt(n => n + 1) }
 }
 
-function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, SegmentedControl, Switch }: UI) {
+function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, SegmentedControl, Switch }: UI,
+  voice: ReturnType<typeof registerVoice>) {
   function Select({ label, value, items, disabled, onChange, placeholder }: {
     label: string, value: string, items: Choice[], disabled: boolean, onChange: (id: string) => void, placeholder: string,
   }) {
@@ -87,6 +89,7 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
   }
 
   return function PreferencesPanel({ t }: Props) {
+    const connected = useSyncExternalStore(voice.subscribe, voice.read)
     const id = useId()
     const [saved, setSaved] = useState<Settings>()
     const [changes, setChanges] = useState<Preferences>()
@@ -130,14 +133,17 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
         setState(error?.status === 409 ? 'conflict' : 'saveFailed')
       }).finally(() => { setChanges(undefined); setSaving(false) })
     }
-    const feedback = state === 'conflict' || state === 'saveFailed' ? { tone: 'alert' as const, text: t(state) } : undefined
+    const feedback = state === 'conflict' || state === 'saveFailed' ? { tone: 'alert' as const, text: t(state) }
+      : !connected ? { tone: 'status' as const, text: t('offline') } : undefined
     return <div className="dr-settings" aria-busy={saving}>
       <KnobsPanel scope={scope} heading={t('title')} keepHeadingInAggregate styles={styles} feedback={feedback}>
-        <KnobRow title={t('current', { mode: active })} wrap="wide"
+        <KnobRow title={connected ? t('current', { mode: active }) : active} wrap="wide"
           description={t(draft.mode === 'auto' ? 'detail' : draft.mode === 'manual' ? 'manualDetail' : saved.renewConsent ? 'renewConsent' : 'rawHint')}
           control={<SegmentedControl id={id} className="dr-mode" label={t('title')} disabled={locked} value={draft.mode}
             options={(['raw', 'manual', 'auto'] as const).map(value => ({ value, label: t(value) }))}
-            onChange={mode => edit(mode === 'raw' ? { ...original, mode, terms: false } : { mode })} />} />
+            onChange={mode => edit(mode === 'raw' ? { ...original, mode, terms: false }
+              : draft.target === 'apple' && !saved.appleAvailable && draft.mode === 'raw'
+                ? { mode, target: 'provider', terms: false } : { mode })} />} />
         {draft.mode !== 'raw' && <>
           {saved.macHost && <KnobRow title={t('model')} wrap="wide" description={t(!saved.appleAvailable ? 'needsApple' : 'appleHint')}
             control={<SegmentedControl id={`${id}-target`} className="dr-mode" label={t('model')} disabled={locked} value={draft.target}
@@ -185,6 +191,6 @@ async function settings(signal: AbortSignal, body?: object): Promise<Settings> {
   return data as Settings
 }
 
-export function createSettings(ui?: UI) {
-  return ui ? panel(ui) : ({ t }: Props) => <p role="alert">{t('incompatible')}</p>
+export function createSettings(ui?: UI, voice?: ReturnType<typeof registerVoice>) {
+  return ui && voice ? panel(ui, voice) : ({ t }: Props) => <p role="alert">{t('incompatible')}</p>
 }

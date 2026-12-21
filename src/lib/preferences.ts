@@ -38,7 +38,7 @@ export function valid(value: unknown): value is Preferences {
 
 export function isPlan(value: unknown): value is Plan {
   const plan = value as Partial<Plan> | null
-  return valid(plan?.preferences) && Number.isSafeInteger(plan?.revision) && plan!.revision! >= 0
+  return typeof plan?.revision === 'number' && Number.isSafeInteger(plan.revision) && plan.revision >= 0 && valid(plan.preferences)
 }
 
 export function needsConsent(saved: Preferences, next: Preferences) {
@@ -58,7 +58,7 @@ export function readChoice(value: unknown): Plan & { renewConsent?: boolean } {
   const { preferences: old, revision } = value as { preferences?: Record<string, unknown>; revision?: number }
   const apple = old?.mode === 'apple'
   return {
-    revision: Number.isSafeInteger(revision) && revision! >= 0 ? revision! : 0,
+    revision: typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0 ? revision : 0,
     preferences: {
       ...defaults, target: apple ? 'apple' : 'provider', mode: apple && value.enabled ? 'manual' : 'raw',
       provider: identifier(old?.provider) ? old.provider : '', model: identifier(old?.model) ? old.model : '',

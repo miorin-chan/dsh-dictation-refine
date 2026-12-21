@@ -3,6 +3,7 @@ import { KNOBS_LABELS } from '@miorin/dsh-plugin-knobs-ui'
 export const LABELS = {
   zh: {
     ...KNOBS_LABELS.zh,
+    offline: "当前未接入原生听写。可以保存设置，启用原生语音输入后再试。",
     title: "听写后",
     apple: "Apple 端侧",
     provider: "DSH 模型",
@@ -58,6 +59,7 @@ export const LABELS = {
   },
   en: {
     ...KNOBS_LABELS.en,
+    offline: "Native dictation is not connected. You can save settings and try again after enabling voice input.",
     title: "After dictation",
     apple: "Apple",
     provider: "DSH",
@@ -113,6 +115,7 @@ export const LABELS = {
   },
   ja: {
     ...KNOBS_LABELS.ja,
+    offline: "音声入力に接続されていません。設定を保存し、音声入力を有効にしてから再試行してください。",
     title: "音声入力後",
     apple: "Apple",
     provider: "DSH",
@@ -168,6 +171,7 @@ export const LABELS = {
   },
   de: {
     ...KNOBS_LABELS.de,
+    offline: "Diktierfunktion nicht verbunden. Einstellungen speichern und nach Aktivierung der Spracheingabe erneut versuchen.",
     title: "Nach dem Diktat",
     apple: "Apple",
     provider: "DSH",
@@ -223,6 +227,7 @@ export const LABELS = {
   },
   fr: {
     ...KNOBS_LABELS.fr,
+    offline: "Dictée non connectée. Enregistrez vos réglages et réessayez après avoir activé la saisie vocale.",
     title: "Après la dictée",
     apple: "Apple",
     provider: "DSH",
@@ -278,6 +283,7 @@ export const LABELS = {
   },
   es: {
     ...KNOBS_LABELS.es,
+    offline: "Dictado nativo sin conexión. Guarda los ajustes y vuelve a intentarlo tras activar la entrada de voz.",
     title: "Tras el dictado",
     apple: "Apple",
     provider: "DSH",
@@ -333,6 +339,7 @@ export const LABELS = {
   },
   pt: {
     ...KNOBS_LABELS.pt,
+    offline: "Ditado nativo desconectado. Salve os ajustes e tente de novo após ativar a entrada de voz.",
     title: "Após o ditado",
     apple: "Apple",
     provider: "DSH",
@@ -388,6 +395,7 @@ export const LABELS = {
   },
   ru: {
     ...KNOBS_LABELS.ru,
+    offline: "Диктовка не подключена. Сохраните настройки и повторите попытку после включения голосового ввода.",
     title: "После диктовки",
     apple: "Apple",
     provider: "DSH",
