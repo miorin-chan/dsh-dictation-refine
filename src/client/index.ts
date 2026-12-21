@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
+import type { VoiceRefinementPlan } from '@miorin/dsh-voice-dictation'
 import { LABELS } from './labels.js'
 import { createSettings, type UI } from './settings.js'
 import { registerVoice } from './voice.js'
@@ -10,7 +11,7 @@ import { forEditor } from '../lib/passage.js'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
-    'miorin/dictation-refine/plan'(sessionId: string, signal: AbortSignal, workspaceId?: string): ReturnType<typeof forEditor>
+    'miorin/dictation-refine/plan': VoiceRefinementPlan
   }
 }
 
