@@ -1,7 +1,6 @@
 {
   "meta": {
     "title": "Revisión del dictado",
-    "description": "Revisa el dictado a mano o automáticamente con un modelo local o de DSH.",
-    "detail": "docs/DETAIL.es.md"
+    "description": "Revise el dictado con un modelo local o de DSH y recupere el texto original cuando quiera. Con un modelo de DSH, el dictado completo se envía al proveedor y puede tener coste."
   }
 }

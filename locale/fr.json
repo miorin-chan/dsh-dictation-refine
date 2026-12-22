@@ -1,7 +1,6 @@
 {
   "meta": {
     "title": "Révision de la dictée",
-    "description": "Révisez vos dictées à la demande ou automatiquement avec un modèle local ou un modèle DSH.",
-    "detail": "docs/DETAIL.fr.md"
+    "description": "Révisez vos dictées avec un modèle local ou un modèle DSH et retrouvez à tout moment le texte d’origine. Avec un modèle DSH, toute la dictée est envoyée au fournisseur et peut être facturée."
   }
 }

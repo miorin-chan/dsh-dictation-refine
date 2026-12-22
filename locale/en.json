@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Dictation refinement",
-    "description": "Refine dictation manually or automatically with a local model or a model from DSH.",
-    "detail": "docs/DETAIL.en.md"
+    "description": "Refine dictated text with a local model or a model from DSH, and restore the original wording at any time. A DSH model sends the full dictation to its provider and may incur charges.",
+    "detail": "docs/DETAIL.md"
   }
 }

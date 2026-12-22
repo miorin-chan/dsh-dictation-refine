@@ -1,7 +1,6 @@
 {
   "meta": {
     "title": "Revisão do ditado",
-    "description": "Revise o ditado manual ou automaticamente com um modelo local ou do DSH.",
-    "detail": "docs/DETAIL.pt.md"
+    "description": "Revise o ditado com um modelo local ou do DSH e recupere o texto original quando quiser. Com um modelo do DSH, o ditado completo é enviado ao provedor e pode gerar custos."
   }
 }
