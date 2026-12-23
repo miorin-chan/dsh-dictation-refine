@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Diktat überarbeiten",
-    "description": "Überarbeiten Sie Diktate mit einem lokalen Modell oder einem DSH-Modell; der ursprüngliche Wortlaut bleibt abrufbar. Ein DSH-Modell sendet das gesamte Diktat an den Anbieter und kann Kosten verursachen."
+    "description": "Fügen Sie Abkürzungen lokal zusammen oder überarbeiten Sie Diktate und markierten Text mit einem Modell und nehmen Sie Änderungen einzeln zurück. Bei einem DSH-Modell erhält der Anbieter den Abschnitt oder die Auswahl, was Kosten verursachen kann."
   }
 }

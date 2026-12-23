@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Dictation refinement",
-    "description": "Refine dictated text with a local model or a model from DSH, and restore the original wording at any time. A DSH model sends the full dictation to its provider and may incur charges.",
+    "description": "Merge spaced acronyms locally or refine dictated or selected text with a model, then undo individual edits. Using a DSH model sends the passage or selection to its provider and may incur charges.",
     "detail": "docs/DETAIL.md"
   }
 }
