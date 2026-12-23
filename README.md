@@ -26,6 +26,8 @@ Click a change to switch it, and click again to switch back.
 The curved arrow switches the whole passage.
 Press the check button, `Esc` or simply keep typing to finish.
 `Enter` sends the text you see.
+After closing the comparison, hand-edit one place and reopen it to review or switch the other changes.
+Your hand-edited wording stays when you switch them back.
 
 Afterwards, and after every automatic refinement, a compare button stays beside the microphone.
 Its tooltip names the model and shows separate counts for terms and examples sent.
@@ -85,8 +87,9 @@ The glossary stores candidates separately from model references.
 
 Failure, timeout or cancellation keeps your original words.
 You can retry manually. The default wait is three seconds, adjustable from 500 to 15,000 ms.
-There is no automatic model fallback.
-Starting another recording, switching sessions or editing the passage ends the action and removes its marks.
+There is no automatic model fallback. Starting another recording, switching sessions,
+rewriting a large part of the passage or an uncertain location ends the action and removes its marks.
+A small hand edit settles only the suggestion it touches; the others remain reviewable and switchable.
 Edits around it usually preserve the action.
 Repeated or very short passages, block quotes and commands can make a replacement unsafe.
 If settings report a disconnected recorder, check native voice input and competing plugins.

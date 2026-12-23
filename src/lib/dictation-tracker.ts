@@ -105,6 +105,36 @@ function marks(p: Passage, text: string) {
   return { edits, restored }
 }
 
+// A switch after a manual edit changes the review baseline without erasing
+// the author's words. Move every switched machine block back onto the old
+// baseline; give up if a switch touches or borders a manual edit.
+function rebaseReviewed(owner: Passage, current: string, next: string) {
+  const manual = differences(owner.reviewed, current)
+  const switches = differences(current, next)
+  if (!switches.length) return owner.reviewed
+  const kept = manual.map(patch => ({ start: patch.output, end: patch.output + patch.to.length }))
+  if (switches.some(patch => kept.some(range => patch.start <= range.end && patch.end >= range.start))) return
+  function map(position: number) {
+    let mapped = position
+    for (const patch of manual) {
+      const outputEnd = patch.output + patch.to.length
+      if (position >= outputEnd) mapped = position + patch.end - outputEnd
+      else if (position <= patch.output) break
+      else return
+    }
+    return mapped
+  }
+  let reviewed = '', cursor = 0
+  for (const patch of switches) {
+    const start = map(patch.start), end = map(patch.end)
+    if (start === undefined || end === undefined || start < cursor || end - start !== patch.end - patch.start) return
+    if (owner.reviewed.slice(start, end) !== current.slice(patch.start, patch.end)) return
+    reviewed += owner.reviewed.slice(cursor, start) + patch.to
+    cursor = end
+  }
+  return reviewed + owner.reviewed.slice(cursor)
+}
+
 function clip(ranges: Range[], from: number, to: number, last: boolean): Range[] {
   return ranges.filter(([a, b]) => a === b ? a >= from && (a < to || last && a === to) : a < to && b > from)
     .map(([a, b]) => [Math.max(a, from) - from, Math.min(b, to) - from])
@@ -208,10 +238,16 @@ export function createDictationTracker() {
       const owners = draft.passages.filter(p => p.source === 'polished'
         && p.start <= start + changeInRange.first && start + changeInRange.end <= p.end)
       const owner = owners[0]
-      if (owners.length === 1 && draft.text.slice(owner.start, owner.end) === owner.reviewed) {
-        const reviewed = draft.text.slice(owner.start, start + changeInRange.start) + changeInRange.to
-          + draft.text.slice(start + changeInRange.end, owner.end)
-        return stage(owner.start, owner.end, reviewed, { ...owner, end: owner.start + reviewed.length, reviewed })
+      if (owners.length === 1) {
+        const current = draft.text.slice(owner.start, owner.end)
+        const startInOwner = start + changeInRange.start - owner.start
+        const endInOwner = start + changeInRange.end - owner.start
+        if (startInOwner < 0 || endInOwner > current.length) return stage(start, end, text)
+        const next = current.slice(0, startInOwner) + changeInRange.to + current.slice(endInOwner)
+        const reviewed = rebaseReviewed(owner, current, next)
+        if (reviewed !== undefined) {
+          return stage(owner.start, owner.end, next, { ...owner, end: owner.start + next.length, reviewed })
+        }
       }
     }
     // Continuous recordings may be reviewed in a single operation. Any gap

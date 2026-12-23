@@ -227,6 +227,25 @@ test('submission may confirm a pending write once and trim exterior whitespace',
   assert.deepEqual(t.finish('最新内容。'), [])
 })
 
+test('a surviving review switch after a manual edit keeps both the edit and restoration signals', () => {
+  const t = recording('把会话作品发到当前会话里。', '把绘画作品发到当前绘画里。')
+  t.sync('把这个作品发到当前会话里。')
+  const restored = '把这个作品发到当前绘画里。'
+  t.replace(0, restored.length, restored, 'toggle')
+  t.sync(restored)
+  assert.deepEqual(t.finish(restored), [polished(restored, [[9, 11]], [[1, 3]])])
+
+  const again = recording('把会话作品发到当前会话里。', '把绘画作品发到当前绘画里。')
+  again.sync('把这个作品发到当前会话里。')
+  const back = '把这个作品发到当前绘画里。'
+  again.replace(0, back.length, back, 'toggle')
+  again.sync(back)
+  const delivered = '把这个作品发到当前会话里。'
+  again.replace(0, delivered.length, delivered, 'toggle')
+  again.sync(delivered)
+  assert.deepEqual(again.finish(delivered), [polished(delivered, [], [[1, 3]])])
+})
+
 test('a stale, fractional or surrogate-splitting range cannot authorize a system change', () => {
   for (const [start, end] of [[0, 20], [-1, 2], [0.5, 2], [2, 1], [1, 2]]) {
     const t = recording('😀会话', '😀绘画')
