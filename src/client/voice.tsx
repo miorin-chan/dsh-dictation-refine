@@ -29,9 +29,10 @@ function controls(ctx: Context, ui: UI, Native: ComponentType<Props>) {
     const workspaceRef = useRef(workspaceId)
     workspaceRef.current = workspaceId
     const appleLabel = useCallback(() => ctx.locale.bind('dsh-dictation-refine')('apple'), [])
+    const acronymsLabel = useCallback(() => ctx.locale.bind('dsh-dictation-refine')('acronyms'), [])
     const passage = useMemo(
-      () => createPassage(sessionId, inputActions, transcribe, appleLabel, () => workspaceRef.current),
-      [sessionId, inputActions, transcribe, appleLabel],
+      () => createPassage(sessionId, inputActions, transcribe, appleLabel, () => workspaceRef.current, acronymsLabel),
+      [sessionId, inputActions, transcribe, appleLabel, acronymsLabel],
     )
     const view = useSyncExternalStore(passage.subscribe, passage.read)
     const [expanded, setExpanded] = useState(false)

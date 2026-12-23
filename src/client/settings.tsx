@@ -2,6 +2,14 @@ import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore }
 import type { registerVoice } from './voice.js'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KnobRow, KnobsPanel, KNOBS_INPUT_GROUP_CLASS } from '@miorin/dsh-plugin-knobs-ui'
+import { MorphismsPrimitivesProvider, PipelineEditor, type MorphismsPrimitives } from '@miorin/text-morphisms/react'
+import {
+  LLM_POLISH_ID,
+  createDictationRegistry,
+  hasActivePass,
+  hasEnabledMorphism,
+  resolvePipeline,
+} from '../lib/pipeline.js'
 import { defaults, isAppleReason, isPlan, modelName, needsConsent, valid, validTimeout, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
 
 const APPLE_REASON_KEY = {
@@ -24,7 +32,7 @@ function choices(data: unknown): data is Choice[] {
 }
 
 export type UI = typeof import('@deepseek-ai/dsh-client-ui-primitives')
-type Props = { t: TranslateNS<'dsh-dictation-refine'> }
+type Props = { t: TranslateNS<'dsh-dictation-refine'>; language?: string }
 const scope = 'dsh-dictation-refine'
 const styles = `
 .dr-settings { display: grid; gap: 22px; min-width: 0; grid-template-columns: minmax(0, 1fr) }
@@ -35,6 +43,27 @@ const styles = `
 .dr-settings .knobs-control { flex-wrap: wrap }
 .dr-settings .knobs-title { overflow-wrap: anywhere }
 .dr-settings .dr-mode [role=tab] { padding-inline: 10px }
+.dr-settings .dr-pipeline { display: grid; gap: 10px; min-width: 0; padding: 10px 0 4px }
+.dr-settings .tm-pipeline { display: grid; gap: 10px; min-width: 0 }
+.dr-settings .tm-pipeline-track { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none }
+.dr-settings .tm-node-card { display: grid; gap: 8px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--dsw-alias-border-l2); background: var(--dsw-alias-bg-layer-1) }
+.dr-settings .tm-node-card[data-enabled="false"] { opacity: 0.68 }
+.dr-settings .tm-node-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px }
+.dr-settings .tm-node-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary) }
+.dr-settings .tm-node-order { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 999px; font-size: 11px; font-variant-numeric: tabular-nums; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary) }
+.dr-settings .tm-node-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
+.dr-settings .tm-node-desc { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary) }
+.dr-settings .tm-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; line-height: 18px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary) }
+.dr-settings .tm-badge[data-tone="accent"] { color: var(--dsw-alias-brand-primary) }
+.dr-settings .tm-badge[data-tone="warn"] { color: var(--dsw-alias-state-warn-primary) }
+.dr-settings .tm-schema-form { display: grid; gap: 10px; padding-top: 8px; border-top: 1px solid var(--dsw-alias-border-l2) }
+.dr-settings .tm-field { display: grid; gap: 4px; font-size: 12.5px }
+.dr-settings .tm-field-desc { font-size: 12px; color: var(--dsw-alias-label-secondary) }
+.dr-settings .tm-field-error { font-size: 12px; color: var(--dsw-alias-state-error-primary) }
+.dr-settings .tm-string-list-items { display: flex; flex-wrap: wrap; gap: 6px }
+.dr-settings .tm-string-list-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 6px; font-size: 12px; background: var(--dsw-alias-bg-layer-2) }
+.dr-settings .tm-string-list-add, .dr-settings .tm-pipeline-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.dr-settings .tm-node-raw-config { margin: 4px 0 0; padding: 8px; border-radius: 6px; font-size: 11px; overflow: auto; background: var(--dsw-alias-bg-layer-2) }
 @container (max-width: 440px) {
   .dr-settings .dr-mode [role=tab] { padding-inline: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis }
 }
@@ -104,7 +133,31 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
       }} />
   }
 
-  return function PreferencesPanel({ t }: Props) {
+  const pipelinePrimitives: Partial<MorphismsPrimitives> = {
+    Button: ({ variant, disabled, onClick, children, ...rest }) => (
+      <Button size="sm" variant={variant === 'primary' ? 'primary' : variant === 'ghost' ? 'ghost' : 'outline'}
+        disabled={disabled} onClick={onClick} aria-label={rest['aria-label']} title={rest.title}>
+        {children}
+      </Button>
+    ),
+    Switch: ({ checked, disabled, onChange, label }) => (
+      <Switch label={label ?? ''} checked={checked} disabled={disabled} onChange={onChange} />
+    ),
+    Input: ({ value, onChange, placeholder, disabled, type, id, ...rest }) => (
+      <Input id={id} type={type} value={value} placeholder={placeholder} disabled={disabled}
+        aria-label={rest['aria-label']} onChange={e => onChange(e.target.value)} />
+    ),
+    Select: ({ value, options, onChange, disabled, placeholder, ...rest }) => (
+      <Select label={rest['aria-label'] ?? ''} value={value} disabled={Boolean(disabled)}
+        placeholder={placeholder ?? ''} onChange={onChange}
+        items={options.map(opt => ({ id: opt.value, name: opt.label }))} />
+    ),
+    Badge: ({ tone = 'neutral', children }) => (
+      <span className="tm-badge" data-tone={tone}>{children}</span>
+    ),
+  }
+
+  return function PreferencesPanel({ t, language }: Props) {
     const connected = useSyncExternalStore(voice.subscribe, voice.read)
     const id = useId()
     const [saved, setSaved] = useState<Settings>()
@@ -158,7 +211,8 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
     }, [])
 
     const draft = changes ?? saved?.preferences
-    const usingDSH = draft?.mode !== 'raw' && draft?.target === 'provider'
+    const usesLlm = Boolean(draft && draft.mode !== 'raw' && hasEnabledMorphism(draft, LLM_POLISH_ID))
+    const usingDSH = usesLlm && draft?.target === 'provider'
     const provider = usingDSH && saved?.providers.some(p => p.id === draft.provider) ? draft.provider : ''
     const { catalog, failed, retry } = useModels(provider)
     const refresh = <Button size="sm" variant="outline" onClick={() => reload(n => n + 1)}>{t('retry')}</Button>
@@ -169,13 +223,23 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
     const original = saved.preferences
     const locked = saving || state === 'conflict'
     const pending = needsConsent(original, draft)
-    const local = draft.target === 'local'
+    const hasPass = hasActivePass(draft)
+    const local = usesLlm && draft.target === 'local'
     const localMissing = local && !!draft.model && !saved.localModels.some(m => m.id === draft.model)
     const validModel = catalog?.models.some(item => item.id === draft.model)
     const issue = !saved.providers.length ? 'needsProvider' : failed ? 'modelsFailed' : !provider ? draft.provider ? 'missingProvider' : undefined
       : !catalog ? 'modelsLoading' : !catalog.models.length ? 'noModels' : draft.model && !validModel ? 'missingModel' : undefined
-    const name = original.target === 'local' ? saved.localModels.find(m => m.id === original.model)?.name : undefined
-    const active = original.mode === 'raw' ? t('raw') : `${t(original.mode)} · ${name ?? modelName(original, t('apple'))}${original.terms ? ` · ${t('terms')}` : ''}`
+    const origUsesLlm = hasEnabledMorphism(original, LLM_POLISH_ID)
+    const name = origUsesLlm && original.target === 'local' ? saved.localModels.find(m => m.id === original.model)?.name : undefined
+    const active = original.mode === 'raw' ? t('raw')
+      : `${t(original.mode)} · ${name ?? modelName(original, t('apple'), t('acronyms'))}${original.terms ? ` · ${t('terms')}` : ''}`
+    const pipelineRegistry = createDictationRegistry(undefined, {
+      acronyms: t('acronyms'),
+      acronymsDesc: t('acronymsDesc'),
+      llmPolish: t('llmPolish'),
+      llmPolishDesc: t('llmPolishDesc'),
+    })
+    const uiLocale = language?.toLowerCase().startsWith('zh') ? 'zh' as const : 'en' as const
     function edit(patch: Partial<Preferences>, confirm = false) {
       if (locked) return
       sync.current.clean = false
@@ -206,6 +270,25 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
               : draft.target === 'apple' && !saved.appleAvailable && draft.mode === 'raw'
                 ? { mode, target: 'provider', terms: false } : { mode })} />} />
         {draft.mode !== 'raw' && <>
+          <KnobRow title={t('pipeline')} description={t('pipelineHint')} wrap="wide"
+            feedback={!hasPass ? { tone: 'alert', text: t('noActivePass') }
+              : !usesLlm ? { tone: 'status', text: t('localOnlyHint') } : undefined}
+            control={<div className="dr-pipeline">
+              <MorphismsPrimitivesProvider primitives={pipelinePrimitives}>
+                <PipelineEditor
+                  spec={resolvePipeline(draft)}
+                  registry={pipelineRegistry}
+                  readOnly={locked}
+                  locale={uiLocale}
+                  resolveRefOptions={kind => kind === 'acronyms' ? [{ value: 'active', label: t('acronyms') }] : []}
+                  onChange={pipeline => {
+                    const nextLlm = pipeline.nodes.some(node => node.enabled && node.morphismId === LLM_POLISH_ID)
+                    edit({ pipeline, ...(!nextLlm && { terms: false }) })
+                  }}
+                />
+              </MorphismsPrimitivesProvider>
+            </div>} />
+          {usesLlm && <>
           {(saved.macHost || saved.localModels.length > 0 || local) && <KnobRow title={t('model')} wrap="wide"
             description={local ? t('localHint') : saved.macHost ? t(appleHintKey(saved)) : undefined}
             control={<SegmentedControl<Preferences['target']> id={`${id}-target`} className="dr-mode" label={t('model')} disabled={locked} value={draft.target}
@@ -236,9 +319,10 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
           {pending && (validModel ? <Checkbox className="dr-consent" disabled={locked} checked={saving} onChange={() => edit({}, true)}
             label={t(draft.mode === 'auto' ? 'consent' : 'manualConsent', { provider: draft.provider, model: draft.model })
               + (draft.terms ? ` ${t('termsHint')}` : '')} /> : <p role="status">{t('pending')}</p>)}
+          </>}
         </>}
         {state === 'conflict' && refresh}
-        {(pending || (local && !draft.model)) && !locked && <Button size="sm" onClick={() => setChanges(undefined)}>{t('cancel')}</Button>}
+        {(pending || !hasPass || (local && !draft.model)) && !locked && <Button size="sm" onClick={() => setChanges(undefined)}>{t('cancel')}</Button>}
       </KnobsPanel>
     </div>
   }

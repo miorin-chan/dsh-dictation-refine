@@ -1,3 +1,11 @@
+import {
+  LLM_POLISH_ID,
+  hasActivePass,
+  hasEnabledMorphism,
+  isValidPipelineSpec,
+  type PipelineSpec,
+} from './pipeline.js'
+
 export interface Preferences {
   mode: 'raw' | 'manual' | 'auto'
   target: 'apple' | 'provider' | 'local'
@@ -5,6 +13,7 @@ export interface Preferences {
   model: string
   timeoutMs: number
   terms: boolean
+  pipeline?: PipelineSpec
 }
 
 export const APPLE_REASONS = [
@@ -36,7 +45,8 @@ export const defaults: Preferences = {
   mode: 'raw', target: 'provider', provider: '', model: '', timeoutMs: 3000, terms: false,
 }
 
-export function modelName(prefs: Preferences, apple: string) {
+export function modelName(prefs: Preferences, apple: string, acronyms = 'Acronyms') {
+  if (!hasEnabledMorphism(prefs, LLM_POLISH_ID)) return acronyms
   return prefs.target === 'apple' ? apple : prefs.target === 'local' ? prefs.model : `${prefs.provider} / ${prefs.model}`
 }
 
@@ -49,12 +59,19 @@ function identifier(value: unknown): value is string {
 }
 
 export function valid(value: unknown): value is Preferences {
-  if (!value || typeof value !== 'object' || Object.keys(value).length !== 6) return false
-  const { mode, target, provider, model, terms, timeoutMs } = value as Partial<Preferences>
+  if (!value || typeof value !== 'object') return false
+  const keys = Object.keys(value)
+  const hasPipeline = Object.hasOwn(value, 'pipeline')
+  if (keys.length !== (hasPipeline ? 7 : 6)) return false
+  const { mode, target, provider, model, terms, timeoutMs, pipeline } = value as Partial<Preferences>
+  if (hasPipeline && pipeline !== undefined && !isValidPipelineSpec(pipeline)) return false
+  const prefs = value as Preferences
+  const usesLlm = hasEnabledMorphism(prefs, LLM_POLISH_ID)
   return (mode === 'raw' || mode === 'manual' || mode === 'auto') && identifier(provider) && identifier(model)
-    && (target === 'apple' || (target === 'local' && !provider && !!model)
-      || (target === 'provider' && (mode === 'raw' || !!(provider && model))))
-    && validTimeout(timeoutMs) && typeof terms === 'boolean' && (mode !== 'raw' || !terms)
+    && (mode === 'raw' || hasActivePass(prefs))
+    && (target === 'apple' || (target === 'local' && !provider && (mode === 'raw' || !usesLlm || !!model))
+      || (target === 'provider' && (mode === 'raw' || !usesLlm || !!(provider && model))))
+    && validTimeout(timeoutMs) && typeof terms === 'boolean' && ((mode !== 'raw' && usesLlm) || !terms)
 }
 
 export function isPlan(value: unknown): value is Plan {
@@ -63,7 +80,9 @@ export function isPlan(value: unknown): value is Plan {
 }
 
 export function needsConsent(saved: Preferences, next: Preferences) {
-  return next.mode !== 'raw' && next.target === 'provider' && (saved.mode === 'raw' || saved.target !== 'provider'
+  const savedLlm = saved.mode !== 'raw' && hasEnabledMorphism(saved, LLM_POLISH_ID)
+  const nextLlm = next.mode !== 'raw' && hasEnabledMorphism(next, LLM_POLISH_ID)
+  return nextLlm && next.target === 'provider' && (!savedLlm || saved.target !== 'provider'
     || next.provider !== saved.provider || next.model !== saved.model || (next.mode === 'auto' && saved.mode !== 'auto')
     || (next.terms && !saved.terms))
 }

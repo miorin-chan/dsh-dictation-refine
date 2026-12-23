@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { useChinese } from './polish.js'
+import type { AcronymCatalogueLike } from './pipeline.js'
 
 type Source = 'workspace' | 'global'
 interface Match { from: string; to: string; source: Source }
@@ -12,6 +13,7 @@ export interface PersonalReferences {
 declare module '@deepseek-ai/cordis' {
   interface Events {
     'miorin/draft-glossary/personal-references'(sessionId: string, signal?: AbortSignal, workspaceId?: string): Promise<PersonalReferences | undefined>
+    'miorin/draft-glossary/acronyms'(sessionId: string, signal?: AbortSignal, workspaceId?: string): Promise<AcronymCatalogueLike | undefined>
   }
 }
 
@@ -75,9 +77,7 @@ export function echoedReferences(output: string, original: string, prefix: strin
     || (/"(?:matches|vocabulary)"\s*:\s*\[/.test(output) && !/"(?:matches|vocabulary)"\s*:\s*\[/.test(original))
 }
 
-// Optional storage must leave time for the actual edit, even if a listener
-// ignores cancellation. Never pass the transcript into a Cordis event.
-export async function lookupPrefixes(ctx: Context, text: string, sessionId: string, signal: AbortSignal, workspaceId?: string) {
+async function lookupTimed<T>(signal: AbortSignal, run: (stop: AbortSignal) => Promise<T>): Promise<T | undefined> {
   const stop = AbortSignal.any([signal, AbortSignal.timeout(150)])
   let cancel: () => void
   const timeout = new Promise<undefined>(resolve => {
@@ -86,11 +86,29 @@ export async function lookupPrefixes(ctx: Context, text: string, sessionId: stri
   })
   try {
     stop.throwIfAborted()
-    const refs = await Promise.race([timeout, ctx.serial('miorin/draft-glossary/personal-references', sessionId, stop, workspaceId)])
-    return refs && !stop.aborted ? referencePrefixes(text, refs) : []
+    const result = await Promise.race([timeout, run(stop)])
+    return stop.aborted ? undefined : result
   } catch {
-    return []
+    return undefined
   } finally {
     stop.removeEventListener('abort', cancel!)
   }
+}
+
+// Optional storage must leave time for the actual edit, even if a listener
+// ignores cancellation. Never pass the transcript into a Cordis event.
+export async function lookupPrefixes(ctx: Context, text: string, sessionId: string, signal: AbortSignal, workspaceId?: string) {
+  const refs = await lookupTimed(signal, stop => ctx.serial('miorin/draft-glossary/personal-references', sessionId, stop, workspaceId))
+  return refs ? referencePrefixes(text, refs) : []
+}
+
+/** Read the scoped read-only acronym catalogue from Draft Glossary without passing the transcript. */
+export async function lookupAcronyms(
+  ctx: Context,
+  sessionId: string,
+  signal: AbortSignal,
+  workspaceId?: string,
+): Promise<AcronymCatalogueLike | undefined> {
+  const cat = await lookupTimed(signal, stop => ctx.serial('miorin/draft-glossary/acronyms', sessionId, stop, workspaceId))
+  return cat && Array.isArray(cat.entries) ? cat : undefined
 }

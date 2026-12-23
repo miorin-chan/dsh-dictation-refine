@@ -100,6 +100,23 @@ test('one real glossary and refinement host share only scoped matches and select
   echo = true
   await edit(sample, 1)
   echo = false
+  // Spaced acronyms from workspace glossary (DSH) and base catalogue (API) merge locally BEFORE LLM,
+  // and never consume personal-reference prefix budget.
+  await save('a', [{ from: 'DSH', to: 'DSH' }, { from: 'Atlas', to: 'Atlas' }], ['Atlas'])
+  const beforeAcronym = sent.length
+  const acronymResult = await call('/api/dictation-refine/polish', {
+    text: '打开 D S H 的 A P I。', sessionId: 'session-a', trigger: 'manual', revision: 1,
+  })
+  assert.equal(sent.length, beforeAcronym + 1)
+  assert.equal(acronymResult.status, 'polished')
+  assert.equal(acronymResult.trace.steps[0].after, '打开 DSH 的 API。')
+  assert.match(sent.at(-1)!, /打开 DSH 的 API。$/)
+  assert.doesNotMatch(sent.at(-1)!, /D S H|A P I/)
+  // Session B (without workspace A's DSH) merges public API only, never leaks workspace A's DSH.
+  const bAcronym = await call('/api/dictation-refine/polish', {
+    text: '打开 D S H 的 A P I。', sessionId: 'session-b', trigger: 'manual', revision: 1,
+  })
+  assert.equal(bAcronym.trace.steps[0].after, '打开 D S H 的 API。')
   await mounted.dispose()
   await edit(sample, 0)
 })

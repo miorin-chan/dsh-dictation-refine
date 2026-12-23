@@ -112,8 +112,10 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 标签页恢复可见或同源 `BroadcastChannel`（`dsh-dictation-refine`）静默重载 `GET /settings`，
 以便自动发现新下载的本地指令模型并同步多标签页修改；重载失败不覆盖当前界面状态。
 
-`preferences` 有 `mode`（`raw`、`manual`、`auto`）、`target`（`apple`、`provider`、
-`local`）、`provider`、`model`、`timeoutMs` 和 `terms`。
+`preferences` 有 `mode`（`raw`、`manual`、`auto`）、`target`（`apple`、`provider`、`local`）、`provider`、
+`model`、`timeoutMs`、`terms` 与可选的 `pipeline`（`@miorin/text-morphisms` `PipelineSpec` v1，
+缺省等价于 `[spaced-acronyms（开）→ llm-polish（开）]`）。
+仅启用本地确定性步骤（关闭 `llm-polish`）时不要求模型选择或外发同意，且不得启用 `terms`。
 更改设置使旧计划失效，取消尚未完成的请求。过期版本、原文模式或手动模式中的自动请求返回 409。
 非法输入返回 400，错误媒体类型返回 415。
 调用方不得自动改用新计划重发原文。
@@ -131,11 +133,14 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 无监听者时列表为空，已选模型调用失败保留原文。
 编辑器无需接触管理接口或权重文件。
 
-润色返回 `{ status, text, items, termCount }`。
-`polished` 表示有变化，`unchanged` 表示未变，`failed`、`timeout`、`cancelled` 返回原文。
+润色返回 `{ status, text, items, termCount, trace? }`。
+`polished` 表示有变化（附带有序执行轨迹 `trace: PipelineTrace`，供共享原位对照支持步骤来源、
+span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`、`timeout`、`cancelled` 返回原文。
 `items` 是 `{ before, after }` 列表。
 `termCount` 只计随附词条。取消无法收回服务商已收到的文字。
-模型仅收到润色指令、完整听写原文和用户允许的参考，草稿前后文、会话与工作区标识不放进模型请求。
+前置「单字母缩写合并」步骤通过只读事件 `miorin/draft-glossary/acronyms`（150 毫秒上限，
+未安装词库插件时回退至 `@miorin/cs-ai-acronyms` 默认词表）在 Host 纯本地执行，不占用模型参考预算。
+模型仅收到润色指令、经过前置本地步骤后的文本和用户允许的参考，草稿前后文、会话与工作区标识不放进模型请求。
 中文及中英混说听写沿用中文润色指令，非中文（含纯英文与日文假名等）自动使用等价英文指令。
 
 ## 术语和升级

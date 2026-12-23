@@ -6,8 +6,19 @@ import { createAppleBridge, isMacHost } from '../lib/apple.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
 import { defaults, needsConsent, readChoice, valid, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
 import { buildInstructions, polish } from '../lib/polish.js'
-import { echoedReferences, lookupPrefixes } from '../lib/references.js'
+import { echoedReferences, lookupAcronyms, lookupPrefixes } from '../lib/references.js'
 import { advisory } from '../lib/advisory.js'
+import {
+  LLM_POLISH_ID,
+  SPACED_ACRONYMS_ID,
+  attachAdvisoriesToPatches,
+  createDictationRegistry,
+  defaultAcronymCatalogue,
+  diffToPatches,
+  hasEnabledMorphism,
+  resolvePipeline,
+  runPipeline,
+} from '../lib/pipeline.js'
 
 export const name = 'dictation-refine'
 export const inject = ['storageDomain', 'connection']
@@ -60,7 +71,7 @@ export async function apply(ctx: Context, config: Config = {}) {
   }
 
   const initial = plan().preferences
-  if (macHost && initial.mode !== 'raw' && initial.target === 'apple') apple.warm()
+  if (macHost && initial.mode !== 'raw' && hasEnabledMorphism(initial, LLM_POLISH_ID) && initial.target === 'apple') apple.warm()
 
   async function settings(request: Request): Promise<Settings> {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)])
@@ -73,9 +84,11 @@ export async function apply(ctx: Context, config: Config = {}) {
     if (body) {
       const next: Preferences = body.preferences
       const { preferences: prev, revision } = plan()
+      const nextLlm = next.mode !== 'raw' && hasEnabledMorphism(next, LLM_POLISH_ID)
+      const prevLlm = prev.mode !== 'raw' && hasEnabledMorphism(prev, LLM_POLISH_ID)
       if (changing || revision !== body.revision) throw new Conflict()
-      if (next.mode !== 'raw' && next.target === 'local' && !localModels.some(item => item.id === next.model)) throw new Invalid()
-      if (next.mode !== 'raw' && next.target === 'apple' && !status.available && (prev.target !== 'apple' || prev.mode === 'raw'
+      if (nextLlm && next.target === 'local' && !localModels.some(item => item.id === next.model)) throw new Invalid()
+      if (nextLlm && next.target === 'apple' && !status.available && (!prevLlm || prev.target !== 'apple'
         || next.mode === 'auto' && prev.mode !== 'auto')) throw new Invalid()
       if (needsConsent(prev, next)) {
         if (body.consent !== 'transcript' || next.terms && body.termsConsent !== true) throw new Invalid()
@@ -109,28 +122,67 @@ export async function apply(ctx: Context, config: Config = {}) {
       throw new Conflict()
     }
     const signal = AbortSignal.any([lifetime.signal, request.signal])
+    const spec = resolvePipeline(prefs)
+    const acronyms = hasEnabledMorphism(prefs, SPACED_ACRONYMS_ID)
+      ? (body.sessionId !== undefined
+        ? await lookupAcronyms(ctx, body.sessionId, signal, body.workspaceId)
+        : undefined) ?? defaultAcronymCatalogue()
+      : undefined
+    if (signal.aborted) return { status: 'cancelled', text: body.text, items: [], termCount: 0 }
+
     let termCount = 0
-    const result = await polish(body.text, prefs, async (text, stop) => {
-      const prefixes = prefs.terms && body.sessionId !== undefined
-        ? await lookupPrefixes(ctx, text, body.sessionId, stop, body.workspaceId) : []
-      stop.throwIfAborted()
-      const prompt = buildInstructions(text)
-      const output = prefs.target === 'apple'
-        ? await apple.polish(text, prompt, stop, prefixes)
-        : prefs.target === 'local'
-          ? await ctx.serial('miorin/dictation-refine/local-edit', prefs.model, text, prompt, prefixes, stop)
-          : await polishProvider(ctx, prefs.provider, prefs.model, text, prompt, stop, prefixes)
-      stop.throwIfAborted()
-      if (!output || typeof output.text !== 'string' || !Number.isInteger(output.prefixCount)
-        || output.prefixCount < 0 || output.prefixCount > prefixes.length) {
-        throw new Error('Invalid dictation response')
+    let llmStatus: 'polished' | 'unchanged' | 'timeout' | 'failed' | 'cancelled' | undefined
+    const items: { before: string; after: string }[] = []
+
+    const registry = createDictationRegistry(async (stepText) => {
+      const stepResult = await polish(stepText, prefs, async (text, stop) => {
+        const prefixes = prefs.terms && body.sessionId !== undefined
+          ? await lookupPrefixes(ctx, text, body.sessionId, stop, body.workspaceId) : []
+        stop.throwIfAborted()
+        const prompt = buildInstructions(text)
+        const output = prefs.target === 'apple'
+          ? await apple.polish(text, prompt, stop, prefixes)
+          : prefs.target === 'local'
+            ? await ctx.serial('miorin/dictation-refine/local-edit', prefs.model, text, prompt, prefixes, stop)
+            : await polishProvider(ctx, prefs.provider, prefs.model, text, prompt, stop, prefixes)
+        stop.throwIfAborted()
+        if (!output || typeof output.text !== 'string' || !Number.isInteger(output.prefixCount)
+          || output.prefixCount < 0 || output.prefixCount > prefixes.length) {
+          throw new Error('Invalid dictation response')
+        }
+        termCount = Math.max(termCount, output.prefixCount)
+        if (output.prefixCount && echoedReferences(output.text, text, prefixes[output.prefixCount - 1])) {
+          throw new Error('Repeated dictation references')
+        }
+        return output.text
+      }, signal)
+      llmStatus = stepResult.status
+      if (stepResult.status === 'cancelled' || stepResult.status === 'timeout' || stepResult.status === 'failed') {
+        throw Object.assign(new Error(stepResult.status), { code: stepResult.status })
       }
-      termCount = output.prefixCount
-      if (termCount && echoedReferences(output.text, text, prefixes[termCount - 1])) throw new Error('Repeated dictation references')
-      return output.text
-    }, signal)
-    const items = result.status === 'polished' ? advisory(body.text, result.text) : []
-    return { ...result, items, termCount }
+      if (stepResult.status === 'unchanged' || stepResult.text === stepText) return { patches: [] }
+      const hints = advisory(stepText, stepResult.text)
+      items.push(...hints)
+      const patches = attachAdvisoriesToPatches(stepText, diffToPatches(stepText, stepResult.text), hints)
+      return { patches }
+    })
+
+    const trace = await runPipeline(body.text, spec, registry, {
+      signal,
+      scopeId: body.workspaceId ?? null,
+      resolveRef: (kind, id) => kind === 'acronyms' && id === 'active' ? acronyms : undefined,
+    })
+
+    if (signal.aborted || llmStatus === 'cancelled') {
+      return { status: 'cancelled', text: body.text, items: [], termCount: 0 }
+    }
+    if (trace.output === body.text) {
+      if (llmStatus === 'timeout' || llmStatus === 'failed') {
+        return { status: llmStatus, text: body.text, items: [], termCount }
+      }
+      return { status: 'unchanged', text: body.text, items: [], termCount }
+    }
+    return { status: 'polished', text: trace.output, items, termCount, trace }
   }
 
   for (const page of ['plan', 'settings', 'models', 'polish'] as const) {

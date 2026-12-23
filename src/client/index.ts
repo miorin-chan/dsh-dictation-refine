@@ -25,9 +25,13 @@ export function apply(ctx: Context) {
   ctx.effect(() => ctx.locale.register(NS, LABELS))
   const lifetime = new AbortController()
   ctx.effect(() => () => lifetime.abort())
-  ctx.on('miorin/dictation-refine/plan', (sessionId, signal, workspaceId) =>
-    forEditor(sessionId, AbortSignal.any([signal, lifetime.signal]), ctx.locale.bind(NS)('apple'), workspaceId))
+  ctx.on('miorin/dictation-refine/plan', (sessionId, signal, workspaceId) => {
+    const tr = ctx.locale.bind(NS)
+    return forEditor(sessionId, AbortSignal.any([signal, lifetime.signal]), tr('apple'), workspaceId, tr('acronyms'))
+  })
   const Settings = createSettings(ui, ui && registerVoice(ctx, ui))
   ctx.slots.inject(name, () => ctx.slots.register({ name, key: '@miorin/dsh-dictation-refine', locale: NS },
-    props => props.view === 'page' ? React.createElement(Settings, { t: props.t }) : null))
+    props => props.view === 'page'
+      ? React.createElement(Settings, { t: props.t, language: ctx.locale.getLocale?.().active })
+      : null))
 }
