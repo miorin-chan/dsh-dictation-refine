@@ -5,6 +5,7 @@ import {
 } from '@miorin/dsh-voice-dictation/refinement'
 import { displayNames, isPlan, type Plan } from './preferences.js'
 import { createDictationRegistry, type PipelineLabel } from './pipeline.js'
+import type { Capture } from './capture.js'
 
 export type NativeDraft = Pick<InputState, 'draft' | 'draftRev' | 'phase' | 'occurrences'>
 type NativeEditor = Pick<InputActions, 'insertText' | 'captureInsertion'>
@@ -120,7 +121,10 @@ export function createPassage(
   native: Transcribe,
   t: Translate,
   getWorkspaceId?: () => string | undefined,
+  capture?: Capture,
 ) {
+  let staged: ReturnType<Capture['prepare']> | undefined
+  let switching = false
   let latestDraft: NativeDraft | undefined
   let isLocked = false
   let mayQuote = true
@@ -147,7 +151,10 @@ export function createPassage(
       replace(text, range) {
         const draft = readDraft()
         if (range.revision === undefined || draft?.revision !== range.revision) return { kind: 'failed' }
-        const ok = actions.insertText(text, { start: range.start, end: range.end, draftRev: range.revision })
+        const span = { start: range.start, end: range.end, draftRev: range.revision }
+        capture?.replace(span, text, switching ? 'toggle' : 'polish')
+        const ok = actions.insertText(text, span)
+        if (!ok) capture?.resetDraft()
         return ok ? { kind: 'pending', pending: { fragment: text, afterRevision: range.revision } } : { kind: 'failed' }
       },
     }),
@@ -156,6 +163,7 @@ export function createPassage(
 
   function clear() {
     generation++
+    staged = undefined
     latestDraft = undefined
     suspendedSpan = undefined
     inflight?.abort()
@@ -175,6 +183,7 @@ export function createPassage(
     inflight?.abort()
     inflight = undefined
     try { suspendedSpan = actions.captureInsertion() } catch { suspendedSpan = undefined }
+    staged = capture?.prepare()
     refinement.suspend()
     endPolishing()
   }
@@ -200,6 +209,8 @@ export function createPassage(
 
   async function transcribe(request: unknown, signal: AbortSignal) {
     inflight?.abort()
+    const record = staged ?? capture?.prepare()
+    staged = undefined
     const run = generation
     const workspaceId = getWorkspaceId?.()
     const planAbort = inflight = new AbortController()
@@ -219,7 +230,14 @@ export function createPassage(
       release()
       return transcript
     }
+    function track(text: string, polished: boolean) {
+      const span = suspendedSpan
+      if (record && span && transcript.ok && workspaceId === getWorkspaceId?.()) {
+        record(span, text, transcript.value.text, polished)
+      }
+    }
     if (!plan) {
+      track(transcript.value.text, false)
       clear()
       return transcript
     }
@@ -236,6 +254,7 @@ export function createPassage(
     try { span = actions.captureInsertion() }
     catch { clear(); return transcript }
     const start = suspendedSpan
+    track(deliveryText, prepared.outcome?.status === 'polished' && prepared.showing === 'refined')
     suspendedSpan = undefined
     const continueAt = !start || (start.draftRev === span.draftRev && start.start === span.start && start.end === span.end)
       ? { start: span.start, end: span.end, revision: span.draftRev } : undefined
@@ -244,8 +263,13 @@ export function createPassage(
     return deliveryText !== original ? { ...transcript, value: { ...transcript.value, text: deliveryText } } : transcript
   }
 
+  function toggleEdit(index?: number) {
+    switching = true
+    try { refinement.toggle(index) } finally { switching = false }
+  }
+
   return {
-    transcribe, apply: refinement.apply, toggleEdit: refinement.toggle, review: refinement.review,
+    transcribe, apply: refinement.apply, toggleEdit, review: refinement.review,
     select, sync, suspend, clear, read: () => view,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
   }

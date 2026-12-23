@@ -76,7 +76,10 @@ It respects phrases in your workspace glossary and uses the public list when Dra
 
 Settings apply across the current profile. Changing the destination, switching to automatic sending
 or enabling either reference option requires a new confirmation for a DSH provider.
-The plugin stores no transcript history.
+To collect examples from sent dictation, open **Draft glossary**, select a workspace and open **Examples**.
+Collection starts off. It keeps short sentences from the native composer with markers for later edits and restorations.
+Unsent drafts, selection-only rewrites and uncertain matches are skipped.
+The glossary stores candidates separately from model references.
 
 ## If the button disappears
 

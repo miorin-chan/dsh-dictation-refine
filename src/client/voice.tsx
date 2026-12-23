@@ -5,6 +5,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { LocaleNamespaceMap, PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { createRefinementControls, refinementMessages } from '@miorin/dsh-voice-dictation/refinement-react'
 import { createPassage, type Transcribe } from '../lib/passage.js'
+import { nativeCapture } from '../lib/capture.js'
 import type { UI } from './settings.js'
 
 const slot = 'conversation.input.activity'
@@ -28,9 +29,11 @@ function controls(ctx: Context, ui: UI, Native: ComponentType<Props>) {
       catalog?.items?.find(item => item.sessionIds?.includes(sessionId))?.workspaceId)
     const workspaceRef = useRef(workspaceId)
     workspaceRef.current = workspaceId
+    const capture = useMemo(() => nativeCapture(ctx, sessionId, workspaceId), [sessionId, workspaceId])
+    useLayoutEffect(() => capture?.clear, [capture])
     const passage = useMemo(
-      () => createPassage(sessionId, inputActions, transcribe, key => ctx.locale.bind('dsh-dictation-refine')(key), () => workspaceRef.current),
-      [sessionId, inputActions, transcribe],
+      () => createPassage(sessionId, inputActions, transcribe, key => ctx.locale.bind('dsh-dictation-refine')(key), () => workspaceRef.current, capture),
+      [sessionId, inputActions, transcribe, capture],
     )
     const view = useSyncExternalStore(passage.subscribe, passage.read)
     const [expanded, setExpanded] = useState(false)

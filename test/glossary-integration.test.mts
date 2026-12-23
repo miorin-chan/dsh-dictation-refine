@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import * as refine from '../index.js'
 import { createPassage } from '../lib/passage.js'
+import { createDictationTracker } from '../lib/dictation-tracker.js'
 import { DEFAULT_PIPELINE, type PipelineSpec } from '../lib/pipeline.js'
 
 // Optional sibling checkout, never a runtime or package dependency.
@@ -18,6 +19,9 @@ test('one real glossary and refinement host share only scoped matches, selected 
   const spaces = ['a', 'b'].map(id => ({ id, title: id, path: `/${id}`, sessionIds: [`session-${id}`] }))
   ctx.provide('workspaceRegistry', { list: () => spaces, get: id => spaces.find(s => s.id === id) })
   ctx.provide('sessionPersistence', { stat: async () => undefined })
+  const tools = new Map()
+  ctx.provide('tools', { register(tool) { tools.set(tool.name, tool); return () => tools.delete(tool.name) } })
+  ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'danger-full-access' }) })
   const routes = new Map()
   ctx.provide('connection', { fetch: { register(route) {
     routes.set(route.path, route)
@@ -218,6 +222,35 @@ test('one real glossary and refinement host share only scoped matches, selected 
   assert.equal(draft.draft, mixed + '先别提交')
   assert.equal(sent.length, before + 1)
   controller.clear()
+
+  // Follow mixed evidence all the way through the registered tool to the next refinement request.
+  const api = (body: object) => call('/api/draft-glossary', { workspaceId: 'a', ...body })
+  const tool = async (action: string, args = {}) => JSON.parse(await tools.get('draft_glossary').execute(
+    { scope: 'workspace', action, ...args }, { agent: { session: { id: 'session-a' } }, signal: t.signal }))
+  const disabled = await api({ action: 'listCandidates' })
+  assert.equal(disabled.enabled, false)
+  await api({ action: 'reviewCandidates', version: disabled.version, enabled: true })
+  const original = '把绘画作品发到当前绘画里。谢谢。稍后再看。'
+  const polished = '把会话作品发到当前会话里。谢谢。稍后再看。'
+  const restored = polished.replace('会话作品', '绘画作品')
+  const final = restored.replace('当前', '这个')
+  const tracker = createDictationTracker()
+  tracker.insert(0, 0, polished, original, true)
+  tracker.sync(polished)
+  tracker.replace(0, polished.length, restored, 'toggle')
+  tracker.sync(restored)
+  tracker.sync(final)
+  assert.deepEqual(await api({ action: 'collectCandidates', sessionId: 'session-a', candidates: tracker.finish(final) }), { accepted: 3 })
+  const { version, candidates: [keep, discard, later] } = await tool('listCandidates')
+  assert.deepEqual(keep, { id: keep.id, text: '把绘画作品发到这个会话里。', source: 'polished', edits: [[7, 9]], restored: [[1, 3]] })
+  const query = '请整理绘画作品。'
+  await edit(query, 0, 'session-a', 'a', 1)
+  const reviewed = await tool('reviewCandidates', { version, accept: [keep.id], reject: [discard.id] })
+  assert.equal(reviewed.remaining, 1)
+  assert.deepEqual((await tool('listCandidates')).candidates, [later])
+  const after = await edit(query, 0, 'session-a', 'a', 2)
+  assert.deepEqual(JSON.parse(after.split('\n')[1]).examples, [pin, keep.text])
+  await edit(query, 0, 'session-b', 'b', 1)
   await mounted.dispose()
   await edit(mixed, 0)
 })
