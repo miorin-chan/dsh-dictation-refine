@@ -6,6 +6,7 @@ import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import * as plugin from '../index.js'
 import { buildInstructions } from '../lib/polish.js'
 import { defaults, readChoice } from '../lib/preferences.js'
+import { DEFAULT_PIPELINE } from '../lib/pipeline.js'
 
 const original = '  然后，然后先别提交，等我确认。\n'
 const manual = { ...defaults, mode: 'manual', provider: 'chosen', model: 'editor' }
@@ -16,6 +17,68 @@ test('stored preferences require format 2 and a valid plan', () => {
   for (const invalid of [plan, { format: 1, ...plan }, { format: 2, ...plan, revision: -1 }]) {
     assert.throws(() => readChoice(invalid), /Invalid dictation settings/)
   }
+})
+
+test('format 2 defaults missing example permission to off and rejects malformed values', () => {
+  const old = { mode: 'manual', provider: 'chosen', model: 'editor', target: 'provider', terms: true, timeoutMs: 3000 }
+  for (const preferences of [old, { ...old, pipeline: DEFAULT_PIPELINE }]) {
+    const row = { format: 2, revision: 6, preferences }
+    assert.deepEqual(readChoice(row), { revision: 6, preferences: { ...preferences, useExamples: false } })
+    assert.ok(!Object.hasOwn(preferences, 'useExamples'))
+    for (const patch of [{ useExamples: null }, { useExamples: 'true' }, { useExamples: 1 }, { examples: true }]) {
+      assert.throws(() => readChoice({ ...row, preferences: { ...preferences, ...patch } }), /Invalid dictation settings/)
+    }
+  }
+})
+
+test('provider consent covers only the selected references, destination and trigger', async t => {
+  t.mock.method(os, 'platform', () => 'linux')
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const { useExamples, ...old } = manual
+  assert.equal(useExamples, false)
+  const original = { format: 2, revision: 1, preferences: { ...old, terms: true } }
+  let saved: unknown = original
+  ctx.provide('storageDomain', { async open() {
+    return { table: () => ({ get: () => saved, put: async (_, value) => { saved = value } }), close() {} }
+  } })
+  let route!: ConnectionFetchRoute
+  ctx.provide('connection', { fetch: { register(entry: ConnectionFetchRoute) {
+    if (entry.path.endsWith('/settings')) route = entry
+    return () => {}
+  } } })
+  ctx.provide('llm', {
+    listProviders: () => [{ id: 'chosen', name: 'Chosen' }, { id: 'other', name: 'Other' }],
+    listModels: async provider => ['editor', 'new'].map(id => ({ provider, id, name: id })),
+  })
+  await ctx.plugin(plugin)
+  async function settings(body?: object, status = 200) {
+    const before = saved
+    const response = await route.fetch(new Request(`http://localhost${route.path}`, body && {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }))
+    assert.equal(response.status, status)
+    if (!body || !response.ok) assert.equal(saved, before)
+    if (response.ok) return response.json()
+  }
+  assert.deepEqual((await settings()).preferences, { ...manual, terms: true })
+  const both = { ...manual, terms: true, useExamples: true }
+  const request = { revision: 1, preferences: both, consent: 'transcript', termsConsent: true }
+  for (const examplesConsent of [undefined, false, 'true', 1]) await settings({ ...request, examplesConsent }, 400)
+  await settings({ ...request, termsConsent: false, examplesConsent: true }, 400)
+  await settings({ ...request, consent: undefined, examplesConsent: true }, 400)
+  assert.deepEqual((await settings({ ...request, examplesConsent: true })).preferences, both)
+  assert.deepEqual(saved, { format: 2, revision: 2, preferences: both })
+  const examples = { ...manual, useExamples: true }
+  await settings({ revision: 2, preferences: examples })
+  for (const patch of [{ mode: 'auto' }, { provider: 'other' }, { model: 'new' }]) {
+    await settings({ revision: 3, preferences: { ...examples, ...patch }, consent: 'transcript' }, 400)
+  }
+  await settings({ revision: 3, preferences: { ...examples, mode: 'raw' } }, 400)
+  await settings({ revision: 3, preferences: { ...examples, mode: 'auto' }, consent: 'transcript', examplesConsent: true })
+  assert.deepEqual((await settings({ revision: 4, preferences: old })).preferences, manual)
+  await settings({ revision: 5, preferences: examples, consent: 'transcript' }, 400)
+  assert.deepEqual((await settings({ revision: 5, preferences: examples, consent: 'transcript', examplesConsent: true })).preferences, examples)
 })
 
 test('instructions follow transcript script and contain no personal data', () => {
@@ -138,12 +201,12 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   await api('settings', { revision: 8, preferences: { ...next.preferences, timeoutMs: 1200 } })
   assert.ok(lookup.aborted)
   terms.resolve(undefined)
-  assert.deepEqual(await pending, { status: 'cancelled', text: original, items: [], termCount: 0 })
+  assert.deepEqual(await pending, { status: 'cancelled', text: original, items: [], termCount: 0, exampleCount: 0 })
   assert.equal(calls.length, 2)
   release()
   input.revision++
   reply = '   '
-  assert.deepEqual(await api('polish', input), { status: 'failed', text: original, items: [], termCount: 0 })
+  assert.deepEqual(await api('polish', input), { status: 'failed', text: original, items: [], termCount: 0, exampleCount: 0 })
   assert.doesNotMatch(calls[2].system, /Maya/)
   // Same model id as a registered provider, but choosing it privately must never dispatch there.
   const local = { revision: 9, preferences: { ...manual, target: 'local', provider: '' } }
@@ -168,7 +231,7 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   offList()
   offRun()
   assert.deepEqual((await api('settings')).preferences, local.preferences)
-  assert.deepEqual(await api('polish', input), { status: 'failed', text: original, items: [], termCount: 0 })
+  assert.deepEqual(await api('polish', input), { status: 'failed', text: original, items: [], termCount: 0, exampleCount: 0 })
   assert.equal(calls.length, 3)
   await api('settings', { revision: 10, preferences: manual }, 400)
   await api('settings', { revision: 10, preferences: manual, consent: 'transcript' })

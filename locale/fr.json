@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Révision de la dictée",
-    "description": "Regroupez les lettres des sigles localement ou révisez votre dictée ou votre sélection avec un modèle et annulez chaque modification séparément. Avec un modèle DSH, le passage ou la sélection est envoyé au fournisseur et peut être facturé."
+    "description": "Regroupez les lettres des sigles en local ou révisez votre dictée ou votre sélection avec un modèle et annulez chaque modification séparément. Le fournisseur du modèle DSH reçoit le texte et les termes et exemples autorisés, et peut facturer le traitement."
   }
 }

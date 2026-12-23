@@ -25,7 +25,7 @@ test('pipeline controls and form validation use the active language, including r
   assert.equal(pipelineMessages(), MESSAGES_EN)
 })
 
-test('both consent modes disclose selection, destination and order separately from personal terms', () => {
+test('both consent modes disclose selection, destination and order separately from the reference options', () => {
   const selection = { en: /selected text/i, zh: /选中的文字/, ja: /選択したテキスト/, de: /markierte/i,
     es: /texto seleccionado/i, fr: /texte sélectionné/i, pt: /texto selecionado/i, ru: /выделенный текст/iu }
   for (const language of languages) {
@@ -35,6 +35,9 @@ test('both consent modes disclose selection, destination and order separately fr
       assert.match(text, selection[language])
     }
     assert.ok(labels.beforeModel && labels.modelFirst && labels.termsHint)
+    assert.ok(labels.examples && labels.examplesHint)
+    assert.notEqual(labels.examplesHint, labels.termsHint)
     assert.notEqual(labels.beforeModel, labels.modelFirst)
   }
+  assert.equal(new Set(languages.map(language => LABELS[language].examplesHint)).size, languages.length)
 })

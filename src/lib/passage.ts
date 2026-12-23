@@ -69,14 +69,15 @@ async function requestPolish(
     if ((data?.status !== 'polished' && data?.status !== 'unchanged') || typeof data.text !== 'string' || !data.text.trim()) {
       return { status: 'failed' }
     }
-    const termCount = Number.isSafeInteger(data.termCount) ? data.termCount : 0
+    const termCount = Number.isSafeInteger(data.termCount) && data.termCount >= 0 ? data.termCount : 0
+    const exampleCount = Number.isSafeInteger(data.exampleCount) && data.exampleCount >= 0 ? data.exampleCount : 0
     const notice = data.skippedAcronyms ? { notice: t('skippedAcronyms') } : {}
-    if (data.text === original) return { status: 'unchanged', termCount, ...notice }
+    if (data.text === original) return { status: 'unchanged', termCount, exampleCount, ...notice }
     const items = Array.isArray(data.items)
       ? data.items.filter((pair: { before?: unknown; after?: unknown }) =>
           typeof pair?.before === 'string' && typeof pair.after === 'string') : []
     const trace = data.trace && typeof data.trace === 'object' ? data.trace : undefined
-    return { status: 'polished', text: data.text, items, termCount, ...notice, ...(trace ? { trace } : {}) }
+    return { status: 'polished', text: data.text, items, termCount, exampleCount, ...notice, ...(trace ? { trace } : {}) }
   } catch {
     return { status: signal.aborted ? 'cancelled' : timeout.aborted ? 'timeout' : 'failed' }
   }

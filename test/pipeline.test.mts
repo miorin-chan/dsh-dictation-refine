@@ -31,8 +31,10 @@ test('preferences validation and consent rules support pure-local deterministic 
     assert.equal(valid({ ...localOnly, pipeline: { version: 1, nodes: [{ ...localOnlyPipeline.nodes[0], config }] } }), false)
   }
 
-  // Terms require an active LLM step; an all-disabled pipeline is rejected outside raw mode.
+  // References require an active LLM step; an all-disabled pipeline is rejected outside raw mode.
   assert.equal(valid({ ...localOnly, terms: true }), false)
+  assert.equal(valid({ ...localOnly, useExamples: true }), false)
+  assert.equal(valid({ ...defaults, useExamples: true }), false)
   assert.equal(valid({ ...defaults, mode: 'auto', pipeline: emptyActivePipeline }), false)
   assert.equal(valid({ ...defaults, mode: 'raw', pipeline: emptyActivePipeline }), true)
 
@@ -44,8 +46,14 @@ test('preferences validation and consent rules support pure-local deterministic 
   assert.equal(modelIndex(withLlm), 1)
   assert.equal(modelIndex(localOnly), -1)
   assert.equal(modelIndex({ pipeline: { version: 1, nodes: [{ ...DEFAULT_PIPELINE.nodes[0], enabled: false }, DEFAULT_PIPELINE.nodes[1]] } }), 0)
-  for (const change of [{ provider: 'p2' }, { model: 'm2' }, { terms: true }]) {
+  for (const change of [{ provider: 'p2' }, { model: 'm2' }, { terms: true }, { useExamples: true }]) {
     assert.equal(needsConsent(withLlm, { ...withLlm, ...change }), true)
+  }
+  for (const target of ['apple', 'local'] as const) {
+    const prefs = { ...withLlm, target, provider: '', useExamples: true }
+    assert.equal(valid(prefs), true)
+    assert.equal(needsConsent(defaults, prefs), false)
+    assert.equal(needsConsent(prefs, { ...withLlm, useExamples: true }), true)
   }
   assert.equal(needsConsent({ ...withLlm, mode: 'manual' }, withLlm), true)
   assert.equal(needsConsent(withLlm, { ...withLlm, mode: 'manual' }), false)
@@ -118,12 +126,18 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   assert.equal(localRes.trace.steps[0].morphismId, SPACED_ACRONYMS_ID)
   assert.equal(localRes.trace.steps[1].status, 'disabled')
   const request = { revision: 1, trigger: 'manual', sessionId: 's1', text: '打开 A P I。' }
-  const empty = ctx.on('miorin/glossary/resolve', async () => ({ acronyms: { entries: [], protectedRanges: () => [] } }))
-  assert.deepEqual(await api('polish', request), { status: 'unchanged', text: request.text, items: [], termCount: 0 })
+  const reads: object[] = []
+  const empty = ctx.on('miorin/glossary/resolve', async lookup => {
+    reads.push(lookup)
+    return { acronyms: { entries: [], protectedRanges: () => [] } }
+  })
+  const zero = { termCount: 0, exampleCount: 0 }
+  assert.deepEqual(await api('polish', request), { status: 'unchanged', text: request.text, items: [], ...zero })
+  assert.deepEqual(reads, [{ sessionId: 's1', workspaceId: undefined, acronyms: true, references: false, examples: false }])
   empty()
   const unavailable = ctx.on('miorin/glossary/resolve', async () => { throw new Error('changed') })
   assert.deepEqual(await api('polish', request), {
-    status: 'unchanged', text: request.text, items: [], termCount: 0, skippedAcronyms: true,
+    status: 'unchanged', text: request.text, items: [], ...zero, skippedAcronyms: true,
   })
   unavailable()
 
@@ -159,34 +173,91 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   assert.equal((await api('plan')).revision, 2)
   assert.equal(llmInputs.length, 1)
 
+  const searches: string[] = []
+  const sample = '打开 API。'
+  const glossary = ctx.on('miorin/glossary/resolve', async lookup => {
+    reads.push(lookup)
+    return {
+      acronyms: { entries: [{ term: 'API', source: 'base' }], protectedRanges: () => [] },
+      references: { match: () => [], vocabulary: [{ text: 'Atlas', source: 'workspace' }] },
+      examples: { pinned: ['固定例句。'], search(text) { searches.push(text); return [sample] } },
+    }
+  })
   let revision = 2
   for (const nodes of [[local, model], [model, local]]) {
     const pipeline = { version: 1, nodes }
-    const plan = await api('settings', { revision, preferences: { ...preferences, pipeline } })
+    const plan = await api('settings', { revision, preferences: { ...preferences, pipeline, useExamples: true },
+      consent: 'transcript', examplesConsent: true })
     assert.deepEqual(plan.preferences.pipeline, pipeline)
     const input = { ...request, revision: ++revision }
-    const merged = '打开 API。'
-    const expected = nodes[0] === model ? input.text : merged
+    const expected = nodes[0] === model ? input.text : sample
     const before = llmInputs.length
-    respond = async text => text
-    assert.equal((await api('polish', input)).text, merged)
+    const prior = searches.length
+    respond = async () => expected
+    const polished = await api('polish', input)
+    assert.equal(polished.text, sample)
+    assert.equal(polished.termCount, 0)
+    assert.equal(polished.exampleCount, 2)
+    respond = async () => `${sample}\n固定例句。`
+    assert.deepEqual(await api('polish', input), { status: 'failed', text: input.text, items: [], termCount: 0, exampleCount: 2 })
     respond = async () => { throw new Error('provider failed') }
-    assert.deepEqual(await api('polish', input), { status: 'failed', text: input.text, items: [], termCount: 0 })
+    assert.deepEqual(await api('polish', input), { status: 'failed', text: input.text, items: [], ...zero })
     const stop = new AbortController()
     respond = async () => { stop.abort(); return 'late' }
-    assert.deepEqual(await api('polish', input, 200, stop.signal), { status: 'cancelled', text: input.text, items: [], termCount: 0 })
+    assert.deepEqual(await api('polish', input, 200, stop.signal), { status: 'cancelled', text: input.text, items: [], ...zero })
     respond = async () => new Promise<string>(resolve => setTimeout(resolve, 550, 'late'))
-    assert.deepEqual(await api('polish', input), { status: 'timeout', text: input.text, items: [], termCount: 0 })
-    assert.deepEqual(llmInputs.slice(before), Array(4).fill(expected))
+    assert.deepEqual(await api('polish', input), { status: 'timeout', text: input.text, items: [], ...zero })
+    assert.deepEqual(searches.slice(prior), Array(5).fill(expected))
+    assert.equal(llmInputs.length, before + 5)
+    for (const message of llmInputs.slice(before)) {
+      assert.ok(message.endsWith(`\n口述原文\n${expected}`))
+      assert.deepEqual(JSON.parse(message.split('\n')[1]), { examples: ['固定例句。', sample] })
+    }
   }
 
   const modelOnly = { version: 1, nodes: [model] }
   await api('settings', { revision, preferences: { ...preferences, pipeline: modelOnly } })
-  let reads = 0
-  ctx.on('miorin/glossary/resolve', async () => { reads++; return {} })
+  reads.length = searches.length = 0
   respond = async text => text
   assert.equal((await api('polish', { ...request, revision: ++revision })).text, request.text)
-  assert.equal(reads, 0)
+  assert.deepEqual(reads, [])
+
+  // A local model can choose a shorter prefix. Only that prefix contributes
+  // to the counts and echo check, even when later candidates include examples.
+  ctx.on('miorin/dictation-refine/local-instruct-models', async () => [{ id: 'private', name: 'Private' }])
+  let prefixCount = 0
+  const calls: string[][] = []
+  ctx.on('miorin/dictation-refine/local-edit', async (_id, text, _prompt, prefixes) => {
+    calls.push([...prefixes])
+    return { text: `${text}\n${sample}`, prefixCount }
+  })
+  const providerCalls = llmInputs.length
+  for (const terms of [false, true]) {
+    const localPreferences = { ...preferences, provider: '', model: 'private', target: 'local', pipeline: modelOnly,
+      terms, useExamples: true }
+    await api('settings', { revision, preferences: localPreferences })
+    const input = { ...request, revision: ++revision }
+    const size = terms ? 3 : 2
+    for (prefixCount = 0; prefixCount <= size + 1; prefixCount++) {
+      const result = await api('polish', input)
+      const prefixes = calls.at(-1)!
+      assert.equal(prefixes.length, size)
+      assert.deepEqual(JSON.parse(prefixes[0].split('\n')[1]), { examples: ['固定例句。'] })
+      assert.deepEqual(JSON.parse(prefixes.at(-1)!.split('\n')[1]), {
+        ...(terms && { vocabulary: ['Atlas'] }), examples: ['固定例句。', sample],
+      })
+      const valid = prefixCount <= size
+      assert.equal(result.status, prefixCount < size ? 'polished' : 'failed')
+      assert.equal(result.termCount, Number(valid && terms && prefixCount >= 2))
+      assert.equal(result.exampleCount, !valid || !prefixCount ? 0 : prefixCount === size ? 2 : 1)
+      assert.deepEqual(reads.at(-1), { sessionId: 's1', workspaceId: undefined, acronyms: false, references: terms, examples: true })
+    }
+  }
+  assert.equal(calls.length, 9)
+  assert.equal(reads.length, calls.length)
+  assert.deepEqual(searches, Array(calls.length).fill(request.text))
+  assert.equal(llmInputs.length, providerCalls)
+  glossary()
 
   await mounted.dispose()
 })

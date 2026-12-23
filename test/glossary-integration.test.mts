@@ -4,11 +4,12 @@ import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import * as refine from '../index.js'
+import { createPassage } from '../lib/passage.js'
 import { DEFAULT_PIPELINE, type PipelineSpec } from '../lib/pipeline.js'
 
 // Optional sibling checkout, never a runtime or package dependency.
 const bundle = process.env.DICTATION_GLOSSARY_DIR
-test('one real glossary and refinement host share only scoped matches and selected words', {
+test('one real glossary and refinement host share only scoped matches, selected words and requested examples', {
   skip: !bundle && 'Set DICTATION_GLOSSARY_DIR to the built Draft Glossary checkout',
 }, async t => {
   const glossary = await import(pathToFileURL(resolve(bundle!, 'index.js')).href)
@@ -23,7 +24,7 @@ test('one real glossary and refinement host share only scoped matches and select
     return () => routes.delete(route.path)
   } } })
   const settings = { format: 2, revision: 1, preferences: { mode: 'manual', target: 'provider', provider: 'test',
-    model: 'editor', terms: true, timeoutMs: 3000, pipeline: DEFAULT_PIPELINE as PipelineSpec } }
+    model: 'editor', terms: true, useExamples: false, timeoutMs: 3000, pipeline: DEFAULT_PIPELINE as PipelineSpec } }
   let global
   const workspaces = new Map()
   ctx.provide('storageDomain', { async open(spec) {
@@ -44,7 +45,7 @@ test('one real glossary and refinement host share only scoped matches and select
     listProviders: () => [{ id: 'test', name: 'Test' }],
     listModels: async () => [{ provider: 'test', id: 'editor', name: 'Editor' }],
     prepareCall: async config => ({ config, async *stream(request) {
-      assert.doesNotMatch(request.system, /Atlas|Maya|XYZ|project999|绘画|vocabulary/)
+      assert.doesNotMatch(request.system, /Atlas|Maya|XYZ|project999|绘画|vocabulary|examples|固定句/)
       const text = request.messages[0].content[0].text
       sent.push(text)
       yield { type: 'text-delta', index: 0, text: echo ? text : reply }
@@ -65,16 +66,22 @@ test('one real glossary and refinement host share only scoped matches and select
     const { version } = await call(path, { action: 'list', workspaceId })
     return call(path, { action: 'save', workspaceId, rules, version, selected, excluded })
   }
-  async function edit(text: string, count: number, sessionId = 'session-a', workspaceId?: string) {
+  async function saveExamples(workspaceId: string | null, examples: object[], excludedExamples: string[] = []) {
+    const path = '/api/draft-glossary'
+    const { version } = await call(path, { action: 'list', workspaceId })
+    return call(path, { action: 'saveExamples', workspaceId, examples, version, excludedExamples })
+  }
+  async function edit(text: string, count: number, sessionId = 'session-a', workspaceId?: string, examples = 0) {
     const before = sent.length
     const result = await call('/api/dictation-refine/polish', { text, sessionId, workspaceId, trigger: 'manual', revision: 1 })
     assert.equal(sent.length, before + 1)
     assert.equal(result.termCount, count)
+    assert.equal(result.exampleCount, examples)
     assert.equal(result.status, echo ? 'failed' : 'polished')
     if (echo) assert.equal(result.text, text)
     const message = sent.at(-1)!
     assert.ok(message.endsWith(text))
-    if (!count) assert.equal(message, text)
+    if (!count && !examples) assert.equal(message, text)
     else assert.ok(Buffer.byteLength(message) - Buffer.byteLength(text) <= 512)
     return message
   }
@@ -135,7 +142,7 @@ test('one real glossary and refinement host share only scoped matches and select
     settings.preferences.pipeline = { version: 1, nodes }
     const first = sent.length
     echo = true
-    assert.deepEqual(await review(), { status: 'failed', text: phrase, items: [], termCount: 1 })
+    assert.deepEqual(await review(), { status: 'failed', text: phrase, items: [], termCount: 1, exampleCount: 0 })
     assert.equal(sent.length, first + 1)
     echo = false
     reply = `请先确认。${phrase}`
@@ -153,6 +160,64 @@ test('one real glossary and refinement host share only scoped matches and select
   const conflict = await review('b')
   assert.equal(conflict.skippedAcronyms, true)
   assert.equal(sent.at(-1), phrase)
+
+  const pin = '工作区固定句。'
+  const inherited = '全局固定句。'
+  const dynamic = '把截图发到当前会话里。'
+  const mixed = '把绘画作品发到当前绘画里。'
+  await saveExamples(null, [{ text: inherited, pinned: true }])
+  await saveExamples('a', [{ text: pin, pinned: true }, { text: dynamic }], [inherited])
+  await save('a', [{ from: '绘画', to: '会话' }, { from: 'Atlas', to: 'Atlas' }], ['Atlas'])
+  settings.preferences.pipeline = { version: 1, nodes: [DEFAULT_PIPELINE.nodes[1]] }
+  for (const terms of [false, true]) {
+    for (const useExamples of [false, true]) {
+      Object.assign(settings.preferences, { terms, useExamples })
+      const message = await edit(mixed, terms ? 2 : 0, 'session-a', 'a', useExamples ? 2 : 0)
+      if (terms || useExamples) assert.deepEqual(JSON.parse(message.split('\n')[1]), {
+        ...(terms && { matches: [['绘画', '会话']], vocabulary: ['Atlas'] }),
+        ...(useExamples && { examples: [pin, dynamic] }),
+      })
+    }
+  }
+  settings.preferences.terms = false
+  assert.deepEqual(JSON.parse((await edit(mixed, 0, 'session-b', 'b', 1)).split('\n')[1]), { examples: [inherited] })
+  await edit(mixed, 0, 'session-a', 'b')
+  await edit(mixed, 0, '', 'missing')
+
+  // The selected range alone reaches the glossary search and model. The
+  // surrounding draft would have selected the dynamic example by itself.
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { baseURI: 'https://local/' } })
+  t.after(() => Reflect.deleteProperty(globalThis, 'document'))
+  t.mock.method(globalThis, 'fetch', (url: URL, init: RequestInit) => routes.get(url.pathname).fetch(new Request(url, init)))
+  const draft = { draft: mixed + '先别提交', draftRev: 1, phase: 'plain' as const, occurrences: [] }
+  const controller = createPassage('session-a', {
+    captureInsertion() { throw new Error('not recording') },
+    insertText(text, { start, end }) {
+      draft.draft = draft.draft.slice(0, start) + text + draft.draft.slice(end)
+      draft.draftRev++
+      return true
+    },
+  }, async () => ({ ok: false }), key => key, () => 'a')
+  const ready = Promise.withResolvers<void>()
+  const unsubscribe = controller.subscribe(() => { if (controller.read().action?.kind === 'selection') ready.resolve() })
+  const before = sent.length
+  controller.sync({ ...draft }, false)
+  controller.select({ start: mixed.length, end: draft.draft.length, draftRev: draft.draftRev })
+  await ready.promise
+  unsubscribe()
+  assert.equal(sent.length, before)
+  reply = '先别提交。'
+  await controller.apply()
+  controller.sync({ ...draft }, false)
+  assert.equal(draft.draft, mixed + reply)
+  assert.equal(controller.read().action?.exampleCount, 1)
+  assert.deepEqual(JSON.parse(sent.at(-1)!.split('\n')[1]), { examples: [pin] })
+  assert.ok(sent.at(-1)!.endsWith('\n口述原文\n先别提交'))
+  controller.toggleEdit()
+  controller.sync({ ...draft }, false)
+  assert.equal(draft.draft, mixed + '先别提交')
+  assert.equal(sent.length, before + 1)
+  controller.clear()
   await mounted.dispose()
-  await edit(sample, 0)
+  await edit(mixed, 0)
 })

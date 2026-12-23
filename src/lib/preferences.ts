@@ -13,6 +13,7 @@ export interface Preferences {
   model: string
   timeoutMs: number
   terms: boolean
+  useExamples: boolean
   pipeline?: PipelineSpec
 }
 
@@ -41,7 +42,7 @@ export interface Settings extends Plan {
 }
 
 export const defaults: Preferences = {
-  mode: 'raw', target: 'provider', provider: '', model: '', timeoutMs: 3000, terms: false,
+  mode: 'raw', target: 'provider', provider: '', model: '', timeoutMs: 3000, terms: false, useExamples: false,
 }
 
 export function displayNames(prefs: Preferences, registry: MorphismRegistry, apple: string) {
@@ -67,8 +68,8 @@ export function valid(value: unknown): value is Preferences {
   if (!value || typeof value !== 'object') return false
   const keys = Object.keys(value)
   const hasPipeline = Object.hasOwn(value, 'pipeline')
-  if (keys.length !== (hasPipeline ? 7 : 6)) return false
-  const { mode, target, provider, model, terms, timeoutMs, pipeline } = value as Partial<Preferences>
+  if (keys.length !== (hasPipeline ? 8 : 7)) return false
+  const { mode, target, provider, model, terms, useExamples, timeoutMs, pipeline } = value as Partial<Preferences>
   if (hasPipeline && !isValidPipelineSpec(pipeline)) return false
   const prefs = value as Preferences
   const usesLlm = usesModel(prefs)
@@ -76,7 +77,8 @@ export function valid(value: unknown): value is Preferences {
     && (mode === 'raw' || resolvePipeline(prefs).nodes.some(node => node.enabled))
     && (target === 'apple' || (target === 'local' && !provider && (!usesLlm || !!model))
       || (target === 'provider' && (!usesLlm || !!(provider && model))))
-    && validTimeout(timeoutMs) && typeof terms === 'boolean' && (usesLlm || !terms)
+    && validTimeout(timeoutMs) && typeof terms === 'boolean' && typeof useExamples === 'boolean'
+    && (usesLlm || (!terms && !useExamples))
 }
 
 export function isPlan(value: unknown): value is Plan {
@@ -84,13 +86,26 @@ export function isPlan(value: unknown): value is Plan {
   return typeof plan?.revision === 'number' && Number.isSafeInteger(plan.revision) && plan.revision >= 0 && valid(plan.preferences)
 }
 
+// Older format-2 records and settings requests granted no permission to send examples.
+export function readPlan(value: unknown): Plan | undefined {
+  const row = value as { revision?: unknown; preferences?: unknown } | null
+  if (!row?.preferences || typeof row.preferences !== 'object') return
+  const plan = { revision: row.revision, preferences: { useExamples: false, ...row.preferences } }
+  return isPlan(plan) ? plan : undefined
+}
+
+export function sameModelTarget(a: Preferences, b: Preferences) {
+  return a.target === b.target && a.provider === b.provider && a.model === b.model
+}
+
 export function needsConsent(saved: Preferences, next: Preferences) {
-  return usesModel(next) && next.target === 'provider' && (!usesModel(saved) || saved.target !== 'provider'
-    || next.provider !== saved.provider || next.model !== saved.model || (next.mode === 'auto' && saved.mode !== 'auto')
-    || (next.terms && !saved.terms))
+  return usesModel(next) && next.target === 'provider' && (!usesModel(saved) || !sameModelTarget(saved, next)
+    || (next.mode === 'auto' && saved.mode !== 'auto')
+    || (next.terms && !saved.terms) || (next.useExamples && !saved.useExamples))
 }
 
 export function readChoice(value: unknown): Plan {
-  if (!isPlan(value) || !('format' in value) || value.format !== 2) throw new TypeError('Invalid dictation settings')
-  return { preferences: value.preferences, revision: value.revision }
+  const plan = readPlan(value)
+  if (!plan || (value as { format?: unknown }).format !== 2) throw new TypeError('Invalid dictation settings')
+  return plan
 }

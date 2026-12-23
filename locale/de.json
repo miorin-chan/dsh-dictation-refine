@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Diktat überarbeiten",
-    "description": "Fügen Sie Abkürzungen lokal zusammen oder überarbeiten Sie Diktate und markierten Text mit einem Modell und nehmen Sie Änderungen einzeln zurück. Bei einem DSH-Modell erhält der Anbieter den Abschnitt oder die Auswahl, was Kosten verursachen kann."
+    "description": "Fügen Sie Abkürzungen lokal zusammen oder überarbeiten Sie Diktate und markierten Text mit einem Modell und nehmen Sie Änderungen einzeln zurück. Bei einem DSH-Modell erhält der Anbieter den Text sowie freigegebene Begriffe und Beispielsätze, wofür Kosten anfallen können."
   }
 }

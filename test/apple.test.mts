@@ -6,7 +6,10 @@ import os from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { test, type TestContext } from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import * as plugin from '../index.js'
 import { createAppleBridge } from '../lib/apple.js'
+import { defaults } from '../lib/preferences.js'
 
 const signal = new AbortController().signal
 const text = '合成测试：我想，我想看看 "Qwen" 的识别结果。\n\\$(echo test)'
@@ -175,6 +178,54 @@ test('compiles once into cache, coalesces concurrent builds, reuses persistent w
   assert.deepEqual(await secondBridge.probe(signal), { available: true })
   assert.equal(selects, 1)
   assert.equal(compiles, 1)
+})
+
+test('Apple helper receives strings only and a reduced mixed prefix reports its own counts', async t => {
+  mockMac(t)
+  const dataRoot = tempCache(t)
+  t.mock.method(childProcess, 'execFile', (file, args, _options, cb) => {
+    if (file === '/usr/bin/swiftc') writeFileSync(args[args.indexOf('-o') + 1], '', { mode: 0o755 })
+    cb(null, '')
+  })
+  const requests: Record<string, unknown>[] = []
+  t.mock.method(childProcess, 'spawn', () => fakeWorker((req, stdout) => {
+    requests.push(req)
+    stdout.write(JSON.stringify({ id: req.id, ok: true, text: '修改后。', prefixCount: 2 }) + '\n')
+  }))
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const preferences = { ...defaults, mode: 'manual', target: 'apple', terms: true, useExamples: true }
+  ctx.provide('storageDomain', { async open() {
+    return { table: () => ({ get: () => ({ format: 2, revision: 1, preferences }) }), close() {} }
+  } })
+  const routes = new Map()
+  ctx.provide('connection', { fetch: { register(route) {
+    routes.set(route.path, route)
+    return () => routes.delete(route.path)
+  } } })
+  ctx.on('miorin/glossary/resolve', async () => ({
+    acronyms: { entries: [], protectedRanges: () => [] },
+    references: { match: () => [{ from: '绘画', to: '会话', source: 'workspace' }], vocabulary: [] },
+    examples: { pinned: ['固定句。'], search: () => ['动态句。'] },
+  }))
+  await ctx.plugin(plugin, { dataRoot })
+  const path = '/api/dictation-refine/polish'
+  const response = await routes.get(path).fetch(new Request(`http://localhost${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision: 1, sessionId: 's', trigger: 'manual', text: '打开绘画。' }),
+  }))
+  const result = await response.json()
+  assert.equal(result.status, 'polished')
+  assert.equal(result.termCount, 1)
+  assert.equal(result.exampleCount, 1)
+  assert.equal(requests.length, 1)
+  const [request] = requests
+  assert.equal(request.text, '打开绘画。')
+  assert.doesNotMatch(String(request.instructions), /固定句|动态句|examples/)
+  const matches = [['绘画', '会话']]
+  assert.deepEqual((request.prefixes as string[]).map(prefix => JSON.parse(prefix.split('\n')[1])), [
+    { matches }, { matches, examples: ['固定句。'] }, { matches, examples: ['固定句。', '动态句。'] },
+  ])
 })
 
 test('caches deviceNotEligible permanently while refreshing transient reasons on fresh probe', async t => {

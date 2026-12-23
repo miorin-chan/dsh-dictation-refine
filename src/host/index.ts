@@ -4,9 +4,9 @@ import type { DomainTableSpec } from '@deepseek-ai/dsh-storage-domain'
 import { isAbsolute, join } from 'node:path'
 import { createAppleBridge, isMacHost } from '../lib/apple.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
-import { defaults, needsConsent, readChoice, valid, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
+import { defaults, needsConsent, readChoice, readPlan, type Choice, type Settings } from '../lib/preferences.js'
 import { buildInstructions, polish } from '../lib/polish.js'
-import { echoedReferences, lookupGlossary, referencePrefixes } from '../lib/references.js'
+import { echoedReferences, lookupGlossary, noReferences, referencePrefixes } from '../lib/references.js'
 import { advisory, summarize } from '../lib/advisory.js'
 import {
   SPACED_ACRONYMS_ID,
@@ -62,7 +62,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     if (value === undefined) return { revision: 0, preferences: defaults }
     const saved = readChoice(value)
     if (!macHost && usesModel(saved.preferences) && saved.preferences.target === 'apple') {
-      saved.preferences = { ...saved.preferences, mode: 'raw', target: 'provider', terms: false }
+      saved.preferences = { ...saved.preferences, mode: 'raw', target: 'provider', terms: false, useExamples: false }
     }
     return saved
   }
@@ -73,22 +73,24 @@ export async function apply(ctx: Context, config: Config = {}) {
   async function settings(request: Request): Promise<Settings> {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)])
     const body = request.method === 'POST' ? await request.json().catch(() => null) : undefined
-    if (body !== undefined && (!valid(body?.preferences) || !Number.isSafeInteger(body.revision))) throw new Invalid()
+    const update = readPlan(body)
+    if (body !== undefined && !update) throw new Invalid()
     const status = macHost
       ? await apple.probe(signal, { fresh: !body }).catch(() => ({ available: false, reason: 'unavailable' as const }))
       : { available: false }
     const localModels = await ctx.serial('miorin/dictation-refine/local-instruct-models').catch(() => undefined) ?? []
-    if (body) {
-      const next: Preferences = body.preferences
+    if (update) {
+      const next = update.preferences
       const { preferences: prev, revision } = plan()
       const nextLlm = usesModel(next)
       const prevLlm = usesModel(prev)
-      if (changing || revision !== body.revision) throw new Conflict()
+      if (changing || revision !== update.revision) throw new Conflict()
       if (nextLlm && next.target === 'local' && !localModels.some(item => item.id === next.model)) throw new Invalid()
       if (nextLlm && next.target === 'apple' && !status.available && (!prevLlm || prev.target !== 'apple'
         || next.mode === 'auto' && prev.mode !== 'auto')) throw new Invalid()
       if (needsConsent(prev, next)) {
-        if (body.consent !== 'transcript' || next.terms && body.termsConsent !== true) throw new Invalid()
+        if (body.consent !== 'transcript' || (next.terms && body.termsConsent !== true)
+          || (next.useExamples && body.examplesConsent !== true)) throw new Invalid()
         const models = await listModels(ctx, next.provider, signal)
         if (!models.some(item => item.id === next.model)) throw new Invalid()
       }
@@ -121,21 +123,23 @@ export async function apply(ctx: Context, config: Config = {}) {
     const signal = AbortSignal.any([lifetime.signal, request.signal])
     const spec = executionPlan(prefs)
     const merge = spec.nodes.some(node => node.enabled && node.morphismId === SPACED_ACRONYMS_ID)
-    const withReferences = prefs.terms && body.sessionId !== undefined
-    const { acronyms, references } = await lookupGlossary(ctx, {
+    const scopedModel = body.sessionId !== undefined && usesModel(prefs)
+    const withReferences = scopedModel && prefs.terms
+    const withExamples = scopedModel && prefs.useExamples
+    const { acronyms, references, examples } = await lookupGlossary(ctx, {
       sessionId: body.sessionId ?? '', workspaceId: body.workspaceId,
-      acronyms: merge, references: withReferences,
+      acronyms: merge, references: withReferences, examples: withExamples,
     }, signal)
     const notice = merge && !acronyms ? { skippedAcronyms: true } : {}
-    if (signal.aborted) return { status: 'cancelled', text: body.text, items: [], termCount: 0 }
+    if (signal.aborted) return { status: 'cancelled', text: body.text, items: [], ...noReferences }
 
-    let termCount = 0
+    let included = noReferences
     let llmStatus: 'polished' | 'unchanged' | 'timeout' | 'failed' | 'cancelled' | undefined
     const items: { before: string; after: string }[] = []
 
     const registry = createDictationRegistry(async (stepText) => {
       const stepResult = await polish(stepText, prefs, async (text, stop) => {
-        const prefixes = withReferences && references ? referencePrefixes(text, references) : []
+        const { prefixes, counts } = referencePrefixes(text, withReferences ? references : undefined, withExamples ? examples : undefined)
         stop.throwIfAborted()
         const prompt = buildInstructions(text)
         const output = prefs.target === 'apple'
@@ -148,7 +152,7 @@ export async function apply(ctx: Context, config: Config = {}) {
           || output.prefixCount < 0 || output.prefixCount > prefixes.length) {
           throw new Error('Invalid dictation response')
         }
-        termCount = output.prefixCount
+        included = counts[output.prefixCount]
         if (output.prefixCount && echoedReferences(output.text, text, prefixes[output.prefixCount - 1])) {
           throw new Error('Repeated dictation references')
         }
@@ -172,15 +176,15 @@ export async function apply(ctx: Context, config: Config = {}) {
     })
 
     if (signal.aborted || llmStatus === 'cancelled') {
-      return { status: 'cancelled', text: body.text, items: [], termCount: 0 }
+      return { status: 'cancelled', text: body.text, items: [], ...noReferences }
     }
     if (trace.aborted || llmStatus === 'timeout' || llmStatus === 'failed') {
-      return { status: llmStatus === 'timeout' ? 'timeout' : 'failed', text: body.text, items: [], termCount }
+      return { status: llmStatus === 'timeout' ? 'timeout' : 'failed', text: body.text, items: [], ...included }
     }
     if (trace.output === body.text) {
-      return { status: 'unchanged', text: body.text, items: [], termCount, ...notice }
+      return { status: 'unchanged', text: body.text, items: [], ...included, ...notice }
     }
-    return { status: 'polished', text: trace.output, items, termCount, trace, ...notice }
+    return { status: 'polished', text: trace.output, items, ...included, trace, ...notice }
   }
 
   for (const page of ['plan', 'settings', 'models', 'polish'] as const) {

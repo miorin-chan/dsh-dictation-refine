@@ -103,9 +103,9 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 | 路由 | 输入与行为 |
 | --- | --- |
 | `GET /plan` | 返回 `{ revision, preferences }`。读取本地偏好，不探测模型。 |
-| `GET /settings` | 额外返回 `macHost`、`appleAvailable`、可选的 `appleReason`、`providers`、`localModels` 和可选的 `renewConsent`。 |
+| `GET /settings` | 额外返回 `macHost`、`appleAvailable`、可选的 `appleReason`、`providers` 和 `localModels`。 |
 | `GET /models?provider=…` | 列出指定服务商的模型。查询可能联网。 |
-| `POST /settings` | 传 `revision` 和完整 `preferences`。新增 DSH 外发、更换服务商或模型、改为自动、启用术语时确认 `consent: 'transcript'`，此时若带词条还需 `termsConsent: true`。 |
+| `POST /settings` | 传 `revision` 和完整 `preferences`。新增 DSH 外发、更换服务商或模型、改为自动、开启任一参考时确认 `consent: 'transcript'`，按启用项另传 `termsConsent: true`、`examplesConsent: true`。 |
 | `POST /polish` | 传 `{ revision, text, trigger, sessionId?, workspaceId? }`，其中 `trigger` 为 `manual` 或 `auto`。只使用宿主已保存的目标。 |
 
 设置页仅在已加载、无未保存改动且无保存或超时编辑进行时，随窗口聚焦、
@@ -113,9 +113,9 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 以便自动发现新下载的本地指令模型并同步多标签页修改；重载失败不覆盖当前界面状态。
 
 `preferences` 有 `mode`（`raw`、`manual`、`auto`）、`target`（`apple`、`provider`、`local`）、`provider`、
-`model`、`timeoutMs`、`terms` 与可选的 `pipeline`（`@miorin/text-morphisms` `PipelineSpec` v1，
+`model`、`timeoutMs`、`terms`、`useExamples` 与可选的 `pipeline`（`@miorin/text-morphisms` `PipelineSpec` v1，
 缺省等价于 `[spaced-acronyms（开）→ llm-polish（开）]`）。
-仅启用本地确定性步骤（关闭 `llm-polish`）时不要求模型选择或外发同意，且不得启用 `terms`。
+仅启用本地确定性步骤（关闭 `llm-polish`）时不要求模型选择或外发同意，`terms` 和 `useExamples` 均须关闭。
 更改设置使旧计划失效，取消尚未完成的请求。过期版本、原文模式或手动模式中的自动请求返回 409。
 非法输入返回 400，错误媒体类型返回 415。
 调用方不得自动改用新计划重发原文。
@@ -133,11 +133,12 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 无监听者时列表为空，已选模型调用失败保留原文。
 编辑器无需接触管理接口或权重文件。
 
-润色返回 `{ status, text, items, termCount, trace?, skippedAcronyms? }`。
+润色返回 `{ status, text, items, termCount, exampleCount, trace?, skippedAcronyms? }`。
 `polished` 表示有变化（附带有序执行轨迹 `trace: PipelineTrace`，供共享原位对照支持步骤来源、
 span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`、`timeout`、`cancelled` 返回原文。
 `items` 展示至多三条去重后的 `{ before, after }`。
-`termCount` 只计随附词条。`advisory` 分别保留发生变化的输入与输出词元坐标。
+`termCount` 和 `exampleCount` 分别统计所选前缀中的术语和例句。
+`advisory` 分别保留发生变化的输入与输出词元坐标。
 `attachAdvisoriesToPatches` 按补丁累加长度差定位输出区间，以两侧对应的 UTF-16 半开区间挂接提示。
 插入看输出，删除看输入。摘要去重和数量限制不影响各处提示。
 听写和选区通过 `stepTitle` 解析步骤来源。
@@ -157,16 +158,18 @@ span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`�
 模型成功但没有改动时继续执行下游步骤。
 
 启用缩写或参考时，Host 调用一次 `ctx.serial('miorin/glossary/resolve', request, signal)`。
-请求带 `sessionId`、可选 `workspaceId` 和两个视图开关 `acronyms`、`references`。
+请求带 `sessionId`、可选 `workspaceId` 和三个视图开关 `acronyms`、`references`、`examples`。
 查询等待上限为 150 毫秒。缩写步骤按本步输入查询保护范围，模型步骤按本步正文提取已授权的参考。
 两个步骤使用同一份生效规则。没有提供方时使用公共目录，空目录保留为空。
 查询失败或超时时跳过缩写，客户端将 `skippedAcronyms` 转为本地化提示。
 `sessionId` 为空串时按已登记的工作区解析，未指定工作区时仅取全局个人写法。
-会话与指定工作区不符、工作区未知时不附带词条。缺席或不可用时按无词条处理。
+会话与指定工作区不符、工作区未知或提供方缺席、不可用时不附带术语和例句。
 润色插件不打开 `qwen3_glossary`，也不注册词库管理工具。
 
-按工作区命中、全局命中、工作区随附词、全局随附词的顺序，把去重后的候选编码为用户消息前缀。
-`matches` 是原文与候选写法的词对，`vocabulary` 是可能没有出现在本段的标准名。
+按命中规则、固定例句、随附词、动态例句的顺序，把去重后的候选编码为用户消息前缀。
+`matches` 是原文与候选写法的词对，`vocabulary` 是标准名，`examples` 只含句子字符串。
+术语和固定句按工作区优先，动态句按相关性排序。
+Host 按 `prefixCount` 取回对应的两项计数，零表示无参考。
 实际发送一个前缀或不加前缀。说明、分隔符与数据合计最多 512 个 UTF-8 字节，单条放不下时跳过。
 系统指令不含词条。
 
@@ -176,7 +179,8 @@ DSH 使用预备调用公布的窗口，无元数据时以 4096 为估算基准�
 估算不能保证服务商接收请求，始终只尝试一次生成。
 
 继续使用配置档存储域 `dictation_refine` 版本 1 的 `choices` 表、`automatic` 键。
-术语参考默认关闭。主动保存后写入 `format: 2` 和递增的修订号。
+术语和例句参考默认关闭，未含 `useExamples` 的配置按关闭例句处理。
+主动保存后写入 `format: 2` 和递增的修订号。
 旧实现与实验记录可从本仓库 `27e3cd0` 的同名文档回看。
 
 ## 逐处切换与选区润色验证 · 2026-12-21

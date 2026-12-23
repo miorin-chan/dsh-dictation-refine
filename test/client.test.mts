@@ -3,7 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
-import { defaults } from '../lib/preferences.js'
+import { defaults, type Preferences } from '../lib/preferences.js'
+import { DEFAULT_PIPELINE } from '../lib/pipeline.js'
 import type { forEditor } from '../lib/passage.js'
 const primitives = '@deepseek-ai/dsh-client-ui-primitives'
 const require = createRequire(import.meta.url)
@@ -237,6 +238,63 @@ async function settle(...panels: { flush(): void }[]) {
     for (const panel of panels) panel.flush()
   }
 }
+
+test('examples are opt-in, disclosed on confirmation and cleared when the model is disabled', async t => {
+  const initial: Preferences = { ...defaults, mode: 'manual', provider: 'test', model: 'm1', terms: true }
+  const writes: { preferences: Preferences; consent?: string; examplesConsent?: boolean; termsConsent?: boolean }[] = []
+  t.mock.method(browser, 'fetch', async (url: URL, init?: RequestInit) => {
+    if (url.pathname.endsWith('/models')) return Response.json({ models: [{ id: 'm1', name: 'M1' }] })
+    if (init?.method === 'POST') writes.push(JSON.parse(String(init.body)))
+    return Response.json({
+      revision: writes.length, preferences: writes.at(-1)?.preferences ?? initial, macHost: false, appleAvailable: false,
+      providers: [{ id: 'test', name: 'Test' }], localModels: [],
+    })
+  })
+  const panel = mountSettingsPanel()
+  t.after(() => panel.unmount())
+  await settle(panel)
+  const control = (label: string) => findNodes(panel.tree(), n => n.type === 'Switch' && n.props.label === label)[0]
+  const confirmation = () => findNodes(panel.tree(), n => n.type === 'Checkbox')[0]
+  const pipeline = () => findNodes(panel.tree(), n => !!n.props.spec)[0]
+  const change = async (node: VNode, value: unknown) => {
+    ;(node.props.onChange as (value: unknown) => void)(value)
+    await settle(panel)
+  }
+  assert.equal(control('examples').props.checked, false)
+  assert.equal(control('examples').props.describedBy, ':r0:-examples')
+  await change(control('examples'), true)
+  assert.equal(writes.length, 0)
+  assert.equal(confirmation().props.label, 'manualConsent beforeModel termsHint examplesHint')
+  const cancel = findNodes(panel.tree(), n => n.type === 'Button' && n.props.children === 'cancel')[0]
+  ;(cancel.props.onClick as () => void)()
+  await settle(panel)
+  assert.equal(control('examples').props.checked, false)
+  assert.equal(control('terms').props.checked, true)
+  assert.equal(writes.length, 0)
+
+  const row = findNodes(panel.tree(), n => n.props.description === 'examplesHint')[0]
+  ;(row.props.onTitleClick as () => void)()
+  await settle(panel)
+  await change(control('terms'), false)
+  assert.equal(confirmation().props.label, 'manualConsent beforeModel examplesHint')
+  await change(confirmation(), true)
+  assert.deepEqual(writes, [{ revision: 0, preferences: { ...initial, useExamples: true, terms: false },
+    consent: 'transcript', examplesConsent: true, termsConsent: false }])
+  const mode = findNodes(panel.tree(), n => n.type === 'SegmentedControl' && n.props.id === ':r0:')[0]
+  await change(mode, 'auto')
+  assert.equal(confirmation().props.label, 'consent beforeModel examplesHint')
+  await change(confirmation(), true)
+  assert.equal(writes[1].examplesConsent, true)
+  const [acronyms, model] = DEFAULT_PIPELINE.nodes
+  await change(pipeline(), { version: 1, nodes: [acronyms, { ...model, enabled: false }] })
+  assert.equal(control('examples'), undefined)
+  assert.equal(writes[2].preferences.useExamples, false)
+  assert.equal(writes[2].consent, undefined)
+  await change(pipeline(), DEFAULT_PIPELINE)
+  assert.equal(control('examples').props.checked, false)
+  assert.equal(confirmation().props.label, 'consent beforeModel')
+  assert.equal(writes.length, 3)
+})
 
 test('settings auto-refreshes local models on focus/visibility/broadcast only when clean and cleans up on unmount', async t => {
   const basePrefs = { ...defaults, mode: 'manual' as const, target: 'provider' as const, provider: 'test', model: 'm1' }

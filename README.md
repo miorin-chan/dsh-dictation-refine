@@ -28,7 +28,8 @@ Press the check button, `Esc` or simply keep typing to finish.
 `Enter` sends the text you see.
 
 Afterwards, and after every automatic refinement, a compare button stays beside the microphone.
-Its tooltip names the model and the term count. None of this contacts the model again.
+Its tooltip names the model and shows separate counts for terms and examples sent.
+Reviewing edits makes no new requests.
 An orange dot asks you to check changes such as “do not commit” becoming “commit”.
 Hints also cover numbers and dates. They can miss changes or flag harmless ones.
 Review important details before sending.
@@ -36,7 +37,7 @@ Review important details before sending.
 ### Refine selected text
 
 In manual or automatic mode, select text in the message box and press the refine button beside the microphone.
-Only the selection is sent, and only when you press the button.
+Only the selection supplies draft text for refinement and reference lookup, and only when you press the button.
 Typed and pasted text works too.
 The button stays hidden in Original mode and for selections that contain reference chips or follow a block quote.
 
@@ -68,9 +69,13 @@ It respects phrases in your workspace glossary and uses the public list when Dra
   Selected words may accompany every dictation, even when unmentioned.
   Check names before sending. The full transcript takes priority when space is tight.
   Refinement also works without Draft Glossary.
+- **Use examples** is off by default. Manage sentences in **Draft glossary** under **Examples**.
+  Each request may include up to two pinned sentences and three chosen locally for the current passage or selection.
+  The model receives complete sentences, including any you add later.
+  Turning off the model step clears this setting.
 
 Settings apply across the current profile. Changing the destination, switching to automatic sending
-or enabling personal terms requires a new confirmation for a DSH provider.
+or enabling either reference option requires a new confirmation for a DSH provider.
 The plugin stores no transcript history.
 
 ## If the button disappears
@@ -86,7 +91,7 @@ If settings report a disconnected recorder, check native voice input and competi
 ## Build from source
 
 Use Node.js 22.18 or newer and pnpm.
-Build the sibling `packages/draft-match` and `packages/dsh-voice-dictation` libraries first.
+Build `packages/cs-ai-acronyms`, `packages/text-morphisms` and `packages/dsh-voice-dictation` first.
 Run these commands in the plugin checkout, then link the directory in a disposable profile.
 
 ```sh

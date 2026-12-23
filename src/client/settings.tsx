@@ -10,7 +10,10 @@ import {
   resolvePipeline,
 } from '../lib/pipeline.js'
 import { pipelineMessages } from './pipeline-messages.js'
-import { defaults, displayNames, isAppleReason, isPlan, needsConsent, valid, validTimeout, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
+import {
+  defaults, displayNames, isAppleReason, isPlan, needsConsent, sameModelTarget, valid, validTimeout,
+  type Choice, type Preferences, type Settings,
+} from '../lib/preferences.js'
 
 const APPLE_REASON_KEY = {
   unsupportedOS: 'appleUnsupportedOS',
@@ -25,6 +28,11 @@ function appleHintKey(saved: Settings) {
   if (saved.appleAvailable) return 'appleHint'
   return saved.appleReason ? APPLE_REASON_KEY[saved.appleReason] : 'needsApple'
 }
+
+const referenceOptions = [
+  { field: 'terms', label: 'terms', hint: 'termsHint' },
+  { field: 'useExamples', label: 'examples', hint: 'examplesHint' },
+] as const
 
 type Catalog = { provider: string; models: Choice[] }
 function choices(data: unknown): data is Choice[] {
@@ -233,19 +241,24 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
     const name = origUsesLlm && original.target === 'local' ? saved.localModels.find(m => m.id === original.model)?.name : undefined
     const pipelineRegistry = createDictationRegistry(undefined, t)
     const active = original.mode === 'raw' ? t('raw')
-      : `${t(original.mode)} · ${name ?? displayNames(original, pipelineRegistry, t('apple')).model}${original.terms ? ` · ${t('terms')}` : ''}`
+      : [t(original.mode), name ?? displayNames(original, pipelineRegistry, t('apple')).model,
+        ...referenceOptions.filter(({ field }) => original[field]).map(({ label }) => t(label))].join(' · ')
     const order = t(modelIndex(draft) > 0 ? 'beforeModel' : 'modelFirst')
-    function edit(patch: Partial<Preferences>, confirm = false) {
+    const edit = (patch: Partial<Preferences>, confirm = false) => {
       if (locked) return
       sync.current.clean = false
       cancelSync()
-      const next = { ...draft!, ...patch }
+      const next = { ...draft, ...patch }
+      if (!usesModel(next) || !sameModelTarget(draft, next)) {
+        next.terms = false
+        next.useExamples = false
+      }
       setChanges(next)
       setState('saved')
       if (!valid(next) || (needsConsent(original, next) && !confirm)) return
       setSaving(true)
-      void settings(AbortSignal.timeout(12000), { preferences: next, revision: saved!.revision,
-        ...(confirm && { consent: 'transcript', termsConsent: next.terms }) }).then(value => {
+      void settings(AbortSignal.timeout(12000), { preferences: next, revision: saved.revision,
+        ...(confirm && { consent: 'transcript', termsConsent: next.terms, examplesConsent: next.useExamples }) }).then(value => {
         setSaved(value)
         try { sync.current.channel?.postMessage('reload') } catch { /* ignore */ }
       }, error => {
@@ -260,10 +273,10 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
           description={t(draft.mode === 'auto' ? 'detail' : draft.mode === 'manual' ? 'manualDetail' : 'rawHint')}
           control={<SegmentedControl id={id} className="dr-mode" label={t('title')} disabled={locked} value={draft.mode}
             options={(['raw', 'manual', 'auto'] as const).map(value => ({ value, label: t(value) }))}
-            onChange={mode => edit(mode === 'raw' ? { ...original, mode, terms: false }
+            onChange={mode => edit(mode === 'raw' ? { ...original, mode }
               : localMissing && draft.mode === 'raw' ? { mode, model: '' }
               : draft.target === 'apple' && !saved.appleAvailable && draft.mode === 'raw'
-                ? { mode, target: 'provider', terms: false } : { mode })} />} />
+                ? { mode, target: 'provider' } : { mode })} />} />
         {draft.mode !== 'raw' && <>
           <KnobRow title={t('pipeline')} description={t('pipelineHint')} wrap="wide"
             feedback={!hasPass ? { tone: 'alert', text: t('noActivePass') }
@@ -275,7 +288,7 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
                   registry={pipelineRegistry}
                   readOnly={locked}
                   messages={pipelineMessages(language)}
-                  onChange={pipeline => edit({ pipeline, ...(modelIndex({ pipeline }) < 0 && { terms: false }) })}
+                  onChange={pipeline => edit({ pipeline })}
                 />
               </MorphismsPrimitivesProvider>
             </div>} />
@@ -285,31 +298,35 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
             control={<SegmentedControl<Preferences['target']> id={`${id}-target`} className="dr-mode" label={t('model')} disabled={locked} value={draft.target}
               options={[...(saved.macHost ? [{ value: 'apple' as const, label: t('apple'), disabled: !saved.appleAvailable && draft.target !== 'apple' }] : []),
                 ...(local || saved.localModels.length ? [{ value: 'local' as const, label: t('local') }] : []),
-                { value: 'provider', label: t('provider') }]} onChange={target => edit({ target, terms: false,
+                { value: 'provider', label: t('provider') }]} onChange={target => edit({ target,
                   ...((local || target === 'local') && { provider: '', model: '' }) })} />} />}
           {local && <KnobRow title={t('local')} wrap="wide"
             feedback={localMissing || !saved.localModels.length ? { tone: 'alert', text: t('missingModel') } : undefined}
             control={<Select label={t('local')} value={draft.model} items={saved.localModels} placeholder={t('choose')}
-              disabled={locked} onChange={model => edit({ model, terms: false,
+              disabled={locked} onChange={model => edit({ model,
                 timeoutMs: original.target !== 'local' && draft.timeoutMs === defaults.timeoutMs ? 15000 : draft.timeoutMs })} />} />}
           {usingDSH && <>
             <KnobRow title={t('service')} description={`${t('privacy')} ${order}`} wrap="wide"
               control={<Select label={t('service')} value={draft.provider} placeholder={t('choose')} items={saved.providers}
-                disabled={locked} onChange={provider => edit({ provider, model: '', terms: false })} />} />
+                disabled={locked} onChange={provider => edit({ provider, model: '' })} />} />
             <KnobRow title={t('model')} wrap="wide" feedback={issue ? { tone: issue === 'modelsLoading' ? 'status' : 'alert', text: t(issue) } : undefined}
               control={<><Select label={t('model')} value={draft.model} placeholder={t('choose')} items={catalog?.models ?? []}
-                disabled={locked || !catalog} onChange={model => edit({ model, terms: false })} />
+                disabled={locked || !catalog} onChange={model => edit({ model })} />
                 {(failed || catalog?.models.length === 0) && <Button size="sm" variant="outline" disabled={locked} onClick={retry}>{t('retry')}</Button>}</>} />
           </>}
-          <KnobRow title={t('terms')} description={t('termsHint')} descriptionId={`${id}-terms`}
-            control={<Switch label={t('terms')} describedBy={`${id}-terms`} checked={draft.terms} disabled={locked}
-              onChange={terms => edit({ terms })} />} />
+          {referenceOptions.map(({ field, label, hint }) => (
+            <KnobRow key={field} title={t(label)} description={t(hint)} descriptionId={`${id}-${label}`}
+              onTitleClick={locked ? undefined : () => edit({ [field]: !draft[field] })}
+              control={<Switch label={t(label)} describedBy={`${id}-${label}`} checked={draft[field]} disabled={locked}
+                onChange={checked => edit({ [field]: checked })} />} />
+          ))}
           <KnobRow title={t('timeout')} titleFor={`${id}-time`} description={t('range')} descriptionId={`${id}-range`} wrap="wide"
             control={<span className={KNOBS_INPUT_GROUP_CLASS}><Timeout value={draft.timeoutMs} id={id} locked={locked}
               onDirty={onTimeoutDirty} onChange={timeoutMs => edit({ timeoutMs })} /></span>} />
           {pending && (validModel ? <Checkbox className="dr-consent" disabled={locked} checked={saving} onChange={() => edit({}, true)}
-            label={t(draft.mode === 'auto' ? 'consent' : 'manualConsent', { provider: draft.provider, model: draft.model })
-              + ` ${order}` + (draft.terms ? ` ${t('termsHint')}` : '')} /> : <p role="status">{t('pending')}</p>)}
+            label={[t(draft.mode === 'auto' ? 'consent' : 'manualConsent', { provider: draft.provider, model: draft.model }),
+              order, ...referenceOptions.filter(({ field }) => draft[field]).map(({ hint }) => t(hint))].join(' ')} />
+            : <p role="status">{t('pending')}</p>)}
           </>}
         </>}
         {state === 'conflict' && refresh}

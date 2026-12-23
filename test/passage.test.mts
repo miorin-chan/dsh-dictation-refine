@@ -13,7 +13,7 @@ const signal = new AbortController().signal
 
 function recorder(t: TestContext, mode: 'manual' | 'auto' | 'raw', workspaceId?: string) {
   const requests: object[] = []
-  const plan = { revision: 9, preferences: { ...defaults, target: 'apple', mode } }
+  const plan = { revision: 9, preferences: { ...defaults, target: 'apple', mode, useExamples: mode !== 'raw' } }
   const native = { ok: true as const, value: { text: original, audioSeconds: 3, inferenceSeconds: 0.1 } }
   const token = {}
   const state: { draft: string; draftRev: number; occurrences: NativeDraft['occurrences']; phase: NativeDraft['phase'] } = {
@@ -31,7 +31,7 @@ function recorder(t: TestContext, mode: 'manual' | 'auto' | 'raw', workspaceId?:
   type Insert = typeof editor.insertText
   const calls: { insert: Insert; respond(signal: AbortSignal): Promise<Response> } = {
     insert: editor.insertText,
-    respond: async () => Response.json({ status: 'polished', text: refined, items: [item], termCount: 1 }),
+    respond: async () => Response.json({ status: 'polished', text: refined, items: [item], termCount: 1, exampleCount: 2 }),
   }
   const actions = { ...editor, insertText: ((text, span) => calls.insert(text, span)) as Insert }
   const controller = createPassage('session', actions, async request => {
@@ -106,6 +106,7 @@ test('manual starts verbatim, follows surrounding edits and toggles both version
   assert.equal(f.state.draft, `📌 开头。${refined}末尾。`)
   assert.deepEqual(f.controller.read().action?.items, [item])
   assert.equal(f.controller.read().action?.termCount, 1)
+  assert.equal(f.controller.read().action?.exampleCount, 2)
   f.edit('补充。' + f.state.draft)
   f.toggle()
   assert.equal(f.state.draft, `补充。📌 开头。${original}末尾。`)
@@ -327,7 +328,7 @@ test('another editor receives structured outcomes, terms metadata and stops when
   assert.equal(provider.termsEnabled, false)
   assert.deepEqual(
     await provider.refine(original, signal, 'manual'),
-    { status: 'polished', text: refined, items: [item], termCount: 1 },
+    { status: 'polished', text: refined, items: [item], termCount: 1, exampleCount: 2 },
   )
   session.abort()
   assert.deepEqual(await provider.refine(original, signal, 'manual'), { status: 'cancelled' })
@@ -340,9 +341,9 @@ test('a skipped local step is visible even when the draft did not change', async
   assert.equal(provider!.stepTitle?.('spaced-acronyms'), 'acronyms')
   assert.equal(provider!.stepTitle?.('llm-polish'), provider!.model)
   assert.equal(provider!.stepTitle?.('other'), 'other')
-  f.calls.respond = async () => Response.json({ status: 'unchanged', text: original, skippedAcronyms: true })
+  f.calls.respond = async () => Response.json({ status: 'unchanged', text: original, skippedAcronyms: true, exampleCount: 1 })
   assert.deepEqual(await provider!.refine(original, signal, 'manual'), {
-    status: 'unchanged', termCount: 0, notice: 'skippedAcronyms',
+    status: 'unchanged', termCount: 0, exampleCount: 1, notice: 'skippedAcronyms',
   })
 })
 
@@ -450,8 +451,10 @@ test('native auto consecutive dictations stitch diffs incrementally and preserve
   const controller = createPassage('session', actions, async () => replies.shift()!, () => 'Apple', () => 'ws-1')
   f.calls.respond = async () => {
     const text = (f.requests.at(-1) as { text: string }).text
-    if (text === '嗯第一段') return Response.json({ status: 'polished', text: '第一段', items: [{ before: '嗯', after: '' }], termCount: 1 })
-    return Response.json({ status: 'polished', text: '先发', items: [{ before: '别', after: '' }], termCount: 2 })
+    if (text === '嗯第一段') return Response.json({
+      status: 'polished', text: '第一段', items: [{ before: '嗯', after: '' }], termCount: 1, exampleCount: 3,
+    })
+    return Response.json({ status: 'polished', text: '先发', items: [{ before: '别', after: '' }], termCount: 2, exampleCount: 1 })
   }
   controller.sync({ ...f.state }, false)
   // Segment 1 succeeds and user restores its edit.
@@ -488,9 +491,11 @@ test('native auto consecutive dictations stitch diffs incrementally and preserve
   assert.equal(action.original, '嗯第一段先别发')
   assert.deepEqual(action.items, [{ before: '嗯', after: '' }, { before: '别', after: '' }])
   assert.equal(action.termCount, 2)
+  assert.equal(action.exampleCount, 3)
   assert.deepEqual(action.diff!.filter(s => s.kind === 'edit').map(s => [s.before, s.restored]), [['嗯', true], ['别', false]])
   controller.toggleEdit(); controller.sync({ ...f.state }, false)
   assert.equal(f.state.draft, '开头。嗯第一段先别发末尾。')
   controller.toggleEdit(); controller.sync({ ...f.state }, false)
   assert.equal(f.state.draft, '开头。第一段先发末尾。')
+  assert.equal(f.requests.length, 2)
 })

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Revisión del dictado",
-    "description": "Una siglas localmente o revise el dictado o la selección con un modelo y deshaga los cambios uno a uno. Con un modelo de DSH, el fragmento o la selección se envía al proveedor y puede generar costes."
+    "description": "Una las letras de las siglas localmente o revise el dictado o la selección con un modelo y deshaga cambios individuales. El proveedor del modelo de DSH recibe el texto y los términos y ejemplos autorizados, y puede cobrar por el servicio."
   }
 }
