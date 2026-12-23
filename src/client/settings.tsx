@@ -50,10 +50,10 @@ const styles = `
 .dr-settings .tm-node-card[data-enabled="false"] { opacity: 0.68 }
 .dr-settings .tm-node-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px }
 .dr-settings .tm-node-title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary) }
-.dr-settings .tm-node-order { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 999px; font-size: 11px; font-variant-numeric: tabular-nums; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary) }
+.dr-settings .tm-node-order { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 999px; corner-shape: round; font-size: 11px; font-variant-numeric: tabular-nums; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary) }
 .dr-settings .tm-node-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
 .dr-settings .tm-node-desc { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary) }
-.dr-settings .tm-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; line-height: 18px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary) }
+.dr-settings .tm-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; corner-shape: round; font-size: 11px; line-height: 18px; background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-secondary) }
 .dr-settings .tm-badge[data-tone="accent"] { color: var(--dsw-alias-brand-primary) }
 .dr-settings .tm-badge[data-tone="warn"] { color: var(--dsw-alias-state-warn-primary) }
 .dr-settings .tm-schema-form { display: grid; gap: 10px; padding-top: 8px; border-top: 1px solid var(--dsw-alias-border-l2) }
