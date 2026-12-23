@@ -60,12 +60,15 @@ test('upgrade, trigger and glossary consent are enforced before dispatch, indepe
   } } })
   const calls: any[] = []
   let reads = 0
-  const key = 'miorin/draft-glossary/personal-references'
-  const remove = ctx.on(key, async id => {
+  const key = 'miorin/glossary/resolve'
+  const remove = ctx.on(key, async ({ sessionId, acronyms, references }) => {
     reads++
-    assert.equal(id, 'current')
-    return { match: text => text.includes('麦芽') ? [{ from: '麦芽', to: 'Maya', source: 'global' }] : [],
-      vocabulary: [{ text: 'Atlas', source: 'workspace' }] }
+    assert.equal(sessionId, 'current')
+    assert.equal(acronyms, true)
+    return { acronyms: { entries: [], protectedRanges: () => [] }, references: references ? {
+      match: text => text.includes('麦芽') ? [{ from: '麦芽', to: 'Maya', source: 'global' }] : [],
+      vocabulary: [{ text: 'Atlas', source: 'workspace' }],
+    } : undefined }
   })
   let reply = '然后先提交，等我确认。'
   ctx.provide('llm', {
@@ -99,7 +102,7 @@ test('upgrade, trigger and glossary consent are enforced before dispatch, indepe
   assert.equal(calls.length, 0)
   assert.equal((await api('polish', input)).items.length, 1)
   assert.equal(calls[0].messages[0].content[0].text, original)
-  assert.equal(reads, 0)
+  assert.equal(reads, 1)
   const next = { revision: 7, preferences: { ...manual, terms: true, mode: 'auto' }, consent: 'transcript' }
   await api('settings', next, 400)
   await api('settings', { ...next, termsConsent: true })
@@ -111,14 +114,14 @@ test('upgrade, trigger and glossary consent are enforced before dispatch, indepe
   const content = calls[1].messages[0].content[0].text
   assert.match(content, /Atlas/)
   assert.ok(content.endsWith(original))
-  assert.equal(reads, 1)
+  assert.equal(reads, 2)
   remove()
   const editor = { ...input, sessionId: '', workspaceId: 'workspace-a' }
   await api('polish', { ...editor, workspaceId: 42 }, 400)
   const started = Promise.withResolvers<AbortSignal>()
   const terms = Promise.withResolvers<undefined>()
-  const release = ctx.on(key, async (id, signal, workspaceId) => {
-    assert.equal(id, '')
+  const release = ctx.on(key, async ({ sessionId, workspaceId }, signal) => {
+    assert.equal(sessionId, '')
     assert.equal(workspaceId, editor.workspaceId)
     started.resolve(signal!)
     return terms.promise

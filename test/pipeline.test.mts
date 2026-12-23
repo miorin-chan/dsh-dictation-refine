@@ -10,7 +10,7 @@ import { DEFAULT_PIPELINE, LLM_POLISH_ID, SPACED_ACRONYMS_ID } from '../lib/pipe
 const localOnlyPipeline = {
   version: 1 as const,
   nodes: [
-    { id: 'acronyms', morphismId: SPACED_ACRONYMS_ID, enabled: true, config: { catalogueRef: 'active', extraAcronyms: ['DSH'], disabledAcronyms: [], preselect: true } },
+    { id: 'acronyms', morphismId: SPACED_ACRONYMS_ID, enabled: true, config: {} },
     { id: 'llm', morphismId: LLM_POLISH_ID, enabled: false, config: {} },
   ],
 }
@@ -18,7 +18,7 @@ const localOnlyPipeline = {
 const emptyActivePipeline = {
   version: 1 as const,
   nodes: [
-    { id: 'acronyms', morphismId: SPACED_ACRONYMS_ID, enabled: false, config: { catalogueRef: 'active', extraAcronyms: [], disabledAcronyms: [], preselect: true } },
+    { id: 'acronyms', morphismId: SPACED_ACRONYMS_ID, enabled: false, config: {} },
     { id: 'llm', morphismId: LLM_POLISH_ID, enabled: false, config: {} },
   ],
 }
@@ -27,6 +27,9 @@ test('preferences validation and consent rules support pure-local deterministic 
   const localOnly: Preferences = { ...defaults, mode: 'auto', pipeline: localOnlyPipeline }
   assert.equal(valid(localOnly), true)
   assert.equal(needsConsent(defaults, localOnly), false)
+  for (const config of [{ extraAcronyms: ['DSH'] }, { disabledAcronyms: ['API'] }, { preselect: false }, { catalogueRef: 'other' }]) {
+    assert.equal(valid({ ...localOnly, pipeline: { version: 1, nodes: [{ ...localOnlyPipeline.nodes[0], config }] } }), false)
+  }
 
   // Terms require an active LLM step; an all-disabled pipeline is rejected outside raw mode.
   assert.equal(valid({ ...localOnly, terms: true }), false)
@@ -101,10 +104,19 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
     revision: 1, trigger: 'auto', sessionId: 's1', text: '检查 D S H 和 A P I 以及 I o T。',
   })
   assert.equal(localRes.status, 'polished')
-  assert.equal(localRes.text, '检查 DSH 和 API 以及 IoT。')
+  assert.equal(localRes.text, '检查 D S H 和 API 以及 IoT。')
   assert.equal(llmInputs.length, 0)
   assert.equal(localRes.trace.steps[0].morphismId, SPACED_ACRONYMS_ID)
   assert.equal(localRes.trace.steps[1].status, 'disabled')
+  const request = { revision: 1, trigger: 'manual', sessionId: 's1', text: '打开 A P I。' }
+  const empty = ctx.on('miorin/glossary/resolve', async () => ({ acronyms: { entries: [], protectedRanges: () => [] } }))
+  assert.deepEqual(await api('polish', request), { status: 'unchanged', text: request.text, items: [], termCount: 0 })
+  empty()
+  const unavailable = ctx.on('miorin/glossary/resolve', async () => { throw new Error('changed') })
+  assert.deepEqual(await api('polish', request), {
+    status: 'unchanged', text: request.text, items: [], termCount: 0, skippedAcronyms: true,
+  })
+  unavailable()
 
   // 2. Full pipeline (spaced-acronyms -> llm-polish): LLM receives already-merged acronyms and trace records both steps + advisories.
   await api('settings', {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { echoedReferences, lookupPrefixes, referencePrefixes } from '../lib/references.js'
+import { echoedReferences, lookupGlossary, referencePrefixes } from '../lib/references.js'
 
 const workspace = 'workspace' as const
 const global = 'global' as const
@@ -70,11 +70,11 @@ test('absent, broken or stalled references fall back without matching after the 
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   const controller = new AbortController()
-  const read = () => lookupPrefixes(ctx, phrase, 's', controller.signal)
-  assert.deepEqual(await read(), [])
-  const key = 'miorin/draft-glossary/personal-references'
+  const read = () => lookupGlossary(ctx, { sessionId: 's', acronyms: true, references: true }, controller.signal)
+  assert.ok((await read()).acronyms?.entries.some(row => row.term === 'API'))
+  const key = 'miorin/glossary/resolve'
   const remove = ctx.on(key, async () => { throw new Error('unavailable') })
-  assert.deepEqual(await read(), [])
+  assert.deepEqual(await read(), {})
   remove()
   const late = Promise.withResolvers<any>()
   let lookup: AbortSignal | undefined
@@ -82,10 +82,10 @@ test('absent, broken or stalled references fall back without matching after the 
   ctx.on(key, async (_id, signal) => { lookup = signal; return late.promise })
   const watchdog = setTimeout(() => late.reject(new Error('lost deadline')), 1500)
   t.after(() => clearTimeout(watchdog))
-  assert.deepEqual(await read(), [])
+  assert.deepEqual(await read(), {})
   assert.equal(lookup?.aborted, true)
   assert.equal(controller.signal.aborted, false)
-  late.resolve({ match() { matched = true; return [] }, vocabulary: [] })
+  late.resolve({ references: { match() { matched = true; return [] }, vocabulary: [] } })
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(matched, false)
 })

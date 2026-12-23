@@ -117,6 +117,25 @@ test('one real glossary and refinement host share only scoped matches and select
     text: '打开 D S H 的 A P I。', sessionId: 'session-b', trigger: 'manual', revision: 1,
   })
   assert.equal(bAcronym.trace.steps[0].after, '打开 D S H 的 API。')
+  const phrase = '打开 A P I 设置，查看 A P I。'
+  async function review(workspaceId = 'a') {
+    return call('/api/dictation-refine/polish', {
+      text: phrase, sessionId: 'session-a', workspaceId, trigger: 'manual', revision: 1,
+    })
+  }
+  await save(null, [])
+  await save('a', [{ from: 'A P I 设置', to: '接口设置' }])
+  const protectedPhrase = await review()
+  assert.equal(protectedPhrase.trace.steps[0].after, '打开 A P I 设置，查看 API。')
+  assert.equal(protectedPhrase.termCount, 1)
+  assert.match(sent.at(-1)!, /接口设置/)
+  for (const to of ['A P I', null]) {
+    await save('a', [{ from: 'A P I', to }])
+    assert.equal((await review()).trace.steps[0].after, phrase)
+  }
+  const conflict = await review('b')
+  assert.equal(conflict.skippedAcronyms, true)
+  assert.equal(sent.at(-1), phrase)
   await mounted.dispose()
   await edit(sample, 0)
 })

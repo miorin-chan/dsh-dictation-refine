@@ -1,4 +1,3 @@
-import { resolveDefaultAcronyms } from '@miorin/cs-ai-acronyms'
 import {
   SPACED_ACRONYMS_ID,
   createMorphismRegistry,
@@ -7,7 +6,6 @@ import {
   runPipeline,
   validateConfig,
   validatePipelineSpec,
-  type AcronymCatalogueLike,
   type MorphismDefinition,
   type MorphismRegistry,
   type MorphismResult,
@@ -20,7 +18,6 @@ export {
   SPACED_ACRONYMS_ID,
   diffToPatches,
   runPipeline,
-  type AcronymCatalogueLike,
   type MorphismRegistry,
   type PipelineSpec,
   type PipelineTrace,
@@ -36,7 +33,7 @@ export const DEFAULT_PIPELINE: PipelineSpec = {
       id: 'acronyms',
       morphismId: SPACED_ACRONYMS_ID,
       enabled: true,
-      config: { catalogueRef: 'active', extraAcronyms: [], disabledAcronyms: [], preselect: true },
+      config: {},
     },
     {
       id: 'llm',
@@ -45,14 +42,6 @@ export const DEFAULT_PIPELINE: PipelineSpec = {
       config: {},
     },
   ],
-}
-
-let cachedDefaults: AcronymCatalogueLike | undefined
-
-/** Cached fallback CS/AI acronym catalogue used when Draft Glossary is unavailable. */
-export function defaultAcronymCatalogue(): AcronymCatalogueLike {
-  cachedDefaults ??= resolveDefaultAcronyms()
-  return cachedDefaults
 }
 
 export interface PipelineLabels {
@@ -69,6 +58,8 @@ export function createDictationRegistry(
   const baseAcronyms = createSpacedAcronymsDefinition('active')
   const acronymsDef = {
     ...baseAcronyms,
+    schema: { fields: [] },
+    defaultConfig: {},
     ...(labels?.acronyms ? { label: labels.acronyms } : {}),
     ...(labels?.acronymsDesc ? { description: labels.acronymsDesc } : {}),
   }

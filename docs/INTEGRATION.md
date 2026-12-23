@@ -133,22 +133,21 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 无监听者时列表为空，已选模型调用失败保留原文。
 编辑器无需接触管理接口或权重文件。
 
-润色返回 `{ status, text, items, termCount, trace? }`。
+润色返回 `{ status, text, items, termCount, trace?, skippedAcronyms? }`。
 `polished` 表示有变化（附带有序执行轨迹 `trace: PipelineTrace`，供共享原位对照支持步骤来源、
 span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`、`timeout`、`cancelled` 返回原文。
-`items` 是 `{ before, after }` 列表。
-`termCount` 只计随附词条。取消无法收回服务商已收到的文字。
-前置「单字母缩写合并」步骤通过只读事件 `miorin/draft-glossary/acronyms`（150 毫秒上限，
-未安装词库插件时回退至 `@miorin/cs-ai-acronyms` 默认词表）在 Host 纯本地执行，不占用模型参考预算。
+`items` 是 `{ before, after }` 列表。`termCount` 只计随附词条。
+取消无法收回服务商已收到的文字。「单字母缩写合并」步骤在 Host 纯本地执行，不占用模型参考预算。
 模型仅收到润色指令、经过前置本地步骤后的文本和用户允许的参考，草稿前后文、会话与工作区标识不放进模型请求。
 中文及中英混说听写沿用中文润色指令，非中文（含纯英文与日文假名等）自动使用等价英文指令。
 
 ## 术语和升级
 
-仅开启参考且提供 `sessionId` 字段时，
-Host 调用 `ctx.serial('miorin/draft-glossary/personal-references', sessionId, signal, workspaceId)`。
-草稿术语校对按会话解析工作区，提供 `match(text)` 与 `vocabulary`。
-只在本机用本次原话匹配，查找等待上限为 150 毫秒。
+启用缩写或参考时，Host 调用一次 `ctx.serial('miorin/glossary/resolve', request, signal)`。
+请求带 `sessionId`、可选 `workspaceId` 和两个视图开关 `acronyms`、`references`。
+查询等待上限为 150 毫秒。缩写步骤按本步输入查询保护范围，模型步骤按本步正文提取已授权的参考。
+两个步骤使用同一份生效规则。没有提供方时使用公共目录，空目录保留为空。
+查询失败或超时时跳过缩写，客户端将 `skippedAcronyms` 转为本地化提示。
 `sessionId` 为空串时按已登记的工作区解析，未指定工作区时仅取全局个人写法。
 会话与指定工作区不符、工作区未知时不附带词条。缺席或不可用时按无词条处理。
 润色插件不打开 `qwen3_glossary`，也不注册词库管理工具。

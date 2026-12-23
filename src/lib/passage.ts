@@ -9,6 +9,7 @@ export type NativeDraft = Pick<InputState, 'draft' | 'draftRev' | 'phase' | 'occ
 type NativeEditor = Pick<InputActions, 'insertText' | 'captureInsertion'>
 type Recognition = { ok: true; value: { text: string } } | { ok: false }
 export type Transcribe = (request: unknown, signal: AbortSignal) => Promise<Recognition>
+type Translate = (key: 'apple' | 'acronyms' | 'skippedAcronyms') => string
 
 export interface NativePassageView {
   readonly polishing?: { readonly model: string; abort(): void }
@@ -49,6 +50,7 @@ async function requestPolish(
   original: string,
   trigger: 'manual' | 'auto',
   signal: AbortSignal,
+  t: Translate,
   workspaceId?: string,
 ): Promise<RefinementOutcome> {
   const timeout = AbortSignal.timeout(plan.preferences.timeoutMs + 500)
@@ -67,12 +69,13 @@ async function requestPolish(
       return { status: 'failed' }
     }
     const termCount = Number.isSafeInteger(data.termCount) ? data.termCount : 0
-    if (data.text === original) return { status: 'unchanged', termCount }
+    const notice = data.skippedAcronyms ? { notice: t('skippedAcronyms') } : {}
+    if (data.text === original) return { status: 'unchanged', termCount, ...notice }
     const items = Array.isArray(data.items)
       ? data.items.filter((pair: { before?: unknown; after?: unknown }) =>
           typeof pair?.before === 'string' && typeof pair.after === 'string') : []
     const trace = data.trace && typeof data.trace === 'object' ? data.trace : undefined
-    return { status: 'polished', text: data.text, items, termCount, ...(trace ? { trace } : {}) }
+    return { status: 'polished', text: data.text, items, termCount, ...notice, ...(trace ? { trace } : {}) }
   } catch {
     return { status: signal.aborted ? 'cancelled' : timeout.aborted ? 'timeout' : 'failed' }
   }
@@ -81,18 +84,17 @@ async function requestPolish(
 function createPlanProvider(
   sessionId: string,
   plan: Plan,
-  appleLabel: string,
+  t: Translate,
   lifetimeSignal: AbortSignal,
   workspaceId?: string,
-  acronymsLabel = 'Acronyms',
 ): VoiceRefinement {
   return {
-    model: modelName(plan.preferences, appleLabel, acronymsLabel),
+    model: modelName(plan.preferences, t('apple'), t('acronyms')),
     revision: plan.revision,
     automatic: plan.preferences.mode === 'auto',
     termsEnabled: plan.preferences.terms,
     refine(original, stop, trigger) {
-      return requestPolish(sessionId, plan, original, trigger, AbortSignal.any([lifetimeSignal, stop]), workspaceId)
+      return requestPolish(sessionId, plan, original, trigger, AbortSignal.any([lifetimeSignal, stop]), t, workspaceId)
     },
   }
 }
@@ -101,13 +103,12 @@ function createPlanProvider(
 export async function forEditor(
   sessionId: string,
   signal: AbortSignal,
-  appleLabel: string,
+  t: Translate,
   workspaceId?: string,
-  acronymsLabel = 'Acronyms',
 ): Promise<VoiceRefinement | undefined> {
   const plan = await readPlan(signal).catch(() => undefined)
   if (!plan || signal.aborted) return
-  return createPlanProvider(sessionId, plan, appleLabel, signal, workspaceId, acronymsLabel)
+  return createPlanProvider(sessionId, plan, t, signal, workspaceId)
 }
 
 /** Thin native-composer bridge over the shared passage refinement state machine. */
@@ -115,9 +116,8 @@ export function createPassage(
   sessionId: string,
   actions: NativeEditor,
   native: Transcribe,
-  appleLabel: string | (() => string) = 'Apple',
+  t: Translate,
   getWorkspaceId?: () => string | undefined,
-  acronymsLabel: string | (() => string) = 'Acronyms',
 ) {
   let latestDraft: NativeDraft | undefined
   let isLocked = false
@@ -151,9 +151,6 @@ export function createPassage(
     }),
     action => { if (action || view.action || view.polishing) notify(action ? { action } : {}) },
   )
-
-  const readLabel = () => typeof appleLabel === 'function' ? appleLabel() : appleLabel
-  const readAcronymsLabel = () => typeof acronymsLabel === 'function' ? acronymsLabel() : acronymsLabel
 
   function clear() {
     generation++
@@ -195,7 +192,7 @@ export function createPassage(
       const controller = new AbortController()
       const run = generation
       const scope: PlanScope = { signal: controller.signal, abort: () => controller.abort(), current: () => run === generation }
-      return { scope, plan: forEditor(sessionId, controller.signal, readLabel(), getWorkspaceId?.(), readAcronymsLabel()) }
+      return { scope, plan: forEditor(sessionId, controller.signal, t, getWorkspaceId?.()) }
     })
   }
 
@@ -203,7 +200,6 @@ export function createPassage(
     inflight?.abort()
     const run = generation
     const workspaceId = getWorkspaceId?.()
-    const label = readLabel()
     const planAbort = inflight = new AbortController()
     const release = () => {
       planAbort.abort()
@@ -226,7 +222,7 @@ export function createPassage(
       return transcript
     }
     const original = transcript.value.text
-    const provider = createPlanProvider(sessionId, plan, label, planAbort.signal, workspaceId, readAcronymsLabel())
+    const provider = createPlanProvider(sessionId, plan, t, planAbort.signal, workspaceId)
     const scope: PlanScope = { signal: planAbort.signal, abort: () => planAbort.abort(), current: () => run === generation }
     const { prepared, text: deliveryText } = await preparePassage(
       provider, original, AbortSignal.any([signal, planAbort.signal]),

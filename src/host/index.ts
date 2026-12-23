@@ -6,14 +6,13 @@ import { createAppleBridge, isMacHost } from '../lib/apple.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
 import { defaults, needsConsent, readChoice, valid, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
 import { buildInstructions, polish } from '../lib/polish.js'
-import { echoedReferences, lookupAcronyms, lookupPrefixes } from '../lib/references.js'
+import { echoedReferences, lookupGlossary, referencePrefixes } from '../lib/references.js'
 import { advisory } from '../lib/advisory.js'
 import {
   LLM_POLISH_ID,
   SPACED_ACRONYMS_ID,
   attachAdvisoriesToPatches,
   createDictationRegistry,
-  defaultAcronymCatalogue,
   diffToPatches,
   hasEnabledMorphism,
   resolvePipeline,
@@ -123,11 +122,13 @@ export async function apply(ctx: Context, config: Config = {}) {
     }
     const signal = AbortSignal.any([lifetime.signal, request.signal])
     const spec = resolvePipeline(prefs)
-    const acronyms = hasEnabledMorphism(prefs, SPACED_ACRONYMS_ID)
-      ? (body.sessionId !== undefined
-        ? await lookupAcronyms(ctx, body.sessionId, signal, body.workspaceId)
-        : undefined) ?? defaultAcronymCatalogue()
-      : undefined
+    const merge = hasEnabledMorphism(prefs, SPACED_ACRONYMS_ID)
+    const withReferences = prefs.terms && body.sessionId !== undefined
+    const { acronyms, references } = await lookupGlossary(ctx, {
+      sessionId: body.sessionId ?? '', workspaceId: body.workspaceId,
+      acronyms: merge, references: withReferences,
+    }, signal)
+    const notice = merge && !acronyms ? { skippedAcronyms: true } : {}
     if (signal.aborted) return { status: 'cancelled', text: body.text, items: [], termCount: 0 }
 
     let termCount = 0
@@ -136,8 +137,7 @@ export async function apply(ctx: Context, config: Config = {}) {
 
     const registry = createDictationRegistry(async (stepText) => {
       const stepResult = await polish(stepText, prefs, async (text, stop) => {
-        const prefixes = prefs.terms && body.sessionId !== undefined
-          ? await lookupPrefixes(ctx, text, body.sessionId, stop, body.workspaceId) : []
+        const prefixes = withReferences && references ? referencePrefixes(text, references) : []
         stop.throwIfAborted()
         const prompt = buildInstructions(text)
         const output = prefs.target === 'apple'
@@ -180,9 +180,9 @@ export async function apply(ctx: Context, config: Config = {}) {
       if (llmStatus === 'timeout' || llmStatus === 'failed') {
         return { status: llmStatus, text: body.text, items: [], termCount }
       }
-      return { status: 'unchanged', text: body.text, items: [], termCount }
+      return { status: 'unchanged', text: body.text, items: [], termCount, ...notice }
     }
-    return { status: 'polished', text: trace.output, items, termCount, trace }
+    return { status: 'polished', text: trace.output, items, termCount, trace, ...notice }
   }
 
   for (const page of ['plan', 'settings', 'models', 'polish'] as const) {

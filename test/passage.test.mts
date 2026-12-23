@@ -35,7 +35,7 @@ function recorder(t: TestContext, mode: 'manual' | 'auto' | 'raw', workspaceId?:
   const controller = createPassage('session', actions, async request => {
     assert.equal(request, token)
     return native
-  }, 'Apple', () => workspaceId)
+  }, () => 'Apple', () => workspaceId)
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { baseURI: 'https://local/' } })
   t.after(() => Reflect.deleteProperty(globalThis, 'document'))
   t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
@@ -194,7 +194,7 @@ test('native drafts with reference chips project into detect offsets and toggle 
       ? Response.json(plan)
       : Response.json({ status: 'polished', text: refined, items: [item], termCount: 0 }))
 
-  const controller = createPassage('session', actions, async () => native, 'Apple')
+  const controller = createPassage('session', actions, async () => native, () => 'Apple')
   const selection = actions.captureInsertion()
   const result = await controller.transcribe({}, signal)
   assert.ok(result.ok)
@@ -302,7 +302,7 @@ test('original mode offers nothing for a selection', async t => {
 test('another editor receives structured outcomes, terms metadata and stops when its session ends', async t => {
   const f = recorder(t, 'manual')
   const session = new AbortController()
-  const provider = await forEditor('editor', session.signal, 'Apple')
+  const provider = await forEditor('editor', session.signal, () => 'Apple')
   assert.ok(provider)
   assert.equal(provider.automatic, false)
   assert.equal(provider.model, 'Apple')
@@ -316,16 +316,25 @@ test('another editor receives structured outcomes, terms metadata and stops when
   assert.deepEqual(f.requests, [{ revision: 9, trigger: 'manual', text: original, sessionId: 'editor' }])
 })
 
+test('a skipped local step is visible even when the draft did not change', async t => {
+  const f = recorder(t, 'manual')
+  const provider = await forEditor('editor', signal, key => key)
+  f.calls.respond = async () => Response.json({ status: 'unchanged', text: original, skippedAcronyms: true })
+  assert.deepEqual(await provider!.refine(original, signal, 'manual'), {
+    status: 'unchanged', termCount: 0, notice: 'skippedAcronyms',
+  })
+})
+
 test('switching editors discards even a late success without sending the new session the old transcript', async t => {
   const f = recorder(t, 'auto')
   const session = new AbortController()
-  const provider = await forEditor('first', session.signal, 'Apple')
+  const provider = await forEditor('first', session.signal, () => 'Apple')
   assert.ok(provider)
   const late = Promise.withResolvers<Response>()
   f.calls.respond = () => late.promise
   const pending = provider.refine(original, signal, 'auto')
   session.abort()
-  await forEditor('second', signal, 'Apple')
+  await forEditor('second', signal, () => 'Apple')
   late.resolve(Response.json({ status: 'polished', text: refined, items: [item] }))
   assert.deepEqual(await pending, { status: 'cancelled' })
   assert.deepEqual(f.requests, [{ revision: 9, trigger: 'auto', text: original, sessionId: 'first' }])
@@ -354,7 +363,7 @@ test('native consecutive manual dictations merge until refined or interrupted by
   const spoken = ['嗯第一段', '然后第二段', '第三段', '第四段', '第五段', '第六段']
   const controller = createPassage('session', actions, async () => ({
     ok: true as const, value: { text: spoken.shift()!, audioSeconds: 1, inferenceSeconds: 0.1 },
-  }), 'Apple', () => 'ws-1')
+  }), () => 'Apple', () => 'ws-1')
   f.calls.respond = async () => {
     const text = (f.requests.at(-1) as { text: string }).text
     return Response.json({ status: 'polished', text: text.replace(/嗯|然后/g, ''), items: [], termCount: 0 })
@@ -417,7 +426,7 @@ test('native auto consecutive dictations stitch diffs incrementally and preserve
     { ok: false },
     { ok: true, value: { text: '先别发' } },
   ]
-  const controller = createPassage('session', actions, async () => replies.shift()!, 'Apple', () => 'ws-1')
+  const controller = createPassage('session', actions, async () => replies.shift()!, () => 'Apple', () => 'ws-1')
   f.calls.respond = async () => {
     const text = (f.requests.at(-1) as { text: string }).text
     if (text === '嗯第一段') return Response.json({ status: 'polished', text: '第一段', items: [{ before: '嗯', after: '' }], termCount: 1 })

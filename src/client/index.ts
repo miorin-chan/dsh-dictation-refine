@@ -27,7 +27,7 @@ export function apply(ctx: Context) {
   ctx.effect(() => () => lifetime.abort())
   ctx.on('miorin/dictation-refine/plan', (sessionId, signal, workspaceId) => {
     const tr = ctx.locale.bind(NS)
-    return forEditor(sessionId, AbortSignal.any([signal, lifetime.signal]), tr('apple'), workspaceId, tr('acronyms'))
+    return forEditor(sessionId, AbortSignal.any([signal, lifetime.signal]), tr, workspaceId)
   })
   const Settings = createSettings(ui, ui && registerVoice(ctx, ui))
   ctx.slots.inject(name, () => ctx.slots.register({ name, key: '@miorin/dsh-dictation-refine', locale: NS },
