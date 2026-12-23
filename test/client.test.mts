@@ -120,6 +120,7 @@ test('the public plan preserves workspace-only transcripts and stops on revision
   const editor = await plan('', signal, 'workspace')
   assert.ok(editor?.automatic)
   assert.equal(editor.termsEnabled, true)
+  assert.equal(editor.stepTitle?.('llm-polish'), 'test / editor')
   const text = '  原样保留引擎的转写。\n'
   assert.deepEqual({ ...await editor.refine(text, signal, 'auto') }, { status: 'stale' })
   dispose()

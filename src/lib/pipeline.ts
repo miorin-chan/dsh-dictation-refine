@@ -1,3 +1,4 @@
+import { summarize, type Advisory } from './advisory.js'
 import {
   SPACED_ACRONYMS_ID,
   createMorphismRegistry,
@@ -31,16 +32,11 @@ export const DEFAULT_PIPELINE: PipelineSpec = {
   ],
 }
 
-export interface PipelineLabels {
-  readonly acronyms?: string
-  readonly acronymsDesc?: string
-  readonly llmPolish?: string
-  readonly llmPolishDesc?: string
-}
+export type PipelineLabel = 'acronyms' | 'acronymsDesc' | 'llmPolish' | 'llmPolishDesc'
 
 export function createDictationRegistry(
   llmRun?: MorphismDefinition<Record<string, unknown>>['run'],
-  labels?: PipelineLabels,
+  t?: (key: PipelineLabel) => string,
 ): MorphismRegistry {
   const baseAcronyms = createSpacedAcronymsDefinition()
   const acronymsDef = {
@@ -48,13 +44,13 @@ export function createDictationRegistry(
     maxInstances: 1,
     schema: { fields: [] },
     defaultConfig: {},
-    ...(labels?.acronyms ? { label: labels.acronyms } : {}),
-    ...(labels?.acronymsDesc ? { description: labels.acronymsDesc } : {}),
+    label: t?.('acronyms') ?? baseAcronyms.label,
+    description: t?.('acronymsDesc') ?? baseAcronyms.description,
   }
   const llmDef: MorphismDefinition<Record<string, unknown>> = {
     id: LLM_POLISH_ID,
-    label: labels?.llmPolish ?? 'Model polish',
-    description: labels?.llmPolishDesc ?? 'Refine phrasing, fillers, self-corrections and context with the selected model.',
+    label: t?.('llmPolish') ?? 'Model polish',
+    description: t?.('llmPolishDesc'),
     role: 'rewrite',
     execution: 'model',
     maxInstances: 1,
@@ -97,22 +93,20 @@ export function executionPlan(prefs: Plan): PipelineSpec {
   return { ...spec, nodes: spec.nodes.map(node => isModel(node) ? { ...node, onError: 'abort' } : node) }
 }
 
-/** Attach advisory excerpts to overlapping diff patches using exact excerpt spans in `before`. */
+/** Deletions overlap input tokens. Insertions overlap output tokens, even at zero-width input boundaries. */
 export function attachAdvisoriesToPatches(
-  before: string,
   patches: readonly Patch[],
-  items: readonly { readonly before: string; readonly after: string }[],
+  items: readonly Advisory[],
 ): readonly Patch[] {
   if (!items.length || !patches.length) return patches
-  const positioned = items.map(item => {
-    const start = item.before ? before.indexOf(item.before) : -1
-    return { ...item, start, end: start >= 0 ? start + item.before.length : -1 }
-  })
+  let delta = 0
   return patches.map(patch => {
-    const hits = positioned.filter(({ start, end }) =>
-      start >= 0 && (patch.start === patch.end
-        ? patch.start >= start && patch.start <= end
-        : patch.start < end && start < patch.end))
+    const start = patch.start + delta
+    const end = start + (patch.to?.length ?? 0)
+    delta = end - patch.end
+    const hits = items.filter(({ removed, added }) =>
+      patch.start < patch.end && removed.some(t => t.start < patch.end && patch.start < t.end)
+      || start < end && added.some(t => t.start < end && start < t.end))
     if (!hits.length) return patch
     return {
       ...patch,
@@ -120,7 +114,7 @@ export function attachAdvisoriesToPatches(
         ...patch.meta,
         advisories: [
           ...(patch.meta?.advisories ?? []),
-          ...hits.map(({ before: b, after: a }) => ({
+          ...summarize(hits).map(({ before: b, after: a }) => ({
             severity: 'warn' as const,
             code: 'advisory',
             message: `${b || '∅'} → ${a || '∅'}`,

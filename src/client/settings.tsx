@@ -10,7 +10,7 @@ import {
   resolvePipeline,
 } from '../lib/pipeline.js'
 import { pipelineMessages } from './pipeline-messages.js'
-import { defaults, isAppleReason, isPlan, modelName, needsConsent, valid, validTimeout, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
+import { defaults, displayNames, isAppleReason, isPlan, needsConsent, valid, validTimeout, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
 
 const APPLE_REASON_KEY = {
   unsupportedOS: 'appleUnsupportedOS',
@@ -231,14 +231,9 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
       : !catalog ? 'modelsLoading' : !catalog.models.length ? 'noModels' : draft.model && !validModel ? 'missingModel' : undefined
     const origUsesLlm = usesModel(original)
     const name = origUsesLlm && original.target === 'local' ? saved.localModels.find(m => m.id === original.model)?.name : undefined
+    const pipelineRegistry = createDictationRegistry(undefined, t)
     const active = original.mode === 'raw' ? t('raw')
-      : `${t(original.mode)} · ${name ?? modelName(original, t('apple'), t('acronyms'))}${original.terms ? ` · ${t('terms')}` : ''}`
-    const pipelineRegistry = createDictationRegistry(undefined, {
-      acronyms: t('acronyms'),
-      acronymsDesc: t('acronymsDesc'),
-      llmPolish: t('llmPolish'),
-      llmPolishDesc: t('llmPolishDesc'),
-    })
+      : `${t(original.mode)} · ${name ?? displayNames(original, pipelineRegistry, t('apple')).model}${original.terms ? ` · ${t('terms')}` : ''}`
     const order = t(modelIndex(draft) > 0 ? 'beforeModel' : 'modelFirst')
     function edit(patch: Partial<Preferences>, confirm = false) {
       if (locked) return

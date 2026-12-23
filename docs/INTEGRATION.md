@@ -136,7 +136,12 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 润色返回 `{ status, text, items, termCount, trace?, skippedAcronyms? }`。
 `polished` 表示有变化（附带有序执行轨迹 `trace: PipelineTrace`，供共享原位对照支持步骤来源、
 span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`、`timeout`、`cancelled` 返回原文。
-`items` 是 `{ before, after }` 列表。`termCount` 只计随附词条。
+`items` 展示至多三条去重后的 `{ before, after }`。
+`termCount` 只计随附词条。`advisory` 分别保留发生变化的输入与输出词元坐标。
+`attachAdvisoriesToPatches` 按补丁累加长度差定位输出区间，以两侧对应的 UTF-16 半开区间挂接提示。
+插入看输出，删除看输入。摘要去重和数量限制不影响各处提示。
+听写和选区通过 `stepTitle` 解析步骤来源。
+本地标题与设置页共用注册表，模型步骤使用本次计划中的模型名。
 取消无法收回服务商已收到的文字。「单字母缩写合并」步骤在 Host 纯本地执行，不占用模型参考预算。
 模型仅收到润色指令、经过前置本地步骤后的文本和用户允许的参考，草稿前后文、会话与工作区标识不放进模型请求。
 中文及中英混说听写沿用中文润色指令，非中文（含纯英文与日文假名等）自动使用等价英文指令。

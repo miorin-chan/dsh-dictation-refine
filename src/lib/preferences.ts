@@ -2,6 +2,7 @@ import {
   resolvePipeline,
   usesModel,
   isValidPipelineSpec,
+  type MorphismRegistry,
   type PipelineSpec,
 } from './pipeline.js'
 
@@ -43,9 +44,15 @@ export const defaults: Preferences = {
   mode: 'raw', target: 'provider', provider: '', model: '', timeoutMs: 3000, terms: false,
 }
 
-export function modelName(prefs: Preferences, apple: string, acronyms = 'Acronyms') {
-  if (!usesModel(prefs)) return acronyms
-  return prefs.target === 'apple' ? apple : prefs.target === 'local' ? prefs.model : `${prefs.provider} / ${prefs.model}`
+export function displayNames(prefs: Preferences, registry: MorphismRegistry, apple: string) {
+  const name = prefs.target === 'apple' ? apple : prefs.target === 'local' ? prefs.model : `${prefs.provider} / ${prefs.model}`
+  const stepTitle = (id: string) => {
+    const def = registry.get(id)
+    return def?.execution === 'model' ? name : def?.label ?? id
+  }
+  const model = usesModel(prefs) ? name : resolvePipeline(prefs).nodes.filter(node => node.enabled)
+    .map(node => stepTitle(node.morphismId)).join(' → ')
+  return { model, stepTitle }
 }
 
 export function validTimeout(value: unknown): value is number {

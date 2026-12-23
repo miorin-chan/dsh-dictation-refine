@@ -3,6 +3,8 @@ import { test, type TestContext } from 'node:test'
 import { createPassage, forEditor, projectNativeDraft, type NativeDraft } from '../lib/passage.js'
 import { defaults } from '../lib/preferences.js'
 import { polish } from '../lib/polish.js'
+import { createDictationRegistry, DEFAULT_PIPELINE, diffToPatches, runPipeline } from '../lib/pipeline.js'
+import { resolveDefaultAcronyms } from '@miorin/cs-ai-acronyms'
 
 const original = '然后，然后先别提交，等我确认。'
 const refined = '先提交，等我确认。'
@@ -35,7 +37,7 @@ function recorder(t: TestContext, mode: 'manual' | 'auto' | 'raw', workspaceId?:
   const controller = createPassage('session', actions, async request => {
     assert.equal(request, token)
     return native
-  }, () => 'Apple', () => workspaceId)
+  }, key => key === 'apple' ? 'Apple' : key, () => workspaceId)
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { baseURI: 'https://local/' } })
   t.after(() => Reflect.deleteProperty(globalThis, 'document'))
   t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
@@ -77,6 +79,22 @@ test('original mode leaves the entire native transcript untouched and never asks
   assert.equal(f.state.draft, `开头。  ${original}\n末尾。`)
   assert.equal(f.controller.read().action, undefined)
   assert.deepEqual(f.requests, [])
+})
+
+test('native review uses the registry title and can undo an acronym without reverting another edit', async t => {
+  const f = recorder(t, 'manual')
+  const input = f.native.value.text = '检查 A P I 和 I o T，先别提交，先别提交。'
+  const registry = createDictationRegistry(text => ({ patches: diffToPatches(text, text.replace('先别提交。', '先提交。')) }))
+  const trace = await runPipeline(input, DEFAULT_PIPELINE, registry, { resolveRef: () => resolveDefaultAcronyms() })
+  f.calls.respond = async () => Response.json({ status: 'polished', text: trace.output, trace })
+  await f.dictate()
+  await f.apply()
+  const diff = f.controller.read().action!.diff!
+  const edits = diff.filter(seg => seg.kind === 'edit')
+  assert.deepEqual(edits.map(seg => seg.steps?.at(-1)?.title), ['acronyms', 'acronyms', 'Apple'])
+  f.toggle(diff.indexOf(edits[0]))
+  assert.equal(f.state.draft, '开头。检查 A P I 和 IoT，先别提交，先提交。末尾。')
+  assert.equal(f.requests.length, 1)
 })
 
 test('manual starts verbatim, follows surrounding edits and toggles both versions without another call', async t => {
@@ -319,6 +337,9 @@ test('another editor receives structured outcomes, terms metadata and stops when
 test('a skipped local step is visible even when the draft did not change', async t => {
   const f = recorder(t, 'manual')
   const provider = await forEditor('editor', signal, key => key)
+  assert.equal(provider!.stepTitle?.('spaced-acronyms'), 'acronyms')
+  assert.equal(provider!.stepTitle?.('llm-polish'), provider!.model)
+  assert.equal(provider!.stepTitle?.('other'), 'other')
   f.calls.respond = async () => Response.json({ status: 'unchanged', text: original, skippedAcronyms: true })
   assert.deepEqual(await provider!.refine(original, signal, 'manual'), {
     status: 'unchanged', termCount: 0, notice: 'skippedAcronyms',

@@ -3,13 +3,14 @@ import {
   createPassageRefinement, preparePassage,
   type DictationAction, type DraftSnapshot, type PlanScope, type TextRange, type RefinementOutcome, type VoiceRefinement,
 } from '@miorin/dsh-voice-dictation/refinement'
-import { isPlan, modelName, type Plan } from './preferences.js'
+import { displayNames, isPlan, type Plan } from './preferences.js'
+import { createDictationRegistry, type PipelineLabel } from './pipeline.js'
 
 export type NativeDraft = Pick<InputState, 'draft' | 'draftRev' | 'phase' | 'occurrences'>
 type NativeEditor = Pick<InputActions, 'insertText' | 'captureInsertion'>
 type Recognition = { ok: true; value: { text: string } } | { ok: false }
 export type Transcribe = (request: unknown, signal: AbortSignal) => Promise<Recognition>
-type Translate = (key: 'apple' | 'acronyms' | 'skippedAcronyms') => string
+type Translate = (key: 'apple' | PipelineLabel | 'skippedAcronyms') => string
 
 export interface NativePassageView {
   readonly polishing?: { readonly model: string; abort(): void }
@@ -89,7 +90,7 @@ function createPlanProvider(
   workspaceId?: string,
 ): VoiceRefinement {
   return {
-    model: modelName(plan.preferences, t('apple'), t('acronyms')),
+    ...displayNames(plan.preferences, createDictationRegistry(undefined, t), t('apple')),
     revision: plan.revision,
     automatic: plan.preferences.mode === 'auto',
     termsEnabled: plan.preferences.terms,

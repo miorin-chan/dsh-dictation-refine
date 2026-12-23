@@ -1,6 +1,7 @@
 // These are hints for the writer, never a verdict on the edited text. Keep
 // offsets into the two originals so each hint can quote the actual wording.
 interface Token {
+  index: number
   key: string
   start: number
   end: number
@@ -32,7 +33,7 @@ const english = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 
   'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty']
 
 function tokenize(text: string): Token[] {
-  return Array.from(text.matchAll(words), match => {
+  return Array.from(text.matchAll(words), (match, index) => {
     const start = match.index, end = start + match[0].length
     let key = match[0].normalize('NFKC').toLowerCase()
     // A lone 一 is common in 看一看, 一下, 一些 and 一直. Only treat it as
@@ -45,7 +46,7 @@ function tokenize(text: string): Token[] {
     else if (match.groups?.date) key = key.replace(/个?(?:周|星期|礼拜)/u, '周').replace('周天', '周日')
     else if (count && match.groups?.number && !/^[\d−-]/u.test(key)) key = numberKey(key)
     else if (value >= 0) key = String(value)
-    return { start, end, key, watch }
+    return { index, start, end, key, watch }
   })
 }
 
@@ -61,15 +62,15 @@ function align(a: Token[], i: number, b: Token[], j: number): [number, number] {
   return [Math.min(a.length, i + limit), Math.min(b.length, j + limit)]
 }
 
-function changed(tokens: Token[], start: number, end: number): number {
+function changed(tokens: Token[], start: number, end: number): Token[] {
   const span = tokens.slice(start, end)
-  const index = span.findIndex(t => t.watch)
-  if (index < 0) return -1
+  const watched = span.filter(t => t.watch)
+  if (!watched.length) return []
   // Allow one or more copies of the same opening, e.g. “不要，不要，不要”.
   for (let length = 1; length <= start && length <= span.length; length++) {
-    if (span.length % length === 0 && span.every((t, n) => t.key === tokens[start - length + n].key)) return -1
+    if (span.length % length === 0 && span.every((t, n) => t.key === tokens[start - length + n].key)) return []
   }
-  return start + index
+  return watched
 }
 
 const boundary = /[，,。！？!?；;\r\n]|\.(?!\d)/u
@@ -90,24 +91,34 @@ function excerpt(text: string, tokens: Token[], index: number): string {
   return quote.replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/gu, '').trim()
 }
 
-export function advisory(before: string, after: string): { before: string; after: string }[] {
+type Quote = { before: string; after: string }
+export type Advisory = Quote & { removed: Token[]; added: Token[] }
+
+export function advisory(before: string, after: string): Advisory[] {
   if (!before || !after || before === after || before.length > 4096 || after.length > 4096) return []
   const a = tokenize(before), b = tokenize(after)
-  const hints: { before: string; after: string }[] = []
+  const hints: Advisory[] = []
   let i = 0, j = 0
-  while (hints.length < 3 && (i < a.length || j < b.length)) {
+  while (i < a.length || j < b.length) {
     if (a[i]?.key === b[j]?.key) { i++; j++; continue }
     const [nextI, nextJ] = align(a, i, b, j)
-    const old = changed(a, i, nextI), edited = changed(b, j, nextJ)
-    if (old >= 0 || edited >= 0) {
-      const from = excerpt(before, a, old >= 0 ? old : atEnd(after, b, edited) ? i - 1 : i)
-      const to = excerpt(after, b, edited >= 0 ? edited : atEnd(before, a, old) ? j - 1 : j)
-      if (from && to && from !== to && !hints.some(h => h.before === from && h.after === to)) {
-        hints.push({ before: from, after: to })
-      }
+    const removed = changed(a, i, nextI), added = changed(b, j, nextJ)
+    if (removed.length || added.length) {
+      const from = excerpt(before, a, removed[0]?.index ?? (atEnd(after, b, added[0].index) ? i - 1 : i))
+      const to = excerpt(after, b, added[0]?.index ?? (atEnd(before, a, removed[0].index) ? j - 1 : j))
+      if (from && to && from !== to) hints.push({ before: from, after: to, removed, added })
     }
     i = nextI
     j = nextJ
   }
   return hints
+}
+
+export function summarize(hints: readonly Quote[]): Quote[] {
+  const items: Quote[] = []
+  for (const { before, after } of hints) {
+    if (!items.some(item => item.before === before && item.after === after)) items.push({ before, after })
+    if (items.length === 3) break
+  }
+  return items
 }

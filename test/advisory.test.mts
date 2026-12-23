@@ -1,6 +1,34 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { advisory } from '../lib/advisory.js'
+import { advisory as locate, summarize } from '../lib/advisory.js'
+import { attachAdvisoriesToPatches, diffToPatches } from '../lib/pipeline.js'
+
+const advisory = (before: string, after: string) => summarize(locate(before, after))
+
+test('attach each warning to its own edit before collapsing repeated quotes', () => {
+  const first = '先别提交，先别提交'
+  const both = '先提交，先提交'
+  for (const [before, after, starts] of [
+    [first, '先提交，先别提交', [1]], [first, '先别提交，先提交', [6]], [first, both, [1, 6]],
+    [both, first, [1, 5]], [both, '先提交，先别提交', [5]],
+    ['剩 12 个，剩 12 个', '剩 12 个，剩 13 个', [9]],
+    ['🧭先别提交，先别提交', '🧭先别提交，先提交', [8]],
+    ['先别提交。'.repeat(4), '先提交。'.repeat(4), [1, 6, 11, 16]],
+    ['先别提交这个文档', '先提交那份文档', [1]],
+  ] as const) {
+    const hints = locate(before, after)
+    const patches = attachAdvisoriesToPatches(diffToPatches(before, after), hints)
+    assert.deepEqual(patches.filter(p => p.meta?.advisories?.length).map(p => p.start), starts, after)
+    assert.equal(summarize(hints).length, 1)
+  }
+})
+
+test('the summary budget never drops later patch warnings', () => {
+  const before = '先别提交。明天再查。等 3 秒。保留 2 个。', after = '先提交。后天再查。等 9 秒。保留 1 个。'
+  const hints = locate(before, after)
+  assert.equal(summarize(hints).length, 3)
+  assert.equal(attachAdvisoriesToPatches(diffToPatches(before, after), hints).filter(p => p.meta?.advisories?.length).length, 4)
+})
 
 test('quotes only the local change, even after a repeated opening', () => {
   assert.deepEqual(advisory('然后，然后先别提交，等我确认。', '然后先提交，等我确认。'),

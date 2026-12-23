@@ -7,7 +7,7 @@ import { listModels, listProviders, polishProvider } from '../lib/provider.js'
 import { defaults, needsConsent, readChoice, valid, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
 import { buildInstructions, polish } from '../lib/polish.js'
 import { echoedReferences, lookupGlossary, referencePrefixes } from '../lib/references.js'
-import { advisory } from '../lib/advisory.js'
+import { advisory, summarize } from '../lib/advisory.js'
 import {
   SPACED_ACRONYMS_ID,
   attachAdvisoriesToPatches,
@@ -148,7 +148,7 @@ export async function apply(ctx: Context, config: Config = {}) {
           || output.prefixCount < 0 || output.prefixCount > prefixes.length) {
           throw new Error('Invalid dictation response')
         }
-        termCount = Math.max(termCount, output.prefixCount)
+        termCount = output.prefixCount
         if (output.prefixCount && echoedReferences(output.text, text, prefixes[output.prefixCount - 1])) {
           throw new Error('Repeated dictation references')
         }
@@ -156,12 +156,12 @@ export async function apply(ctx: Context, config: Config = {}) {
       }, signal)
       llmStatus = stepResult.status
       if (stepResult.status === 'cancelled' || stepResult.status === 'timeout' || stepResult.status === 'failed') {
-        throw Object.assign(new Error(stepResult.status), { code: stepResult.status })
+        throw new Error(stepResult.status)
       }
       if (stepResult.status === 'unchanged' || stepResult.text === stepText) return { patches: [] }
       const hints = advisory(stepText, stepResult.text)
-      items.push(...hints)
-      const patches = attachAdvisoriesToPatches(stepText, diffToPatches(stepText, stepResult.text), hints)
+      items.push(...summarize(hints))
+      const patches = attachAdvisoriesToPatches(diffToPatches(stepText, stepResult.text), hints)
       return { patches }
     })
 
