@@ -5,10 +5,70 @@ import { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import * as plugin from '../index.js'
 import { buildInstructions } from '../lib/polish.js'
-import { defaults } from '../lib/preferences.js'
+import { defaults, needsConsent, readChoice } from '../lib/preferences.js'
 
 const original = '  然后，然后先别提交，等我确认。\n'
 const manual = { ...defaults, mode: 'manual', provider: 'chosen', model: 'editor' }
+
+const legacyApple = {
+  enabled: true, revision: 4,
+  preferences: { mode: 'apple', provider: '', model: '', timeoutMs: 3500, autoPolish: true,
+    rules: { pauses: true, repeats: true, initials: true, spacing: true, fillers: true } },
+}
+
+test('legacy settings are read without restoring automatic calls or provider consent', () => {
+  const { autoPolish, ...older } = legacyApple.preferences
+  for (const preferences of [legacyApple.preferences, older, { ...older, fallback: 'rules' }, { ...older, autoPolish: false }]) {
+    const plan = readChoice({ ...legacyApple, preferences })
+    assert.deepEqual(plan, { revision: 4, preferences: { ...defaults, mode: 'manual', target: 'apple', timeoutMs: 3500 } })
+  }
+  assert.equal(autoPolish, true)
+  for (const enabled of [true, false]) assert.deepEqual(readChoice({ enabled }), { revision: 0, preferences: defaults })
+  for (const mode of ['raw', 'rules', 'provider']) {
+    const preferences = { ...older, mode, provider: 'chosen', model: 'editor' }
+    const plan = readChoice({ enabled: mode !== 'raw', revision: 2, preferences, consent: 'full-transcript' })
+    assert.equal(plan.preferences.mode, 'raw')
+    assert.equal(plan.preferences.terms, false)
+    assert.equal(needsConsent(plan.preferences, { ...manual, mode: 'manual' }), true)
+  }
+  for (const bad of [{ format: 3 }, { format: 2 }, { revision: -1 }, { enabled: false },
+    { preferences: { ...older, mode: 'other' } }, { preferences: { ...older, autoPolish: 'true' } },
+    { preferences: { ...older, rules: {} } }, { preferences: { ...older, timeoutMs: -1 } }]) {
+    assert.throws(() => readChoice({ ...legacyApple, ...bad }), /Invalid dictation settings/)
+  }
+})
+
+test('legacy domain opens without rewriting, rejects automatic triggers and upgrades on explicit save', async t => {
+  t.mock.method(os, 'platform', () => 'linux')
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const routes = new Map<string, ConnectionFetchRoute>()
+  let saved: unknown = structuredClone(legacyApple)
+  ctx.provide('storageDomain', { async open(spec) {
+    const schema = spec.tables.choices.valueSchema
+    schema.parse(saved)
+    return { table: () => ({ get: () => saved, put: async (_, value) => { saved = schema.parse(value) } }), close() {} }
+  } })
+  ctx.provide('connection', { fetch: { register(route: ConnectionFetchRoute) {
+    routes.set(route.path, route)
+    return () => routes.delete(route.path)
+  } } })
+  await ctx.plugin(plugin)
+  function api(path: string, body?: object) {
+    const route = routes.get(`/api/dictation-refine/${path}`)!
+    return route.fetch(new Request(`http://localhost${route.path}`, body && {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }))
+  }
+  const plan = await (await api('plan')).json()
+  assert.equal(plan.revision, 4)
+  assert.equal(plan.preferences.mode, 'raw') // Apple unavailable on Linux
+  assert.equal((await api('polish', { revision: 4, trigger: 'auto', text: '打开绘画设置' })).status, 409)
+  assert.equal((await api('settings', { revision: 3, preferences: defaults })).status, 409)
+  assert.deepEqual(saved, legacyApple)
+  assert.equal((await api('settings', { revision: 4, preferences: defaults })).status, 200)
+  assert.deepEqual(saved, { format: 2, revision: 5, preferences: defaults })
+})
 
 test('instructions follow transcript script and contain no personal data', () => {
   assert.match(buildInstructions('然后，然后先别提交。'), /^只输出整理后的完整口述草稿/)
