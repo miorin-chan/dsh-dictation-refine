@@ -90,39 +90,7 @@ export function needsConsent(saved: Preferences, next: Preferences) {
     || (next.terms && !saved.terms))
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
-}
-
-// Older profiles shared a cleanup switch with speech. Never infer consent for
-// automatic processing, external providers or personal terms from that switch.
-function legacyPlan(value: Record<string, unknown>): Plan | undefined {
-  const { enabled, preferences, revision } = value
-  if (typeof enabled !== 'boolean') return
-  if (Object.keys(value).length === 1) return { preferences: { ...defaults }, revision: 0 }
-  if (!record(preferences) || typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 1) return
-  const { mode, provider, model, rules, timeoutMs, autoPolish, fallback } = preferences
-  if (mode !== 'raw' && mode !== 'rules' && mode !== 'apple' && mode !== 'provider') return
-  if (enabled !== (mode !== 'raw') || !identifier(provider) || !identifier(model) || !validTimeout(timeoutMs)) return
-  if (mode === 'provider' && !(provider && model)) return
-  if (!record(rules) || Object.keys(rules).length !== 5 || !['pauses', 'repeats', 'initials', 'spacing', 'fillers']
-    .every(key => typeof rules[key] === 'boolean')) return
-  if ('autoPolish' in preferences && typeof autoPolish !== 'boolean') return
-  if ('fallback' in preferences && ('autoPolish' in preferences || (fallback !== 'rules' && fallback !== 'raw'))) return
-  if (Object.keys(preferences).length !== ('autoPolish' in preferences || 'fallback' in preferences ? 6 : 5)) return
-  const apple = mode === 'apple'
-  return { revision, preferences: { ...defaults, mode: apple ? 'manual' : 'raw', target: apple ? 'apple' : 'provider',
-    provider, model, timeoutMs } }
-}
-
 export function readChoice(value: unknown): Plan {
-  if (record(value)) {
-    if ('format' in value) {
-      if (value.format === 2 && isPlan(value)) return { preferences: value.preferences, revision: value.revision }
-    } else {
-      const plan = legacyPlan(value)
-      if (plan) return plan
-    }
-  }
-  throw new TypeError('Invalid dictation settings')
+  if (!isPlan(value) || !('format' in value) || value.format !== 2) throw new TypeError('Invalid dictation settings')
+  return { preferences: value.preferences, revision: value.revision }
 }
