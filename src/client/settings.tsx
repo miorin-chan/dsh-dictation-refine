@@ -11,7 +11,7 @@ import {
 } from '../lib/pipeline.js'
 import { pipelineMessages } from './pipeline-messages.js'
 import {
-  defaults, displayNames, isAppleReason, readPlan, needsConsent, sameModelTarget, valid, validTimeout,
+  defaults, displayNames, isAppleReason, isPlan, needsConsent, sameModelTarget, valid, validTimeout,
   type Choice, type Preferences, type Settings,
 } from '../lib/preferences.js'
 
@@ -168,7 +168,7 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
   return function PreferencesPanel({ t, language }: Props) {
     const connected = useSyncExternalStore(voice.subscribe, voice.read)
     const id = useId()
-    const [saved, setSaved] = useState<Settings & { supportsExamples: boolean }>()
+    const [saved, setSaved] = useState<Settings>()
     const [changes, setChanges] = useState<Preferences>()
     const [state, setState] = useState<'loading' | 'saved' | 'conflict' | 'saveFailed'>('loading')
     const [saving, setSaving] = useState(false)
@@ -257,10 +257,8 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
       setState('saved')
       if (!valid(next) || (needsConsent(original, next) && !confirm)) return
       setSaving(true)
-      const { useExamples, ...base } = next
-      void settings(AbortSignal.timeout(12000), { preferences: saved.supportsExamples ? next : base, revision: saved.revision,
-        ...(confirm && { consent: 'transcript', termsConsent: next.terms,
-          ...(saved.supportsExamples && { examplesConsent: useExamples }) }) }).then(value => {
+      void settings(AbortSignal.timeout(12000), { preferences: next, revision: saved.revision,
+        ...(confirm && { consent: 'transcript', termsConsent: next.terms, examplesConsent: next.useExamples }) }).then(value => {
         setSaved(value)
         try { sync.current.channel?.postMessage('reload') } catch { /* ignore */ }
       }, error => {
@@ -316,7 +314,7 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
                 disabled={locked || !catalog} onChange={model => edit({ model })} />
                 {(failed || catalog?.models.length === 0) && <Button size="sm" variant="outline" disabled={locked} onClick={retry}>{t('retry')}</Button>}</>} />
           </>}
-          {referenceOptions.map(({ field, label, hint }) => (field === 'terms' || saved.supportsExamples) && (
+          {referenceOptions.map(({ field, label, hint }) => (
             <KnobRow key={field} title={t(label)} description={t(hint)} descriptionId={`${id}-${label}`}
               onTitleClick={locked ? undefined : () => edit({ [field]: !draft[field] })}
               control={<Switch label={t(label)} describedBy={`${id}-${label}`} checked={draft[field]} disabled={locked}
@@ -338,18 +336,17 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
   }
 }
 
-async function settings(signal: AbortSignal, body?: object) {
+async function settings(signal: AbortSignal, body?: object): Promise<Settings> {
   const response = await fetch(new URL('api/dictation-refine/settings', document.baseURI), {
     signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]), cache: 'no-store',
     ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   })
   if (!response.ok) throw response
   const data = await response.json()
-  const plan = readPlan(data)
   if (!choices(data?.providers) || !choices(data.localModels) || typeof data.macHost !== 'boolean' || typeof data.appleAvailable !== 'boolean'
     || (data.appleReason !== undefined && !isAppleReason(data.appleReason))
-    || !plan) throw new Error('Invalid settings')
-  return { ...data as Settings, ...plan, supportsExamples: Object.hasOwn(data.preferences, 'useExamples') }
+    || !isPlan(data)) throw new Error('Invalid settings')
+  return data as Settings
 }
 
 export function createSettings(ui?: UI, voice?: ReturnType<typeof registerVoice>) {

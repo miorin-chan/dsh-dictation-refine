@@ -3,7 +3,7 @@ import {
   createPassageRefinement, preparePassage,
   type DictationAction, type DraftSnapshot, type PlanScope, type TextRange, type RefinementOutcome, type VoiceRefinement,
 } from '@miorin/dsh-voice-dictation/refinement'
-import { displayNames, readPlan, type Plan } from './preferences.js'
+import { displayNames, isPlan, type Plan } from './preferences.js'
 import { createDictationRegistry, type PipelineLabel } from './pipeline.js'
 
 export type NativeDraft = Pick<InputState, 'draft' | 'draftRev' | 'phase' | 'occurrences'>
@@ -37,12 +37,12 @@ export function projectNativeDraft(state: NativeDraft): DraftSnapshot | undefine
   return { text: text + state.draft.slice(cursor), revision: state.draftRev }
 }
 
-async function fetchPlan(signal: AbortSignal) {
+async function readPlan(signal: AbortSignal) {
   const response = await fetch(new URL('api/dictation-refine/plan', document.baseURI), {
     cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
   })
-  const plan = response.ok ? readPlan(await response.json()) : undefined
-  return plan?.preferences.mode === 'raw' ? undefined : plan
+  const value = response.ok && await response.json()
+  return isPlan(value) && value.preferences.mode !== 'raw' ? value : undefined
 }
 
 async function requestPolish(
@@ -108,7 +108,7 @@ export async function forEditor(
   t: Translate,
   workspaceId?: string,
 ): Promise<VoiceRefinement | undefined> {
-  const plan = await fetchPlan(signal).catch(() => undefined)
+  const plan = await readPlan(signal).catch(() => undefined)
   if (!plan || signal.aborted) return
   return createPlanProvider(sessionId, plan, t, signal, workspaceId)
 }
@@ -208,7 +208,7 @@ export function createPassage(
       if (inflight === planAbort) inflight = undefined
       suspendedSpan = undefined
     }
-    const settings = fetchPlan(AbortSignal.any([signal, planAbort.signal])).catch(() => undefined)
+    const settings = readPlan(AbortSignal.any([signal, planAbort.signal])).catch(() => undefined)
     const transcript = await native(request, signal)
     if (!transcript.ok || !transcript.value.text.trim() || signal.aborted || run !== generation || planAbort.signal.aborted) {
       release()

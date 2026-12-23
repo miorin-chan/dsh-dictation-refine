@@ -239,48 +239,6 @@ async function settle(...panels: { flush(): void }[]) {
   }
 }
 
-test('a running host without example support still provides manual Apple refinement and editable terms', async t => {
-  const preferences = { mode: 'manual', target: 'apple', provider: '', model: '', timeoutMs: 3000, terms: true }
-  const writes: unknown[] = []
-  let response: object = preferences
-  t.mock.method(browser, 'fetch', async (url: URL, init?: RequestInit) => {
-    if (url.pathname.endsWith('/polish')) {
-      const body = JSON.parse(String(init?.body))
-      assert.equal(body.revision, 5)
-      assert.equal(body.trigger, 'manual')
-      return Response.json({ status: 'polished', text: 'Test.', termCount: 1 })
-    }
-    if (init?.method === 'POST') {
-      const body = JSON.parse(String(init.body))
-      writes.push(body)
-      response = body.preferences
-    }
-    return Response.json({ revision: 5 + writes.length, preferences: response, macHost: true, appleAvailable: true,
-      providers: [], localModels: [] })
-  })
-  const { plan, dispose } = mount()
-  t.after(dispose)
-  const signal = new AbortController().signal
-  const editor = await plan('s', signal)
-  assert.equal(editor?.automatic, false)
-  assert.equal(editor?.termsEnabled, true)
-  assert.equal((await editor!.refine('Test', signal, 'manual')).status, 'polished')
-  const panel = mountSettingsPanel()
-  t.after(() => panel.unmount())
-  await settle(panel)
-  const control = (label: string) => findNodes(panel.tree(), n => n.type === 'Switch' && n.props.label === label)[0]
-  assert.equal(control('examples'), undefined)
-  assert.equal(control('terms').props.checked, true)
-  ;(control('terms').props.onChange as (value: boolean) => void)(false)
-  await settle(panel)
-  assert.deepEqual(writes, [{ revision: 5, preferences: { ...preferences, terms: false } }])
-  assert.equal(control('terms').props.checked, false)
-  for (const patch of [{ useExamples: null }, { terms: undefined }, { unknown: true }, { mode: 'raw', terms: false }]) {
-    response = { ...preferences, ...patch }
-    assert.equal(await plan('s', signal), undefined)
-  }
-})
-
 test('examples are opt-in, disclosed on confirmation and cleared when the model is disabled', async t => {
   const initial: Preferences = { ...defaults, mode: 'manual', provider: 'test', model: 'm1', terms: true }
   const writes: { preferences: Preferences; consent?: string; examplesConsent?: boolean; termsConsent?: boolean }[] = []
