@@ -4,11 +4,9 @@ import {
   createSpacedAcronymsDefinition,
   diffToPatches,
   runPipeline,
-  validateConfig,
-  validatePipelineSpec,
+  validateRegisteredPipeline,
   type MorphismDefinition,
   type MorphismRegistry,
-  type MorphismResult,
   type Patch,
   type PipelineSpec,
   type PipelineTrace,
@@ -24,23 +22,12 @@ export {
 }
 
 export const LLM_POLISH_ID = 'llm-polish'
-const MAX_PIPELINE_NODES = 12
 
 export const DEFAULT_PIPELINE: PipelineSpec = {
   version: 1,
   nodes: [
-    {
-      id: 'acronyms',
-      morphismId: SPACED_ACRONYMS_ID,
-      enabled: true,
-      config: {},
-    },
-    {
-      id: 'llm',
-      morphismId: LLM_POLISH_ID,
-      enabled: true,
-      config: {},
-    },
+    { id: 'acronyms', morphismId: SPACED_ACRONYMS_ID, enabled: true, config: {} },
+    { id: 'llm', morphismId: LLM_POLISH_ID, enabled: true, config: {} },
   ],
 }
 
@@ -55,9 +42,10 @@ export function createDictationRegistry(
   llmRun?: MorphismDefinition<Record<string, unknown>>['run'],
   labels?: PipelineLabels,
 ): MorphismRegistry {
-  const baseAcronyms = createSpacedAcronymsDefinition('active')
+  const baseAcronyms = createSpacedAcronymsDefinition()
   const acronymsDef = {
     ...baseAcronyms,
+    maxInstances: 1,
     schema: { fields: [] },
     defaultConfig: {},
     ...(labels?.acronyms ? { label: labels.acronyms } : {}),
@@ -69,34 +57,44 @@ export function createDictationRegistry(
     description: labels?.llmPolishDesc ?? 'Refine phrasing, fillers, self-corrections and context with the selected model.',
     role: 'rewrite',
     execution: 'model',
+    maxInstances: 1,
     schema: { fields: [] },
     defaultConfig: {},
-    run: llmRun ?? ((): MorphismResult => ({ patches: [] })),
+    run: llmRun ?? (() => { throw new Error('Model executor not bound') }),
   }
   return createMorphismRegistry([acronymsDef, llmDef])
 }
 
-const validationRegistry = createDictationRegistry()
+const registry = createDictationRegistry()
+type Plan = { readonly pipeline?: PipelineSpec }
+const nodeFields = new Set(['id', 'morphismId', 'enabled', 'config'])
 
 export function isValidPipelineSpec(value: unknown): value is PipelineSpec {
-  const checked = validatePipelineSpec(value)
-  if (!checked.ok || checked.value.nodes.length > MAX_PIPELINE_NODES) return false
-  return checked.value.nodes.every(node => {
-    const def = validationRegistry.get(node.morphismId)
-    return !def || validateConfig(def.schema, node.config).ok
-  })
+  if (!validateRegisteredPipeline(value, registry).ok) return false
+  const spec = value as PipelineSpec
+  return Object.keys(spec).length === 2 && spec.nodes.every(node => Object.keys(node).every(key => nodeFields.has(key)))
+    && spec.nodes.filter(isModel).length <= 1
 }
 
-export function resolvePipeline(prefs: { readonly pipeline?: PipelineSpec }): PipelineSpec {
+export function resolvePipeline(prefs: Plan): PipelineSpec {
   return prefs.pipeline ?? DEFAULT_PIPELINE
 }
 
-export function hasEnabledMorphism(prefs: { readonly pipeline?: PipelineSpec }, morphismId: string): boolean {
-  return resolvePipeline(prefs).nodes.some(node => node.enabled && node.morphismId === morphismId)
+function isModel(node: PipelineSpec['nodes'][number]) {
+  return registry.get(node.morphismId)?.execution === 'model'
 }
 
-export function hasActivePass(prefs: { readonly pipeline?: PipelineSpec }): boolean {
-  return resolvePipeline(prefs).nodes.some(node => node.enabled)
+export function modelIndex(prefs: Plan): number {
+  return resolvePipeline(prefs).nodes.filter(node => node.enabled).findIndex(isModel)
+}
+
+export function usesModel(prefs: Plan & { mode: string }): boolean {
+  return prefs.mode !== 'raw' && modelIndex(prefs) >= 0
+}
+
+export function executionPlan(prefs: Plan): PipelineSpec {
+  const spec = resolvePipeline(prefs)
+  return { ...spec, nodes: spec.nodes.map(node => isModel(node) ? { ...node, onError: 'abort' } : node) }
 }
 
 /** Attach advisory excerpts to overlapping diff patches using exact excerpt spans in `before`. */

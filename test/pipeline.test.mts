@@ -5,7 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import * as plugin from '../index.js'
 import { defaults, needsConsent, valid, type Preferences } from '../lib/preferences.js'
-import { DEFAULT_PIPELINE, LLM_POLISH_ID, SPACED_ACRONYMS_ID } from '../lib/pipeline.js'
+import { DEFAULT_PIPELINE, LLM_POLISH_ID, SPACED_ACRONYMS_ID, modelIndex } from '../lib/pipeline.js'
 
 const localOnlyPipeline = {
   version: 1 as const,
@@ -41,6 +41,14 @@ test('preferences validation and consent rules support pure-local deterministic 
   assert.equal(needsConsent(localOnly, withLlm), true)
   // Reordering or editing spaced-acronyms while keeping the same consented provider does NOT re-prompt consent.
   assert.equal(needsConsent(withLlm, { ...withLlm, pipeline: { version: 1, nodes: [...DEFAULT_PIPELINE.nodes].reverse() } }), false)
+  assert.equal(modelIndex(withLlm), 1)
+  assert.equal(modelIndex(localOnly), -1)
+  assert.equal(modelIndex({ pipeline: { version: 1, nodes: [{ ...DEFAULT_PIPELINE.nodes[0], enabled: false }, DEFAULT_PIPELINE.nodes[1]] } }), 0)
+  for (const change of [{ provider: 'p2' }, { model: 'm2' }, { terms: true }]) {
+    assert.equal(needsConsent(withLlm, { ...withLlm, ...change }), true)
+  }
+  assert.equal(needsConsent({ ...withLlm, mode: 'manual' }, withLlm), true)
+  assert.equal(needsConsent(withLlm, { ...withLlm, mode: 'manual' }), false)
 })
 
 test('host runs spaced-acronyms locally before llm-polish, supports pure-local mode, and returns PipelineTrace', async t => {
@@ -70,6 +78,7 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   })
 
   const llmInputs: string[] = []
+  let respond = async (text: string) => text.replace(' API 设置', '接口配置').replace('别发', '发')
   ctx.provide('llm', {
     listProviders: () => [{ id: 'mock', name: 'Mock' }],
     listModels: async () => [{ provider: 'mock', id: 'm1', name: 'M1' }],
@@ -78,17 +87,17 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
       async *stream(request) {
         const text = request.messages[0].content[0].text
         llmInputs.push(text)
-        yield { type: 'text-delta', index: 0, text: text.replace(' API 设置', '接口配置').replace('别发', '发') }
+        yield { type: 'text-delta', index: 0, text: await respond(text) }
         yield { type: 'finish', reason: { kind: 'stop' } }
       },
     }),
   })
 
   const mounted = await ctx.plugin(plugin)
-  async function api(path: string, body?: unknown, status = 200) {
+  async function api(path: string, body?: unknown, status = 200, signal?: AbortSignal) {
     const route = routes.get(`/api/dictation-refine/${path}`)!
     const response = await route.fetch(new Request(`http://localhost${route.path}`, body && {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
     }))
     assert.equal(response.status, status)
     if (response.ok) return response.json()
@@ -135,6 +144,49 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   assert.equal(fullRes.trace.steps[0].after, '打开 API 设置，别发。')
   assert.equal(fullRes.trace.steps[1].after, '打开接口配置，发。')
   assert.ok(fullRes.trace.steps[1].patches.some((p: { meta?: { advisories?: unknown[] } }) => p.meta?.advisories?.length))
+
+  const preferences = { ...defaults, mode: 'manual', provider: 'mock', model: 'm1', timeoutMs: 500 }
+  const [local, model] = DEFAULT_PIPELINE.nodes
+  for (const node of [local, model, { ...model, enabled: false }, { ...model, morphismId: 'unknown' },
+    { ...model, timeoutMs: 400 }, { ...model, onError: 'continue' }, { ...local, execution: 'model' }]) {
+    const nodes = [local, model, { ...node, id: 'other' }]
+    await api('settings', { revision: 2, preferences: { ...preferences, pipeline: { version: 1, nodes } } }, 400)
+  }
+  for (const override of [{ timeoutMs: 100 }, { onError: 'continue' }, { execution: 'model' }, { config: { hidden: 1 } }]) {
+    const nodes = [local, { ...model, ...override }]
+    await api('settings', { revision: 2, preferences: { ...preferences, pipeline: { version: 1, nodes } } }, 400)
+  }
+  assert.equal((await api('plan')).revision, 2)
+  assert.equal(llmInputs.length, 1)
+
+  let revision = 2
+  for (const nodes of [[local, model], [model, local]]) {
+    const pipeline = { version: 1, nodes }
+    const plan = await api('settings', { revision, preferences: { ...preferences, pipeline } })
+    assert.deepEqual(plan.preferences.pipeline, pipeline)
+    const input = { ...request, revision: ++revision }
+    const merged = '打开 API。'
+    const expected = nodes[0] === model ? input.text : merged
+    const before = llmInputs.length
+    respond = async text => text
+    assert.equal((await api('polish', input)).text, merged)
+    respond = async () => { throw new Error('provider failed') }
+    assert.deepEqual(await api('polish', input), { status: 'failed', text: input.text, items: [], termCount: 0 })
+    const stop = new AbortController()
+    respond = async () => { stop.abort(); return 'late' }
+    assert.deepEqual(await api('polish', input, 200, stop.signal), { status: 'cancelled', text: input.text, items: [], termCount: 0 })
+    respond = async () => new Promise<string>(resolve => setTimeout(resolve, 550, 'late'))
+    assert.deepEqual(await api('polish', input), { status: 'timeout', text: input.text, items: [], termCount: 0 })
+    assert.deepEqual(llmInputs.slice(before), Array(4).fill(expected))
+  }
+
+  const modelOnly = { version: 1, nodes: [model] }
+  await api('settings', { revision, preferences: { ...preferences, pipeline: modelOnly } })
+  let reads = 0
+  ctx.on('miorin/glossary/resolve', async () => { reads++; return {} })
+  respond = async text => text
+  assert.equal((await api('polish', { ...request, revision: ++revision })).text, request.text)
+  assert.equal(reads, 0)
 
   await mounted.dispose()
 })

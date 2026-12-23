@@ -4,12 +4,12 @@ import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KnobRow, KnobsPanel, KNOBS_INPUT_GROUP_CLASS } from '@miorin/dsh-plugin-knobs-ui'
 import { MorphismsPrimitivesProvider, PipelineEditor, type MorphismsPrimitives } from '@miorin/text-morphisms/react'
 import {
-  LLM_POLISH_ID,
   createDictationRegistry,
-  hasActivePass,
-  hasEnabledMorphism,
+  modelIndex,
+  usesModel,
   resolvePipeline,
 } from '../lib/pipeline.js'
+import { pipelineMessages } from './pipeline-messages.js'
 import { defaults, isAppleReason, isPlan, modelName, needsConsent, valid, validTimeout, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
 
 const APPLE_REASON_KEY = {
@@ -211,7 +211,7 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
     }, [])
 
     const draft = changes ?? saved?.preferences
-    const usesLlm = Boolean(draft && draft.mode !== 'raw' && hasEnabledMorphism(draft, LLM_POLISH_ID))
+    const usesLlm = Boolean(draft && usesModel(draft))
     const usingDSH = usesLlm && draft?.target === 'provider'
     const provider = usingDSH && saved?.providers.some(p => p.id === draft.provider) ? draft.provider : ''
     const { catalog, failed, retry } = useModels(provider)
@@ -223,13 +223,13 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
     const original = saved.preferences
     const locked = saving || state === 'conflict'
     const pending = needsConsent(original, draft)
-    const hasPass = hasActivePass(draft)
+    const hasPass = resolvePipeline(draft).nodes.some(node => node.enabled)
     const local = usesLlm && draft.target === 'local'
     const localMissing = local && !!draft.model && !saved.localModels.some(m => m.id === draft.model)
     const validModel = catalog?.models.some(item => item.id === draft.model)
     const issue = !saved.providers.length ? 'needsProvider' : failed ? 'modelsFailed' : !provider ? draft.provider ? 'missingProvider' : undefined
       : !catalog ? 'modelsLoading' : !catalog.models.length ? 'noModels' : draft.model && !validModel ? 'missingModel' : undefined
-    const origUsesLlm = hasEnabledMorphism(original, LLM_POLISH_ID)
+    const origUsesLlm = usesModel(original)
     const name = origUsesLlm && original.target === 'local' ? saved.localModels.find(m => m.id === original.model)?.name : undefined
     const active = original.mode === 'raw' ? t('raw')
       : `${t(original.mode)} · ${name ?? modelName(original, t('apple'), t('acronyms'))}${original.terms ? ` · ${t('terms')}` : ''}`
@@ -239,7 +239,7 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
       llmPolish: t('llmPolish'),
       llmPolishDesc: t('llmPolishDesc'),
     })
-    const uiLocale = language?.toLowerCase().startsWith('zh') ? 'zh' as const : 'en' as const
+    const order = t(modelIndex(draft) > 0 ? 'beforeModel' : 'modelFirst')
     function edit(patch: Partial<Preferences>, confirm = false) {
       if (locked) return
       sync.current.clean = false
@@ -262,7 +262,7 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
     return <div className="dr-settings" aria-busy={saving}>
       <KnobsPanel scope={scope} heading={t('title')} keepHeadingInAggregate styles={styles} feedback={feedback}>
         <KnobRow title={connected ? t('current', { mode: active }) : active} wrap="wide"
-          description={t(draft.mode === 'auto' ? 'detail' : draft.mode === 'manual' ? 'manualDetail' : saved.renewConsent ? 'renewConsent' : 'rawHint')}
+          description={t(draft.mode === 'auto' ? 'detail' : draft.mode === 'manual' ? 'manualDetail' : 'rawHint')}
           control={<SegmentedControl id={id} className="dr-mode" label={t('title')} disabled={locked} value={draft.mode}
             options={(['raw', 'manual', 'auto'] as const).map(value => ({ value, label: t(value) }))}
             onChange={mode => edit(mode === 'raw' ? { ...original, mode, terms: false }
@@ -279,12 +279,8 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
                   spec={resolvePipeline(draft)}
                   registry={pipelineRegistry}
                   readOnly={locked}
-                  locale={uiLocale}
-                  resolveRefOptions={kind => kind === 'acronyms' ? [{ value: 'active', label: t('acronyms') }] : []}
-                  onChange={pipeline => {
-                    const nextLlm = pipeline.nodes.some(node => node.enabled && node.morphismId === LLM_POLISH_ID)
-                    edit({ pipeline, ...(!nextLlm && { terms: false }) })
-                  }}
+                  messages={pipelineMessages(language)}
+                  onChange={pipeline => edit({ pipeline, ...(modelIndex({ pipeline }) < 0 && { terms: false }) })}
                 />
               </MorphismsPrimitivesProvider>
             </div>} />
@@ -302,7 +298,7 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
               disabled={locked} onChange={model => edit({ model, terms: false,
                 timeoutMs: original.target !== 'local' && draft.timeoutMs === defaults.timeoutMs ? 15000 : draft.timeoutMs })} />} />}
           {usingDSH && <>
-            <KnobRow title={t('service')} description={t('privacy')} wrap="wide"
+            <KnobRow title={t('service')} description={`${t('privacy')} ${order}`} wrap="wide"
               control={<Select label={t('service')} value={draft.provider} placeholder={t('choose')} items={saved.providers}
                 disabled={locked} onChange={provider => edit({ provider, model: '', terms: false })} />} />
             <KnobRow title={t('model')} wrap="wide" feedback={issue ? { tone: issue === 'modelsLoading' ? 'status' : 'alert', text: t(issue) } : undefined}
@@ -318,7 +314,7 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
               onDirty={onTimeoutDirty} onChange={timeoutMs => edit({ timeoutMs })} /></span>} />
           {pending && (validModel ? <Checkbox className="dr-consent" disabled={locked} checked={saving} onChange={() => edit({}, true)}
             label={t(draft.mode === 'auto' ? 'consent' : 'manualConsent', { provider: draft.provider, model: draft.model })
-              + (draft.terms ? ` ${t('termsHint')}` : '')} /> : <p role="status">{t('pending')}</p>)}
+              + ` ${order}` + (draft.terms ? ` ${t('termsHint')}` : '')} /> : <p role="status">{t('pending')}</p>)}
           </>}
         </>}
         {state === 'conflict' && refresh}

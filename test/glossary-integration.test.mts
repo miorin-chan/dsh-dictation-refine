@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import * as refine from '../index.js'
+import { DEFAULT_PIPELINE, type PipelineSpec } from '../lib/pipeline.js'
 
 // Optional sibling checkout, never a runtime or package dependency.
 const bundle = process.env.DICTATION_GLOSSARY_DIR
@@ -22,7 +23,7 @@ test('one real glossary and refinement host share only scoped matches and select
     return () => routes.delete(route.path)
   } } })
   const settings = { format: 2, revision: 1, preferences: { mode: 'manual', target: 'provider', provider: 'test',
-    model: 'editor', terms: true, timeoutMs: 3000 } }
+    model: 'editor', terms: true, timeoutMs: 3000, pipeline: DEFAULT_PIPELINE as PipelineSpec } }
   let global
   const workspaces = new Map()
   ctx.provide('storageDomain', { async open(spec) {
@@ -38,6 +39,7 @@ test('one real glossary and refinement host share only scoped matches and select
   } })
   const sent: string[] = []
   let echo = false
+  let reply = '测试结果。'
   ctx.provide('llm', {
     listProviders: () => [{ id: 'test', name: 'Test' }],
     listModels: async () => [{ provider: 'test', id: 'editor', name: 'Editor' }],
@@ -45,7 +47,7 @@ test('one real glossary and refinement host share only scoped matches and select
       assert.doesNotMatch(request.system, /Atlas|Maya|XYZ|project999|绘画|vocabulary/)
       const text = request.messages[0].content[0].text
       sent.push(text)
-      yield { type: 'text-delta', index: 0, text: echo ? text : '测试结果。' }
+      yield { type: 'text-delta', index: 0, text: echo ? text : reply }
       yield { type: 'finish', reason: { kind: 'stop' } }
     } }),
   })
@@ -129,6 +131,21 @@ test('one real glossary and refinement host share only scoped matches and select
   assert.equal(protectedPhrase.trace.steps[0].after, '打开 A P I 设置，查看 API。')
   assert.equal(protectedPhrase.termCount, 1)
   assert.match(sent.at(-1)!, /接口设置/)
+  for (const nodes of [DEFAULT_PIPELINE.nodes, [...DEFAULT_PIPELINE.nodes].reverse()]) {
+    settings.preferences.pipeline = { version: 1, nodes }
+    const first = sent.length
+    echo = true
+    assert.deepEqual(await review(), { status: 'failed', text: phrase, items: [], termCount: 1 })
+    assert.equal(sent.length, first + 1)
+    echo = false
+    reply = `请先确认。${phrase}`
+    const result = await review()
+    const modelFirst = nodes[0].morphismId === 'llm-polish'
+    assert.ok(sent.at(-1)!.endsWith(modelFirst ? phrase : '打开 A P I 设置，查看 API。'))
+    assert.equal(result.text, modelFirst ? '请先确认。打开 A P I 设置，查看 API。' : reply)
+  }
+  settings.preferences.pipeline = DEFAULT_PIPELINE
+  reply = '测试结果。'
   for (const to of ['A P I', null]) {
     await save('a', [{ from: 'A P I', to }])
     assert.equal((await review()).trace.steps[0].after, phrase)

@@ -44,6 +44,12 @@ ACP sessions and Sideby Note offer the same button and the same comparison.
 
 ## Models and privacy
 
+Dictation and selections share an ordered list of steps.
+By default, acronym merging runs before the model.
+You can reorder, disable, remove or restore steps.
+Acronym merging alone needs no model.
+It respects phrases in your workspace glossary and uses the public list when Draft Glossary is absent.
+
 - **Apple** processes text on the Mac running the DSH host.
   It requires macOS 26 or newer, Swift and an available system language model.
   Speech recognition has separate network settings.
@@ -54,7 +60,8 @@ ACP sessions and Sideby Note offer the same button and the same comparison.
   Neither downloading nor warming up selects a model or registers it with DSH.
 - **DSH** asks you to choose a registered provider and model and confirm when to send text.
   Refinement saves its own choice without changing the conversation model.
-  Each attempt or retry sends the full transcript to the provider and may incur charges.
+  Each attempt or retry sends the current passage or selection as it reaches the model and may incur charges.
+  Earlier steps may already have merged acronyms.
   Loading model lists may also use the network.
 - **Personal terms** are off by default. When enabled, the model can use personal rules
   that match the transcript and the global and workspace words you select in Draft Glossary.
@@ -62,8 +69,8 @@ ACP sessions and Sideby Note offer the same button and the same comparison.
   Check names before sending. The full transcript takes priority when space is tight.
   Refinement also works without Draft Glossary.
 
-Settings apply across the current profile. After upgrading, confirm saved DSH model choices again.
-Previously enabled Apple refinement starts in manual mode.
+Settings apply across the current profile. Changing the destination, switching to automatic sending
+or enabling personal terms requires a new confirmation for a DSH provider.
 The plugin stores no transcript history.
 
 ## If the button disappears

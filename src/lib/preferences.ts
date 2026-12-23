@@ -1,7 +1,6 @@
 import {
-  LLM_POLISH_ID,
-  hasActivePass,
-  hasEnabledMorphism,
+  resolvePipeline,
+  usesModel,
   isValidPipelineSpec,
   type PipelineSpec,
 } from './pipeline.js'
@@ -38,7 +37,6 @@ export interface Settings extends Plan {
   appleReason?: AppleReason
   providers: Choice[]
   localModels: Choice[]
-  renewConsent?: boolean
 }
 
 export const defaults: Preferences = {
@@ -46,7 +44,7 @@ export const defaults: Preferences = {
 }
 
 export function modelName(prefs: Preferences, apple: string, acronyms = 'Acronyms') {
-  if (!hasEnabledMorphism(prefs, LLM_POLISH_ID)) return acronyms
+  if (!usesModel(prefs)) return acronyms
   return prefs.target === 'apple' ? apple : prefs.target === 'local' ? prefs.model : `${prefs.provider} / ${prefs.model}`
 }
 
@@ -64,14 +62,14 @@ export function valid(value: unknown): value is Preferences {
   const hasPipeline = Object.hasOwn(value, 'pipeline')
   if (keys.length !== (hasPipeline ? 7 : 6)) return false
   const { mode, target, provider, model, terms, timeoutMs, pipeline } = value as Partial<Preferences>
-  if (hasPipeline && pipeline !== undefined && !isValidPipelineSpec(pipeline)) return false
+  if (hasPipeline && !isValidPipelineSpec(pipeline)) return false
   const prefs = value as Preferences
-  const usesLlm = hasEnabledMorphism(prefs, LLM_POLISH_ID)
+  const usesLlm = usesModel(prefs)
   return (mode === 'raw' || mode === 'manual' || mode === 'auto') && identifier(provider) && identifier(model)
-    && (mode === 'raw' || hasActivePass(prefs))
-    && (target === 'apple' || (target === 'local' && !provider && (mode === 'raw' || !usesLlm || !!model))
-      || (target === 'provider' && (mode === 'raw' || !usesLlm || !!(provider && model))))
-    && validTimeout(timeoutMs) && typeof terms === 'boolean' && ((mode !== 'raw' && usesLlm) || !terms)
+    && (mode === 'raw' || resolvePipeline(prefs).nodes.some(node => node.enabled))
+    && (target === 'apple' || (target === 'local' && !provider && (!usesLlm || !!model))
+      || (target === 'provider' && (!usesLlm || !!(provider && model))))
+    && validTimeout(timeoutMs) && typeof terms === 'boolean' && (usesLlm || !terms)
 }
 
 export function isPlan(value: unknown): value is Plan {
@@ -80,30 +78,12 @@ export function isPlan(value: unknown): value is Plan {
 }
 
 export function needsConsent(saved: Preferences, next: Preferences) {
-  const savedLlm = saved.mode !== 'raw' && hasEnabledMorphism(saved, LLM_POLISH_ID)
-  const nextLlm = next.mode !== 'raw' && hasEnabledMorphism(next, LLM_POLISH_ID)
-  return nextLlm && next.target === 'provider' && (!savedLlm || saved.target !== 'provider'
+  return usesModel(next) && next.target === 'provider' && (!usesModel(saved) || saved.target !== 'provider'
     || next.provider !== saved.provider || next.model !== saved.model || (next.mode === 'auto' && saved.mode !== 'auto')
     || (next.terms && !saved.terms))
 }
 
-// Read the old record in place. Only an explicit save writes the new format.
-export function readChoice(value: unknown): Plan & { renewConsent?: boolean } {
-  if (isPlan(value) && 'format' in value && value.format === 2) {
-    return { preferences: value.preferences, revision: value.revision }
-  }
-  if (!value || typeof value !== 'object' || !('enabled' in value) || typeof value.enabled !== 'boolean') {
-    throw new TypeError('Invalid dictation settings')
-  }
-  const { preferences: old, revision } = value as { preferences?: Record<string, unknown>; revision?: number }
-  const apple = old?.mode === 'apple'
-  return {
-    revision: typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0 ? revision : 0,
-    preferences: {
-      ...defaults, target: apple ? 'apple' : 'provider', mode: apple && value.enabled ? 'manual' : 'raw',
-      provider: identifier(old?.provider) ? old.provider : '', model: identifier(old?.model) ? old.model : '',
-      timeoutMs: validTimeout(old?.timeoutMs) ? old.timeoutMs : defaults.timeoutMs,
-    },
-    ...(old?.mode === 'provider' && { renewConsent: true }),
-  }
+export function readChoice(value: unknown): Plan {
+  if (!isPlan(value) || !('format' in value) || value.format !== 2) throw new TypeError('Invalid dictation settings')
+  return { preferences: value.preferences, revision: value.revision }
 }

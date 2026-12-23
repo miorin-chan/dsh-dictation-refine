@@ -9,13 +9,12 @@ import { buildInstructions, polish } from '../lib/polish.js'
 import { echoedReferences, lookupGlossary, referencePrefixes } from '../lib/references.js'
 import { advisory } from '../lib/advisory.js'
 import {
-  LLM_POLISH_ID,
   SPACED_ACRONYMS_ID,
   attachAdvisoriesToPatches,
   createDictationRegistry,
   diffToPatches,
-  hasEnabledMorphism,
-  resolvePipeline,
+  executionPlan,
+  usesModel,
   runPipeline,
 } from '../lib/pipeline.js'
 
@@ -34,7 +33,6 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-// Leave schema input intact, including earlier records. Opening the domain never opts a user in.
 const valueSchema = {
   parse(value: unknown) { readChoice(value); return value },
   safeParse(value: unknown) {
@@ -63,14 +61,14 @@ export async function apply(ctx: Context, config: Config = {}) {
     const value = choices.get('automatic')
     if (value === undefined) return { revision: 0, preferences: defaults }
     const saved = readChoice(value)
-    if (!macHost && saved.preferences.target === 'apple') {
+    if (!macHost && usesModel(saved.preferences) && saved.preferences.target === 'apple') {
       saved.preferences = { ...saved.preferences, mode: 'raw', target: 'provider', terms: false }
     }
     return saved
   }
 
   const initial = plan().preferences
-  if (macHost && initial.mode !== 'raw' && hasEnabledMorphism(initial, LLM_POLISH_ID) && initial.target === 'apple') apple.warm()
+  if (macHost && usesModel(initial) && initial.target === 'apple') apple.warm()
 
   async function settings(request: Request): Promise<Settings> {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)])
@@ -83,8 +81,8 @@ export async function apply(ctx: Context, config: Config = {}) {
     if (body) {
       const next: Preferences = body.preferences
       const { preferences: prev, revision } = plan()
-      const nextLlm = next.mode !== 'raw' && hasEnabledMorphism(next, LLM_POLISH_ID)
-      const prevLlm = prev.mode !== 'raw' && hasEnabledMorphism(prev, LLM_POLISH_ID)
+      const nextLlm = usesModel(next)
+      const prevLlm = usesModel(prev)
       if (changing || revision !== body.revision) throw new Conflict()
       if (nextLlm && next.target === 'local' && !localModels.some(item => item.id === next.model)) throw new Invalid()
       if (nextLlm && next.target === 'apple' && !status.available && (!prevLlm || prev.target !== 'apple'
@@ -121,8 +119,8 @@ export async function apply(ctx: Context, config: Config = {}) {
       throw new Conflict()
     }
     const signal = AbortSignal.any([lifetime.signal, request.signal])
-    const spec = resolvePipeline(prefs)
-    const merge = hasEnabledMorphism(prefs, SPACED_ACRONYMS_ID)
+    const spec = executionPlan(prefs)
+    const merge = spec.nodes.some(node => node.enabled && node.morphismId === SPACED_ACRONYMS_ID)
     const withReferences = prefs.terms && body.sessionId !== undefined
     const { acronyms, references } = await lookupGlossary(ctx, {
       sessionId: body.sessionId ?? '', workspaceId: body.workspaceId,
@@ -176,10 +174,10 @@ export async function apply(ctx: Context, config: Config = {}) {
     if (signal.aborted || llmStatus === 'cancelled') {
       return { status: 'cancelled', text: body.text, items: [], termCount: 0 }
     }
+    if (trace.aborted || llmStatus === 'timeout' || llmStatus === 'failed') {
+      return { status: llmStatus === 'timeout' ? 'timeout' : 'failed', text: body.text, items: [], termCount }
+    }
     if (trace.output === body.text) {
-      if (llmStatus === 'timeout' || llmStatus === 'failed') {
-        return { status: llmStatus, text: body.text, items: [], termCount }
-      }
       return { status: 'unchanged', text: body.text, items: [], termCount, ...notice }
     }
     return { status: 'polished', text: trace.output, items, termCount, trace, ...notice }

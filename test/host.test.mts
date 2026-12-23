@@ -42,13 +42,12 @@ test('macOS hosts expose fine-grained appleReason on /settings when Apple is una
   await mounted.dispose()
 })
 
-test('upgrade, trigger and glossary consent are enforced before dispatch, independently of speech', async t => {
+test('trigger and glossary consent are enforced before dispatch, independently of speech', async t => {
   t.mock.method(os, 'platform', () => 'linux')
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   const routes = new Map<string, ConnectionFetchRoute>()
-  let saved: unknown = { enabled: true, revision: 6, consent: 'full-transcript',
-    preferences: { ...manual, mode: 'provider', autoPolish: true, terms: true } }
+  let saved: unknown = { format: 2, revision: 6, preferences: { ...manual, mode: 'raw' } }
   ctx.provide('storageDomain', { async open(spec) {
     assert.equal(spec.name, 'dictation_refine')
     return { table: () => ({ get: () => spec.tables.choices.valueSchema.parse(saved),

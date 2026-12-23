@@ -141,7 +141,15 @@ span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`�
 模型仅收到润色指令、经过前置本地步骤后的文本和用户允许的参考，草稿前后文、会话与工作区标识不放进模型请求。
 中文及中英混说听写沿用中文润色指令，非中文（含纯英文与日文假名等）自动使用等价英文指令。
 
-## 术语和升级
+## 步骤与术语授权
+
+设置页和 Host 共用 `createDictationRegistry`。
+`PipelineEditor` 按注册表展示步骤、公开参数和可添加项。
+保存时用 `validateRegisteredPipeline` 拒绝未知步骤、重复实例或未公开参数。
+停用的步骤计入实例上限。节点只保存标识、算子、开关和公开配置。
+`execution` 决定是否需要模型，Host 在执行前为模型固定 `onError: 'abort'`。
+模型失败、超时、回显参考或取消时丢弃中间改写。
+模型成功但没有改动时继续执行下游步骤。
 
 启用缩写或参考时，Host 调用一次 `ctx.serial('miorin/glossary/resolve', request, signal)`。
 请求带 `sessionId`、可选 `workspaceId` 和两个视图开关 `acronyms`、`references`。
@@ -163,8 +171,6 @@ DSH 使用预备调用公布的窗口，无元数据时以 4096 为估算基准�
 估算不能保证服务商接收请求，始终只尝试一次生成。
 
 继续使用配置档存储域 `dictation_refine` 版本 1 的 `choices` 表、`automatic` 键。
-读取旧记录不会写回。旧 DSH 选择保留服务商和模型，重新确认前使用原文。
-旧版已启用的 Apple 选择改为手动，非 Mac 回到原文。
 术语参考默认关闭。主动保存后写入 `format: 2` 和递增的修订号。
 旧实现与实验记录可从本仓库 `27e3cd0` 的同名文档回看。
 
