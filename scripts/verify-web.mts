@@ -227,6 +227,16 @@ export function apply(ctx) {
       assert.deepEqual(await review(), closed)
       assert.deepEqual(await page.eval(`[...document.querySelectorAll('[data-voice-action]')].map(e => e.dataset.voiceAction)`), ['compare'])
       await shot('done')
+      // The covered text cannot take a caret, so it reads as a button: one click accepts it, the next one places the caret.
+      await click(action('compare'))
+      await wait(layer)
+      assert.equal(await page.eval(`getComputedStyle(document.querySelector('${layer}')).cursor`), 'pointer')
+      await press('侧边栏', layer)
+      assert.deepEqual(await review(), closed)
+      await expectDraft('说明：' + polished)
+      await press('侧边栏')
+      assert.deepEqual(await page.eval(`(()=>{ const s = getSelection()
+        return [s.isCollapsed, document.querySelector('${editor}').contains(s.anchorNode)] })()`), [true, true])
       await click(action('compare'))
       await wait(layer)
       await page.key('Escape')
@@ -276,11 +286,11 @@ export function apply(ctx) {
       await wait(`${action('compare')} [data-voice-warning]`)
       await shot('warning')
 
-      // Changing the passage by hand retires its comparison.
+      // Changing the passage by hand keeps the untouched edits available for comparison.
       await press('侧边栏')
       await page.session.send('Input.insertText', { text: '新' })
       await sleep(300)
-      assert.equal(await page.eval(`Boolean(${bySel('[data-voice-action]')})`), false)
+      assert.deepEqual(await page.eval(`[...document.querySelectorAll('[data-voice-action]')].map(e => e.dataset.voiceAction)`), ['compare'])
 
       // In a long draft the comparison wraps and scrolls with the text, and stays inside the card.
       const line = (n: number) => `第${n}行，这一行写得比较长，用来确认换行和滚动都与原来的文字一致，不会错位。`
