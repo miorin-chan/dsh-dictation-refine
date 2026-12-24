@@ -28,7 +28,7 @@ delete process.env.DSH_PROFILE_DIR
 try {
   for (const directory of [workspace, speech, ...shots ? [shots] : []]) await mkdir(directory, { recursive: true })
   await writeFile(join(speech, 'package.json'), JSON.stringify({ name: '@fixture/voice', type: 'module', version: '0.0.1',
-    exports: { '.': './index.js' }, engines: { dsh: '>=0.3.0-rc.4 <0.3.1-0' }, dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+    exports: { '.': './index.js' }, engines: { dsh: '>=0.4.0-alpha.1 <0.4.1-0' }, dsh: { bundle: { patch: './cordis.patch.yml' } } }))
   await writeFile(join(speech, 'cordis.patch.yml'), `- insert:
     - id: speech-to-text
       name: '@deepseek-ai/dsh-experimental-speech-to-text'
