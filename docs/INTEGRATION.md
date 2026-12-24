@@ -122,15 +122,21 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 | `POST /settings` | 传 `revision` 和完整 `preferences`。新增 DSH 外发、更换服务商或模型、改为自动、开启任一参考时确认 `consent: 'transcript'`，按启用项另传 `termsConsent: true`、`examplesConsent: true`。 |
 | `POST /polish` | 传 `{ revision, text, trigger, sessionId?, workspaceId? }`，其中 `trigger` 为 `manual` 或 `auto`。只使用宿主已保存的目标。 |
 
-设置页仅在已加载、无未保存改动且无保存或超时编辑进行时，随窗口聚焦、
-标签页恢复可见或同源 `BroadcastChannel`（`dsh-dictation-refine`）静默重载 `GET /settings`，
-以便自动发现新下载的本地指令模型并同步多标签页修改；重载失败不覆盖当前界面状态。
+设置页的读写集中在 `src/lib/settings-store.ts`。改动先显示，再在后台保存，页面不因保存而锁定。
+同一时间只有一个 `POST /settings`，期间的后续改动合并为下一次请求。
+需要授权的改动停在草稿里，用户同意的是当时那份草稿，之后再改须重新确认。
+保存失败时回到上次保存的设置。
+返回 409 时锁定页面，直到用户重新加载。没有等待中的改动时，窗口聚焦、
+标签页恢复可见或收到同源 `BroadcastChannel`（`dsh-dictation-refine`）会静默重载 `GET /settings`，
+以便发现新下载的本地指令模型并同步多标签页修改。
+重载失败不覆盖当前界面状态。
 
 `preferences` 有 `mode`（`raw`、`manual`、`auto`）、`target`（`apple`、`provider`、`local`）、`provider`、
 `model`、`timeoutMs`、`terms`、`useExamples` 与可选的 `pipeline`（`@miorin/text-morphisms` `PipelineSpec` v1，
 缺省等价于 `[spaced-acronyms（开）→ llm-polish（开）]`）。
 注册表另提供可选的单例分块步骤 `sentence-chunks`（参数 `trailingPunctuation`、`mergeRepairs`、`minUnits`、
 `maxUnits`）；在设置页启用后自动展开子选项，停用时自动收起，添加时若存在模型步骤会自动插到其前。
+数字选项在回车或离开输入框时取整并限制到范围内，然后保存一次。
 `trailingPunctuation`（`keep` / `strip-period` / `strip-all`）仅在每行末句机械去除标点，
 并在模型改写后直接裁剪 `Patch[]` 末尾重新加上的标点，不修改模型提示词。
 启用分块后下游模型在同次请求的 `timeoutMs` 剩余预算内逐块执行，跨块去重累计术语与例句计数，
@@ -204,12 +210,29 @@ DSH 使用预备调用公布的窗口，无元数据时以 4096 为估算基准�
 主动保存后写入 `format: 2` 和递增的修订号。
 旧实现与实验记录可从本仓库 `27e3cd0` 的同名文档回看。
 
+## 设置页验证 · 2026-12-24
+
+先构建本插件，再运行 `node scripts/verify-settings.mts`，`--dark` 和 `--shots <目录>` 的用法与下节相同。
+[脚本](../scripts/verify-settings.mts) 在一次性 DSH Web 配置档中选用本机模拟服务商，只列出模型，不发送文字。
+浅色和深色均通过：
+
+- 选好服务商和模型前不保存，同意后才启用手动模式。
+  开启术语参考和改为自动会再次询问，取消后回到已保存的设置。
+- 「短句分块」一次选择即添加到模型步骤之前。
+  从步骤菜单选「上移」后，新顺序立即保存。
+- 在数字框里连续输入 `120` 时焦点不丢、没有请求，按回车只保存一次。
+  等待时间填 `99` 会改为 15 秒。
+- 1000、760 和 390 像素宽时内容不超出设置区。
+
+另用临时脚本在 1440 和 390 像素宽的浅色界面测量过其余七种语言的布局，文字与控件没有挤压或溢出。
+未测试 Apple 和本地模型分支。
+
 ## 逐处切换与选区润色验证 · 2026-12-21
 
 先构建本插件，再运行 `node scripts/verify-web.mts`，加 `--dark` 检查深色界面，加 `--shots <目录>` 保存截图。
-[脚本](../scripts/verify-web.mts) 在一次性 DSH Web `0.3.0-rc.4` 配置档中使用固定转写、
+[脚本](../scripts/verify-web.mts) 在一次性 DSH Web 配置档中使用固定转写、
 本机模拟模型和振荡器音轨，不接触真实麦克风或外部服务。
-浅色和深色均通过：
+浅色和深色均在 `0.3.0-rc.4` 通过，2026-12-24 在 `0.4.0-alpha.1` 重跑通过：
 
 - 手动润色后对照层与输入框的位置、大小和文字起点一致，输入卡片高度不变。
   悬停卡片显示带删除线的旧词，单击切换，再次单击回到原状。

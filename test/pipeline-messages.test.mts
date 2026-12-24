@@ -21,8 +21,8 @@ test('pipeline controls and form validation use the active language, including r
   assert.equal(pipelineMessages('zh-Hans').moveUp, '上移')
   assert.equal(pipelineMessages('PT_BR').moveUp, 'Mover para cima')
   assert.equal(pipelineMessages('fr-CA').moveUp, 'Monter')
-  assert.equal(pipelineMessages('it'), MESSAGES_EN)
-  assert.equal(pipelineMessages(), MESSAGES_EN)
+  assert.equal(pipelineMessages('it'), pipelineMessages('en'))
+  assert.equal(pipelineMessages(), pipelineMessages('en'))
 })
 
 test('both consent modes disclose selection, destination and order separately from the reference options', () => {

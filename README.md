@@ -90,7 +90,7 @@ The glossary stores candidates separately from model references.
 ## If the button disappears
 
 Failure, timeout or cancellation keeps your original words.
-You can retry manually. The default wait is three seconds, adjustable from 500 to 15,000 ms.
+You can retry manually. The default wait is three seconds, adjustable from 0.5 to 15 seconds.
 There is no automatic model fallback. Starting another recording, switching sessions,
 rewriting a large part of the passage or an uncertain location ends the action and removes its marks.
 A small hand edit settles only the suggestion it touches; the others remain reviewable and switchable.

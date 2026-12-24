@@ -1,5 +1,6 @@
 import {
   hasActiveRewrite,
+  modelIndex,
   resolvePipeline,
   usesModel,
   isValidPipelineSpec,
@@ -103,6 +104,18 @@ export function needsConsent(saved: Preferences, next: Preferences) {
   return usesModel(next) && next.target === 'provider' && (!usesModel(saved) || !sameModelTarget(saved, next)
     || (next.mode === 'auto' && saved.mode !== 'auto')
     || (next.terms && !saved.terms) || (next.useExamples && !saved.useExamples))
+}
+
+/** Labels that tell the user what a DSH model receives under these preferences, statement first. */
+export function disclosures(prefs: Preferences) {
+  return {
+    statement: prefs.mode === 'auto' ? 'consent' : 'manualConsent',
+    details: [
+      modelIndex(prefs) > 0 ? 'beforeModel' : 'modelFirst',
+      ...(prefs.terms ? ['termsHint'] as const : []),
+      ...(prefs.useExamples ? ['examplesHint'] as const : []),
+    ],
+  } as const
 }
 
 export function readChoice(value: unknown): Plan {
