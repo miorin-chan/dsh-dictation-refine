@@ -3,9 +3,10 @@ import { test } from 'node:test'
 import os from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
+import { createPassageRefinement } from '@miorin/dsh-voice-dictation/refinement'
 import * as plugin from '../index.js'
 import { defaults, needsConsent, valid, type Preferences } from '../lib/preferences.js'
-import { DEFAULT_PIPELINE, LLM_POLISH_ID, SPACED_ACRONYMS_ID, modelIndex } from '../lib/pipeline.js'
+import { DEFAULT_PIPELINE, LLM_POLISH_ID, SENTENCE_CHUNKS_ID, SPACED_ACRONYMS_ID, modelIndex } from '../lib/pipeline.js'
 
 const localOnlyPipeline = {
   version: 1 as const,
@@ -258,6 +259,166 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   assert.deepEqual(searches, Array(calls.length).fill(request.text))
   assert.equal(llmInputs.length, providerCalls)
   glossary()
+
+  await mounted.dispose()
+})
+
+test('sentence-chunks step validates config, runs llm per chunk with shared timeout and deduped counts, and yields a valid trace', async t => {
+  const chunkNode = (config: Record<string, unknown>, enabled = true) => ({
+    id: 'chunks', morphismId: SENTENCE_CHUNKS_ID, enabled, config,
+  })
+  const basePrefs: Preferences = { ...defaults, mode: 'manual', provider: 'mock', model: 'm1', timeoutMs: 500 }
+
+  assert.equal(valid({
+    ...basePrefs,
+    pipeline: { version: 1, nodes: [DEFAULT_PIPELINE.nodes[0], chunkNode({ minUnits: 6, maxUnits: 32, mergeRepairs: false }), DEFAULT_PIPELINE.nodes[1]] },
+  }), true)
+  // Reject invalid ranges, unknown keys, and segment-only pipelines without an active rewrite.
+  for (const bad of [{ minUnits: 0 }, { maxUnits: 2 }, { mergeRepairs: 'yes' }, { extra: 1 }]) {
+    assert.equal(valid({ ...basePrefs, pipeline: { version: 1, nodes: [chunkNode(bad), DEFAULT_PIPELINE.nodes[1]] } }), false)
+  }
+  assert.equal(valid({
+    ...basePrefs,
+    pipeline: {
+      version: 1,
+      nodes: [
+        { ...DEFAULT_PIPELINE.nodes[0], enabled: false },
+        chunkNode({ minUnits: 8, maxUnits: 48, mergeRepairs: true }),
+        { ...DEFAULT_PIPELINE.nodes[1], enabled: false },
+      ],
+    },
+  }), false)
+
+  t.mock.method(os, 'platform', () => 'linux')
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const routes = new Map<string, ConnectionFetchRoute>()
+  let saved: unknown
+  ctx.provide('storageDomain', {
+    async open(spec) {
+      return {
+        table: () => ({
+          get: () => saved === undefined ? undefined : spec.tables.choices.valueSchema.parse(saved),
+          put: async (_k, v) => { saved = spec.tables.choices.valueSchema.parse(v) },
+        }),
+        close() {},
+      }
+    },
+  })
+  ctx.provide('connection', {
+    fetch: {
+      register(route: ConnectionFetchRoute) {
+        routes.set(route.path, route)
+        return () => routes.delete(route.path)
+      },
+    },
+  })
+
+  const llmInputs: string[] = []
+  let respond = async (text: string) => `${text}\n`
+  ctx.provide('llm', {
+    listProviders: () => [{ id: 'mock', name: 'Mock' }],
+    listModels: async () => [{ provider: 'mock', id: 'm1', name: 'M1' }],
+    prepareCall: async config => ({
+      config,
+      async *stream(request) {
+        const text = request.messages[0].content[0].text
+        llmInputs.push(text)
+        yield { type: 'text-delta', index: 0, text: await respond(text) }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      },
+    }),
+  })
+  ctx.on('miorin/glossary/resolve', async () => ({
+    acronyms: { entries: [{ term: 'API', source: 'base' }], protectedRanges: () => [] },
+    references: {
+      match: text => text.includes('绘画') ? [{ from: '绘画', to: '会话', source: 'workspace' }] : [],
+      vocabulary: [{ text: 'Atlas', source: 'workspace' }],
+    },
+    examples: { pinned: ['固定例句。'], search: () => [] },
+  }))
+
+  const mounted = await ctx.plugin(plugin)
+  async function api(path: string, body?: unknown, status = 200) {
+    const route = routes.get(`/api/dictation-refine/${path}`)!
+    const response = await route.fetch(new Request(`http://localhost${route.path}`, body && {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }))
+    assert.equal(response.status, status)
+    if (response.ok) return response.json()
+  }
+
+  const chunkedSpec = {
+    version: 1 as const,
+    nodes: [
+      DEFAULT_PIPELINE.nodes[0],
+      chunkNode({ minUnits: 8, maxUnits: 48, mergeRepairs: true }),
+      DEFAULT_PIPELINE.nodes[1],
+    ],
+  }
+  await api('settings', {
+    revision: 0,
+    consent: 'transcript',
+    termsConsent: true,
+    examplesConsent: true,
+    preferences: { ...basePrefs, terms: true, useExamples: true, pipeline: chunkedSpec },
+  })
+
+  const input = '打开 A P I 的绘画设置。哦不对。先别发。 我们再核对当前绘画记录，先别发。'
+  respond = async text => {
+    const body = text.split('\n口述原文\n')[1] ?? text
+    return `${body.replace('先别发', '先发').replace('绘画', '会话')}\n`
+  }
+  const result = await api('polish', { revision: 1, trigger: 'manual', sessionId: 's1', text: input })
+  assert.equal(result.status, 'polished')
+  assert.equal(llmInputs.length, 2)
+  assert.ok(llmInputs[0].endsWith('\n口述原文\n打开 API 的绘画设置。哦不对。先别发。'))
+  assert.ok(llmInputs[1].endsWith('\n口述原文\n我们再核对当前绘画记录，先别发。'))
+  assert.equal(result.text, '打开 API 的会话设置。哦不对。先发。 我们再核对当前会话记录，先发。')
+  // Deduplicated across chunks: 1 matched rule + 1 vocabulary word = 2 terms; 1 pinned example; repeated advisory quote collapsed.
+  assert.equal(result.termCount, 2)
+  assert.equal(result.exampleCount, 1)
+  assert.deepEqual(result.items, [{ before: '先别发', after: '先发' }])
+  assert.equal(result.trace.steps[1].morphismId, SENTENCE_CHUNKS_ID)
+  assert.equal(result.trace.steps[1].status, 'unchanged')
+
+  // Verify @miorin/dsh-voice-dictation accepts the trace without falling back.
+  let draft = input
+  const controller = createPassageRefinement(
+    () => ({
+      readDraft: () => ({ text: draft, revision: 1 }),
+      replace(next) { draft = next; return { kind: 'applied', anchor: { draft, fragment: next, start: 0, end: next.length, revision: 1 } } },
+    }),
+    () => {},
+  )
+  controller.attach({
+    original: input,
+    showing: 'original',
+    plan: {
+      model: 'mock / m1',
+      stepTitle: id => id === 'spaced-acronyms' ? 'Acronyms' : id === 'llm-polish' ? 'mock / m1' : 'Chunks',
+      async refine() { return result },
+    },
+  }, { anchor: { draft: input, fragment: input, start: 0, end: input.length, revision: 1 } })
+  await controller.apply()
+  const diff = controller.read()?.diff
+  assert.ok(diff?.some(seg => seg.kind === 'edit' && seg.steps && seg.steps.length >= 2))
+
+  // Failure on chunk 2 (echoed reference) rolls back the entire passage.
+  let callIndex = 0
+  respond = async text => {
+    const body = text.split('\n口述原文\n')[1] ?? text
+    return ++callIndex === 2 ? `${body}\n固定例句。` : body.replace('先别发', '先发')
+  }
+  const echoed = await api('polish', { revision: 1, trigger: 'manual', sessionId: 's1', text: input })
+  assert.equal(echoed.status, 'failed')
+  assert.equal(echoed.text, input)
+
+  // Shared timeoutMs budget aborts when cumulative chunk runtime exceeds 500ms.
+  respond = async () => new Promise<string>(resolve => setTimeout(resolve, 320, '完成。'))
+  const timedOut = await api('polish', { revision: 1, trigger: 'manual', sessionId: 's1', text: input })
+  assert.equal(timedOut.status, 'timeout')
+  assert.equal(timedOut.text, input)
 
   await mounted.dispose()
 })

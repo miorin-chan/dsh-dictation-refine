@@ -49,7 +49,9 @@ ACP sessions and Sideby Note offer the same button and the same comparison.
 
 Dictation and selections share an ordered list of steps.
 By default, acronym merging runs before the model.
-You can reorder, disable, remove or restore steps.
+You can reorder, disable, remove or restore steps, or add the optional **Sentence chunks** step before the model
+so smaller models polish short sentences (with tiny or self-correction fragments merged back) one chunk
+at a time within the same wait limit.
 Acronym merging alone needs no model.
 It respects phrases in your workspace glossary and uses the public list when Draft Glossary is absent.
 

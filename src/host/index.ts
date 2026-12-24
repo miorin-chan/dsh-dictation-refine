@@ -6,8 +6,8 @@ import { createAppleBridge, isMacHost } from '../lib/apple.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
 import { defaults, needsConsent, readChoice, readPlan, type Choice, type Settings } from '../lib/preferences.js'
 import { buildInstructions, polish } from '../lib/polish.js'
-import { echoedReferences, lookupGlossary, noReferences, referencePrefixes } from '../lib/references.js'
-import { advisory, summarize } from '../lib/advisory.js'
+import { echoedReferences, lookupGlossary, noReferences, referenceEntryKeys, referencePrefixes } from '../lib/references.js'
+import { advisory, summarize, type Advisory } from '../lib/advisory.js'
 import {
   SPACED_ACRONYMS_ID,
   attachAdvisoriesToPatches,
@@ -133,13 +133,22 @@ export async function apply(ctx: Context, config: Config = {}) {
     const notice = merge && !acronyms ? { skippedAcronyms: true } : {}
     if (signal.aborted) return { status: 'cancelled', text: body.text, items: [], ...noReferences }
 
-    let included = noReferences
+    const usedTerms = new Set<string>()
+    const usedExamples = new Set<string>()
+    let included: { termCount: number; exampleCount: number } = noReferences
     let llmStatus: 'polished' | 'unchanged' | 'timeout' | 'failed' | 'cancelled' | undefined
-    const items: { before: string; after: string }[] = []
+    const allHints: Advisory[] = []
+    let deadlineMs: number | undefined
 
     const registry = createDictationRegistry(async (stepText) => {
-      const stepResult = await polish(stepText, prefs, async (text, stop) => {
-        const { prefixes, counts } = referencePrefixes(text, withReferences ? references : undefined, withExamples ? examples : undefined)
+      deadlineMs ??= Date.now() + prefs.timeoutMs
+      const remainingMs = deadlineMs - Date.now()
+      if (remainingMs <= 0) {
+        llmStatus = 'timeout'
+        throw new Error('timeout')
+      }
+      const stepResult = await polish(stepText, { timeoutMs: remainingMs }, async (text, stop) => {
+        const { prefixes } = referencePrefixes(text, withReferences ? references : undefined, withExamples ? examples : undefined)
         stop.throwIfAborted()
         const prompt = buildInstructions(text)
         const output = prefs.target === 'apple'
@@ -152,7 +161,12 @@ export async function apply(ctx: Context, config: Config = {}) {
           || output.prefixCount < 0 || output.prefixCount > prefixes.length) {
           throw new Error('Invalid dictation response')
         }
-        included = counts[output.prefixCount]
+        if (output.prefixCount > 0) {
+          const usage = referenceEntryKeys(prefixes[output.prefixCount - 1])
+          for (const key of usage.termKeys) usedTerms.add(key)
+          for (const key of usage.exampleKeys) usedExamples.add(key)
+          included = { termCount: usedTerms.size, exampleCount: usedExamples.size }
+        }
         if (output.prefixCount && echoedReferences(output.text, text, prefixes[output.prefixCount - 1])) {
           throw new Error('Repeated dictation references')
         }
@@ -162,10 +176,13 @@ export async function apply(ctx: Context, config: Config = {}) {
       if (stepResult.status === 'cancelled' || stepResult.status === 'timeout' || stepResult.status === 'failed') {
         throw new Error(stepResult.status)
       }
-      if (stepResult.status === 'unchanged' || stepResult.text === stepText) return { patches: [] }
-      const hints = advisory(stepText, stepResult.text)
-      items.push(...summarize(hints))
-      const patches = attachAdvisoriesToPatches(diffToPatches(stepText, stepResult.text), hints)
+      let edited = stepResult.text
+      if (!/^\s/u.test(stepText)) edited = edited.trimStart()
+      if (!/\s$/u.test(stepText)) edited = edited.trimEnd()
+      if (stepResult.status === 'unchanged' || edited === stepText) return { patches: [] }
+      const hints = advisory(stepText, edited)
+      allHints.push(...hints)
+      const patches = attachAdvisoriesToPatches(diffToPatches(stepText, edited), hints)
       return { patches }
     })
 
@@ -184,6 +201,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     if (trace.output === body.text) {
       return { status: 'unchanged', text: body.text, items: [], ...included, ...notice }
     }
+    const items = summarize(allHints)
     return { status: 'polished', text: trace.output, items, ...included, trace, ...notice }
   }
 

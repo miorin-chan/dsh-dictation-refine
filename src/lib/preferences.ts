@@ -1,4 +1,5 @@
 import {
+  hasActiveRewrite,
   resolvePipeline,
   usesModel,
   isValidPipelineSpec,
@@ -74,7 +75,7 @@ export function valid(value: unknown): value is Preferences {
   const prefs = value as Preferences
   const usesLlm = usesModel(prefs)
   return (mode === 'raw' || mode === 'manual' || mode === 'auto') && identifier(provider) && identifier(model)
-    && (mode === 'raw' || resolvePipeline(prefs).nodes.some(node => node.enabled))
+    && (mode === 'raw' || hasActiveRewrite(prefs))
     && (target === 'apple' || (target === 'local' && !provider && (!usesLlm || !!model))
       || (target === 'provider' && (!usesLlm || !!(provider && model))))
     && validTimeout(timeoutMs) && typeof terms === 'boolean' && typeof useExamples === 'boolean'

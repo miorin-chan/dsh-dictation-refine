@@ -35,6 +35,22 @@ function selectExamples(text: string, view?: ExampleReferences) {
 interface ReferenceCounts { readonly termCount: number; readonly exampleCount: number }
 export const noReferences: ReferenceCounts = Object.freeze({ termCount: 0, exampleCount: 0 })
 
+/** Extract deduplication keys from one encoded prefix produced by `referencePrefixes`. */
+export function referenceEntryKeys(prefix: string): { termKeys: string[]; exampleKeys: string[] } {
+  const data = JSON.parse(prefix.split('\n')[1]) as {
+    matches?: [string, string][]
+    vocabulary?: string[]
+    examples?: string[]
+  }
+  return {
+    termKeys: [
+      ...(data.matches ?? []).map(([from]) => `m:${from}`),
+      ...(data.vocabulary ?? []).map(word => `v:${word}`),
+    ],
+    exampleKeys: (data.examples ?? []).map(exampleKey),
+  }
+}
+
 function headerFor(chinese: boolean, matches: number, vocabulary: number, examples: number) {
   if (!examples) return chinese
     ? '纠正语音识别错误。matches 中每对是[疑似误听,建议写法]。逐处判断，原意合理则保留。vocabulary 仅供核对专名。只输出整理后的原文。'

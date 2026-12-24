@@ -5,6 +5,7 @@ import { KnobRow, KnobsPanel, KNOBS_INPUT_GROUP_CLASS } from '@miorin/dsh-plugin
 import { MorphismsPrimitivesProvider, PipelineEditor, type MorphismsPrimitives } from '@miorin/text-morphisms/react'
 import {
   createDictationRegistry,
+  hasActiveRewrite,
   modelIndex,
   usesModel,
   resolvePipeline,
@@ -231,7 +232,7 @@ function panel({ Button, Checkbox, IconChevronDownOutlineRegular, Input, Menu, S
     const original = saved.preferences
     const locked = saving || state === 'conflict'
     const pending = needsConsent(original, draft)
-    const hasPass = resolvePipeline(draft).nodes.some(node => node.enabled)
+    const hasPass = hasActiveRewrite(draft)
     const local = usesLlm && draft.target === 'local'
     const localMissing = local && !!draft.model && !saved.localModels.some(m => m.id === draft.model)
     const validModel = catalog?.models.some(item => item.id === draft.model)

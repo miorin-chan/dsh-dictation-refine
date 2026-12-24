@@ -1,19 +1,25 @@
 import { summarize, type Advisory } from './advisory.js'
 import {
+  SENTENCE_CHUNKS_ID,
   SPACED_ACRONYMS_ID,
   createMorphismRegistry,
+  createSentenceChunksDefinition,
   createSpacedAcronymsDefinition,
   diffToPatches,
   runPipeline,
   validateRegisteredPipeline,
-  type MorphismDefinition,
   type MorphismRegistry,
   type Patch,
+  type PatchMorphismDefinition,
   type PipelineSpec,
   type PipelineTrace,
+  type SegmentMorphismDefinition,
+  type SentenceChunksConfig,
+  type TextMorphism,
 } from '@miorin/text-morphisms/core'
 
 export {
+  SENTENCE_CHUNKS_ID,
   SPACED_ACRONYMS_ID,
   diffToPatches,
   runPipeline,
@@ -32,10 +38,22 @@ export const DEFAULT_PIPELINE: PipelineSpec = {
   ],
 }
 
-export type PipelineLabel = 'acronyms' | 'acronymsDesc' | 'llmPolish' | 'llmPolishDesc'
+export type PipelineLabel =
+  | 'acronyms' | 'acronymsDesc'
+  | 'sentenceChunks' | 'sentenceChunksDesc'
+  | 'chunkMinUnits' | 'chunkMinUnitsDesc'
+  | 'chunkMaxUnits' | 'chunkMaxUnitsDesc'
+  | 'chunkMergeRepairs' | 'chunkMergeRepairsDesc'
+  | 'llmPolish' | 'llmPolishDesc'
+
+const chunkFieldLabels: Readonly<Record<string, readonly [PipelineLabel, PipelineLabel]>> = {
+  minUnits: ['chunkMinUnits', 'chunkMinUnitsDesc'],
+  maxUnits: ['chunkMaxUnits', 'chunkMaxUnitsDesc'],
+  mergeRepairs: ['chunkMergeRepairs', 'chunkMergeRepairsDesc'],
+}
 
 export function createDictationRegistry(
-  llmRun?: MorphismDefinition<Record<string, unknown>>['run'],
+  llmRun?: TextMorphism<Record<string, unknown>>,
   t?: (key: PipelineLabel) => string,
 ): MorphismRegistry {
   const baseAcronyms = createSpacedAcronymsDefinition()
@@ -47,7 +65,20 @@ export function createDictationRegistry(
     label: t?.('acronyms') ?? baseAcronyms.label,
     description: t?.('acronymsDesc') ?? baseAcronyms.description,
   }
-  const llmDef: MorphismDefinition<Record<string, unknown>> = {
+  const baseChunks = createSentenceChunksDefinition()
+  const chunksDef: SegmentMorphismDefinition<SentenceChunksConfig> = {
+    ...baseChunks,
+    maxInstances: 1,
+    label: t?.('sentenceChunks') ?? baseChunks.label,
+    description: t?.('sentenceChunksDesc') ?? baseChunks.description,
+    schema: {
+      fields: baseChunks.schema.fields.map(field => {
+        const keys = chunkFieldLabels[field.key]
+        return keys ? { ...field, label: t?.(keys[0]) ?? field.label, description: t?.(keys[1]) ?? field.description } : field
+      }),
+    },
+  }
+  const llmDef: PatchMorphismDefinition<Record<string, unknown>> = {
     id: LLM_POLISH_ID,
     label: t?.('llmPolish') ?? 'Model polish',
     description: t?.('llmPolishDesc'),
@@ -58,7 +89,7 @@ export function createDictationRegistry(
     defaultConfig: {},
     run: llmRun ?? (() => { throw new Error('Model executor not bound') }),
   }
-  return createMorphismRegistry([acronymsDef, llmDef])
+  return createMorphismRegistry([acronymsDef, chunksDef, llmDef])
 }
 
 const registry = createDictationRegistry()
@@ -82,6 +113,10 @@ function isModel(node: PipelineSpec['nodes'][number]) {
 
 export function modelIndex(prefs: Plan): number {
   return resolvePipeline(prefs).nodes.filter(node => node.enabled).findIndex(isModel)
+}
+
+export function hasActiveRewrite(prefs: Plan): boolean {
+  return resolvePipeline(prefs).nodes.some(node => node.enabled && registry.get(node.morphismId)?.role === 'rewrite')
 }
 
 export function usesModel(prefs: Plan & { mode: string }): boolean {
