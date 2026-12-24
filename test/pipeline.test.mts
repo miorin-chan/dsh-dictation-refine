@@ -271,10 +271,16 @@ test('sentence-chunks step validates config, runs llm per chunk with shared time
 
   assert.equal(valid({
     ...basePrefs,
-    pipeline: { version: 1, nodes: [DEFAULT_PIPELINE.nodes[0], chunkNode({ minUnits: 6, maxUnits: 32, mergeRepairs: false }), DEFAULT_PIPELINE.nodes[1]] },
+    pipeline: { version: 1, nodes: [DEFAULT_PIPELINE.nodes[0], chunkNode({ minUnits: 6, maxUnits: 32, mergeRepairs: false, trailingPunctuation: 'strip-all' }), DEFAULT_PIPELINE.nodes[1]] },
   }), true)
-  // Reject invalid ranges, unknown keys, and segment-only pipelines without an active rewrite.
-  for (const bad of [{ minUnits: 0 }, { maxUnits: 2 }, { mergeRepairs: 'yes' }, { extra: 1 }]) {
+  // Pure-local sentence-chunks with mechanical trailing-punctuation stripping requires no model consent.
+  assert.equal(valid({
+    ...defaults,
+    mode: 'auto',
+    pipeline: { version: 1, nodes: [chunkNode({ trailingPunctuation: 'strip-period' })] },
+  }), true)
+  // Reject invalid ranges, unknown enum values, unknown keys, and keep-only segment pipelines without an active rewrite.
+  for (const bad of [{ minUnits: 0 }, { maxUnits: 2 }, { mergeRepairs: 'yes' }, { trailingPunctuation: 'unknown' }, { extra: 1 }]) {
     assert.equal(valid({ ...basePrefs, pipeline: { version: 1, nodes: [chunkNode(bad), DEFAULT_PIPELINE.nodes[1]] } }), false)
   }
   assert.equal(valid({
@@ -283,7 +289,7 @@ test('sentence-chunks step validates config, runs llm per chunk with shared time
       version: 1,
       nodes: [
         { ...DEFAULT_PIPELINE.nodes[0], enabled: false },
-        chunkNode({ minUnits: 8, maxUnits: 48, mergeRepairs: true }),
+        chunkNode({ minUnits: 8, maxUnits: 48, mergeRepairs: true, trailingPunctuation: 'keep' }),
         { ...DEFAULT_PIPELINE.nodes[1], enabled: false },
       ],
     },
@@ -419,6 +425,61 @@ test('sentence-chunks step validates config, runs llm per chunk with shared time
   const timedOut = await api('polish', { revision: 1, trigger: 'manual', sessionId: 's1', text: input })
   assert.equal(timedOut.status, 'timeout')
   assert.equal(timedOut.text, input)
+
+  // Trailing punctuation preference strips only line-final periods mechanically without modifying LLM prompts.
+  await api('settings', {
+    revision: 1,
+    preferences: {
+      ...basePrefs,
+      terms: true,
+      useExamples: true,
+      pipeline: {
+        version: 1,
+        nodes: [
+          DEFAULT_PIPELINE.nodes[0],
+          chunkNode({ minUnits: 8, maxUnits: 48, mergeRepairs: true, trailingPunctuation: 'strip-period' }),
+          DEFAULT_PIPELINE.nodes[1],
+        ],
+      },
+    },
+  })
+  llmInputs.length = 0
+  respond = async text => {
+    const body = text.split('\n口述原文\n')[1] ?? text
+    const edited = body.replace('先别发', '先发').replace('绘画', '会话')
+    return edited.endsWith('。') ? edited : `${edited}。`
+  }
+  const stripped = await api('polish', { revision: 2, trigger: 'manual', sessionId: 's1', text: input })
+  assert.equal(stripped.status, 'polished')
+  assert.equal(stripped.text, '打开 API 的会话设置。哦不对。先发。 我们再核对当前会话记录，先发')
+  assert.equal(stripped.trace.steps[1].status, 'applied')
+  assert.ok(stripped.trace.steps[2].patches.some((p: { meta?: { advisories?: unknown[] } }) => p.meta?.advisories?.length))
+  assert.ok(llmInputs[0].endsWith('\n口述原文\n打开 API 的绘画设置。哦不对。先别发。'))
+  assert.ok(llmInputs[1].endsWith('\n口述原文\n我们再核对当前绘画记录，先别发'))
+
+  // Verify @miorin/dsh-voice-dictation accepts the stripped trace too.
+  let strippedDraft = input
+  const strippedController = createPassageRefinement(
+    () => ({
+      readDraft: () => ({ text: strippedDraft, revision: 1 }),
+      replace(next) {
+        strippedDraft = next
+        return { kind: 'applied', anchor: { draft: strippedDraft, fragment: next, start: 0, end: next.length, revision: 1 } }
+      },
+    }),
+    () => {},
+  )
+  strippedController.attach({
+    original: input,
+    showing: 'original',
+    plan: {
+      model: 'mock / m1',
+      stepTitle: id => id === 'spaced-acronyms' ? 'Acronyms' : id === 'llm-polish' ? 'mock / m1' : 'Chunks',
+      async refine() { return stripped },
+    },
+  }, { anchor: { draft: input, fragment: input, start: 0, end: input.length, revision: 1 } })
+  await strippedController.apply()
+  assert.ok(strippedController.read()?.diff?.some(seg => seg.kind === 'edit'))
 
   await mounted.dispose()
 })

@@ -67,6 +67,7 @@ const styles = `
 .dr-settings .tm-badge[data-tone="warn"] { color: var(--dsw-alias-state-warn-primary) }
 .dr-settings .tm-schema-form { display: grid; gap: 10px; padding-top: 8px; border-top: 1px solid var(--dsw-alias-border-l2) }
 .dr-settings .tm-field { display: grid; gap: 4px; font-size: 12.5px }
+.dr-settings .tm-field-row { display: flex; align-items: center; justify-content: space-between; gap: 8px }
 .dr-settings .tm-field-desc { font-size: 12px; color: var(--dsw-alias-label-secondary) }
 .dr-settings .tm-field-error { font-size: 12px; color: var(--dsw-alias-state-error-primary) }
 .dr-settings .tm-string-list-items { display: flex; flex-wrap: wrap; gap: 6px }

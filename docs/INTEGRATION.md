@@ -129,11 +129,14 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 `preferences` 有 `mode`（`raw`、`manual`、`auto`）、`target`（`apple`、`provider`、`local`）、`provider`、
 `model`、`timeoutMs`、`terms`、`useExamples` 与可选的 `pipeline`（`@miorin/text-morphisms` `PipelineSpec` v1，
 缺省等价于 `[spaced-acronyms（开）→ llm-polish（开）]`）。
-注册表另提供可选的单例分块步骤 `sentence-chunks`（参数 `minUnits`、`maxUnits`、`mergeRepairs`）；
-启用后下游模型在同次请求的 `timeoutMs` 剩余预算内逐块执行，跨块去重累计术语与例句计数，
+注册表另提供可选的单例分块步骤 `sentence-chunks`（参数 `trailingPunctuation`、`mergeRepairs`、`minUnits`、
+`maxUnits`）；在设置页启用后自动展开子选项，停用时自动收起，添加时若存在模型步骤会自动插到其前。
+`trailingPunctuation`（`keep` / `strip-period` / `strip-all`）仅在每行末句机械去除标点，
+并在模型改写后直接裁剪 `Patch[]` 末尾重新加上的标点，不修改模型提示词。
+启用分块后下游模型在同次请求的 `timeoutMs` 剩余预算内逐块执行，跨块去重累计术语与例句计数，
 若原块首尾无空白则剥离模型额外添加的外围空白，任一块失败、超时、回显参考或取消均原子保留整段原文。
 仅启用本地确定性步骤（关闭 `llm-polish`）时不要求模型选择或外发同意，
-至少需启用一个改写步骤，`terms` 和 `useExamples` 均须关闭。
+至少需启用一个改写步骤（或开启 `trailingPunctuation` 去标点的 `sentence-chunks`），`terms` 和 `useExamples` 均须关闭。
 更改设置使旧计划失效，取消尚未完成的请求。过期版本、原文模式或手动模式中的自动请求返回 409。
 非法输入返回 400，错误媒体类型返回 415。
 调用方不得自动改用新计划重发原文。

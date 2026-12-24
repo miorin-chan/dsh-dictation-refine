@@ -52,6 +52,8 @@ By default, acronym merging runs before the model.
 You can reorder, disable, remove or restore steps, or add the optional **Sentence chunks** step before the model
 so smaller models polish short sentences (with tiny or self-correction fragments merged back) one chunk
 at a time within the same wait limit.
+Enabling **Sentence chunks** reveals its sub-options, including **Ending punctuation** (**Keep**, **Omit period**,
+or **Omit all ending punctuation**) applied mechanically at the end of each line without changing model prompts.
 Acronym merging alone needs no model.
 It respects phrases in your workspace glossary and uses the public list when Draft Glossary is absent.
 

@@ -41,15 +41,24 @@ export const DEFAULT_PIPELINE: PipelineSpec = {
 export type PipelineLabel =
   | 'acronyms' | 'acronymsDesc'
   | 'sentenceChunks' | 'sentenceChunksDesc'
+  | 'chunkTrailingPunct' | 'chunkTrailingPunctDesc'
+  | 'chunkPunctKeep' | 'chunkPunctStripPeriod' | 'chunkPunctStripAll'
   | 'chunkMinUnits' | 'chunkMinUnitsDesc'
   | 'chunkMaxUnits' | 'chunkMaxUnitsDesc'
   | 'chunkMergeRepairs' | 'chunkMergeRepairsDesc'
   | 'llmPolish' | 'llmPolishDesc'
 
 const chunkFieldLabels: Readonly<Record<string, readonly [PipelineLabel, PipelineLabel]>> = {
+  trailingPunctuation: ['chunkTrailingPunct', 'chunkTrailingPunctDesc'],
+  mergeRepairs: ['chunkMergeRepairs', 'chunkMergeRepairsDesc'],
   minUnits: ['chunkMinUnits', 'chunkMinUnitsDesc'],
   maxUnits: ['chunkMaxUnits', 'chunkMaxUnitsDesc'],
-  mergeRepairs: ['chunkMergeRepairs', 'chunkMergeRepairsDesc'],
+}
+
+const chunkPunctOptionLabels: Readonly<Record<string, PipelineLabel>> = {
+  keep: 'chunkPunctKeep',
+  'strip-period': 'chunkPunctStripPeriod',
+  'strip-all': 'chunkPunctStripAll',
 }
 
 export function createDictationRegistry(
@@ -74,7 +83,19 @@ export function createDictationRegistry(
     schema: {
       fields: baseChunks.schema.fields.map(field => {
         const keys = chunkFieldLabels[field.key]
-        return keys ? { ...field, label: t?.(keys[0]) ?? field.label, description: t?.(keys[1]) ?? field.description } : field
+        const localized = keys
+          ? { ...field, label: t?.(keys[0]) ?? field.label, description: t?.(keys[1]) ?? field.description }
+          : field
+        if (localized.type === 'enum' && localized.key === 'trailingPunctuation') {
+          return {
+            ...localized,
+            options: localized.options.map(opt => {
+              const key = chunkPunctOptionLabels[opt.value]
+              return key ? { ...opt, label: t?.(key) ?? opt.label } : opt
+            }),
+          }
+        }
+        return localized
       }),
     },
   }
@@ -116,7 +137,14 @@ export function modelIndex(prefs: Plan): number {
 }
 
 export function hasActiveRewrite(prefs: Plan): boolean {
-  return resolvePipeline(prefs).nodes.some(node => node.enabled && registry.get(node.morphismId)?.role === 'rewrite')
+  return resolvePipeline(prefs).nodes.some(node =>
+    node.enabled && (
+      registry.get(node.morphismId)?.role === 'rewrite'
+      || (node.morphismId === SENTENCE_CHUNKS_ID
+        && typeof node.config.trailingPunctuation === 'string'
+        && node.config.trailingPunctuation !== 'keep')
+    ),
+  )
 }
 
 export function usesModel(prefs: Plan & { mode: string }): boolean {
