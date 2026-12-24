@@ -16,8 +16,20 @@ test('one real glossary and refinement host share only scoped matches, selected 
   const glossary = await import(pathToFileURL(resolve(bundle!, 'index.js')).href)
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
-  const spaces = ['a', 'b'].map(id => ({ id, title: id, path: `/${id}`, sessionIds: [`session-${id}`] }))
-  ctx.provide('workspaceRegistry', { list: () => spaces, get: id => spaces.find(s => s.id === id) })
+  const spaces = ['a', 'b'].map(id => ({
+    id, defaultEnvironmentId: `env-${id}`, title: id, path: `/${id}`, sessionIds: [`session-${id}`],
+  }))
+  ctx.provide('workspaceRegistry', {
+    list: () => spaces,
+    get: id => spaces.find(s => s.id === id),
+    environments: {
+      mainDirectory(envId: string) {
+        const found = spaces.find(s => s.defaultEnvironmentId === envId)
+        if (!found) throw new Error(`unknown environment: ${envId}`)
+        return found.path
+      },
+    },
+  })
   ctx.provide('sessionPersistence', { stat: async () => undefined })
   const tools = new Map()
   ctx.provide('tools', { register(tool) { tools.set(tool.name, tool); return () => tools.delete(tool.name) } })
