@@ -3,8 +3,8 @@ import {
   DEFAULT_VOICE_POST_PROCESS,
   continuationJoinPrefix,
   isOmittablePeriod,
-  parseUtteranceSentences,
   postProcessTranscript,
+  resolveOmittedTailPeriod,
   type VoicePostProcessOptions,
 } from '@miorin/dsh-voice-dictation'
 import {
@@ -183,6 +183,25 @@ export function createPassage(
         capture?.replace(span, text, switching ? 'toggle' : 'polish')
         const ok = actions.insertText(text, span)
         if (!ok) capture?.resetDraft()
+        if (ok && lastNativeDictation && range.revision === lastNativeDictation.draftRev) {
+          if (range.end <= lastNativeDictation.end) {
+            const tailOmitted = range.end === lastNativeDictation.end
+              ? resolveOmittedTailPeriod(
+                  text,
+                  lastNativeDictation.omittedTailPeriod,
+                  Boolean(lastNativeDictation.omittedTailPeriod),
+                  Boolean(lastNativeDictation.omittedTailPeriod),
+                )
+              : lastNativeDictation.omittedTailPeriod
+            lastNativeDictation = {
+              draftRev: range.revision + 1,
+              end: lastNativeDictation.end + (text.length - (range.end - range.start)),
+              omittedTailPeriod: tailOmitted,
+            }
+          } else if (range.start < lastNativeDictation.end) {
+            lastNativeDictation = undefined
+          }
+        }
         return ok ? { kind: 'pending', pending: { fragment: text, afterRevision: range.revision } } : { kind: 'failed' }
       },
     }),
@@ -283,7 +302,7 @@ export function createPassage(
       release()
       return transcript
     }
-    const rawLast = parseUtteranceSentences(rawText).at(-1)
+    const rawLast = formatted.sentences.at(-1)
     const stage1HadPeriod = Boolean(rawLast && isOmittablePeriod(rawLast.body, rawLast.terminal))
     const plan = loaded && loaded.preferences.mode !== 'raw' ? loaded : undefined
     function track(text: string, polished: boolean) {
@@ -320,9 +339,7 @@ export function createPassage(
     const payload = joinPrefix ? `${joinPrefix}${deliveryText}` : deliveryText
     const tailOmitted = deliveryText === original
       ? formatted.omittedTailPeriod
-      : postOpts.smartOmitPeriod && !parseUtteranceSentences(deliveryText).at(-1)?.terminal
-        ? (formatted.omittedTailPeriod || (stage1HadPeriod ? (/\p{Script=Han}/u.test(deliveryText) ? '。' : '.') : ''))
-        : ''
+      : resolveOmittedTailPeriod(deliveryText, formatted.omittedTailPeriod, stage1HadPeriod, postOpts.smartOmitPeriod === true)
     track(payload, prepared.outcome?.status === 'polished' && prepared.showing === 'refined')
     suspendedSpan = undefined
     const continueAt = !start || (start.draftRev === span.draftRev && start.start === span.start && start.end === span.end)

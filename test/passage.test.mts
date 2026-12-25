@@ -543,3 +543,50 @@ test('native stage 1 handles inline and newline smartOmitPeriod across continuou
     assert.equal(draft, expected2)
   }
 })
+
+test('native stage 1 restores omitted periods after manual polish before an immediate continuation', async t => {
+  let draft = ''
+  let draftRev = 1
+  let caret = 0
+  const actions = {
+    captureInsertion: () => ({ draftRev, start: caret, end: caret }),
+    insertText(text: string, span: { draftRev: number; start: number; end: number }) {
+      if (draftRev !== span.draftRev) return false
+      draft = draft.slice(0, span.start) + text + draft.slice(span.end)
+      draftRev++
+      caret = span.start + text.length
+      return true
+    },
+  }
+  const queue = ['嗯第一句。', '第二句。']
+  const controller = createPassage('s', actions, async () => ({
+    ok: true as const, value: { text: queue.shift()! },
+  }), key => key)
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { baseURI: 'https://local/' } })
+  t.after(() => Reflect.deleteProperty(globalThis, 'document'))
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (url.endsWith('/plan')) {
+      return Response.json({
+        revision: 1,
+        preferences: { ...defaults, mode: 'manual', target: 'provider', provider: 'p', model: 'm', smartOmitPeriod: true },
+      })
+    }
+    return Response.json({ status: 'polished', text: '第一句', items: [{ before: '嗯', after: '' }] })
+  })
+  const run = async () => {
+    controller.suspend()
+    const sel = actions.captureInsertion()
+    const res = await controller.transcribe({}, signal)
+    assert.ok(res.ok && actions.insertText(res.value.text, sel))
+    controller.sync({ draft, draftRev, phase: 'plain', occurrences: [] }, false)
+  }
+  controller.sync({ draft, draftRev, phase: 'plain', occurrences: [] }, false)
+  await run()
+  assert.equal(draft, '嗯第一句')
+  await controller.apply()
+  controller.sync({ draft, draftRev, phase: 'plain', occurrences: [] }, false)
+  assert.equal(draft, '第一句')
+  await run()
+  assert.equal(draft, '第一句。第二句。')
+})

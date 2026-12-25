@@ -400,6 +400,17 @@ test('chunkModel and smartOmitPeriod run bounded model chunks with shared timeou
   assert.equal(strippedLines.status, 'unchanged')
   assert.equal(strippedLines.text, twoLines)
 
+  // Overlong 1-sentence line split at commas keeps only the final chunk eligible for period omission.
+  const overlongOneSentence = '首先我们要检查当前工作区里的所有配置文件，其次要确认每一个共享包的导出类型都没有泄漏节点环境，然后再跑一遍完整构建和单元测试，最后才能把改动提交到仓库'
+  const overlongCalls = llmInputs.length
+  respond = async text => {
+    const body = text.split('\n口述原文\n')[1] ?? text
+    return `${body}。`
+  }
+  const overlongRes = await api('polish', { revision: 1, trigger: 'manual', sessionId: 's1', text: overlongOneSentence })
+  assert.ok(llmInputs.length - overlongCalls >= 2)
+  assert.equal(overlongRes.text.endsWith('。'), false)
+
   // Selection polish ignores smartOmitPeriod on punctuated selections.
   await assert.doesNotReject(() => api('polish', { revision: 1, trigger: 'manual', sessionId: 's1', text: '保留句号。', selection: 'yes' }, 400))
   respond = async () => '改写句号。'

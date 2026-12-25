@@ -191,7 +191,7 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
         placeholder={placeholder ?? ''} onChange={onChange}
         items={options.map(opt => ({ id: opt.value, name: opt.label }))} />
     ),
-    // Every step here rewrites or splits text, which its name already says. Where it runs is what matters.
+    // Every step here rewrites or validates text, which its name already says. Where it runs is what matters.
     Badge: ({ tone = 'neutral', children }) => (
       tone === 'neutral' ? null : <span className="tm-badge" data-tone={tone}>{children}</span>
     ),

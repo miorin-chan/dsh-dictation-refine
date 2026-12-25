@@ -144,13 +144,18 @@ export async function apply(ctx: Context, config: Config = {}) {
     const allHints: Advisory[] = []
     let deadlineMs: number | undefined
 
-    const modelRun = wrapModelMorphism(async (stepText, allowOmitPeriod) => {
+    const modelRun = wrapModelMorphism(async (stepText, allowOmitPeriod, stepSignal) => {
+      if (stepSignal?.aborted) {
+        llmStatus = 'cancelled'
+        throw new Error('cancelled')
+      }
       deadlineMs ??= Date.now() + prefs.timeoutMs
       const remainingMs = deadlineMs - Date.now()
       if (remainingMs <= 0) {
         llmStatus = 'timeout'
         throw new Error('timeout')
       }
+      const callSignal = stepSignal instanceof AbortSignal ? AbortSignal.any([signal, stepSignal]) : signal
       const stepResult = await polish(stepText, { timeoutMs: remainingMs }, async (text, stop) => {
         const { prefixes } = referencePrefixes(text, withReferences ? references : undefined, withExamples ? examples : undefined)
         stop.throwIfAborted()
@@ -175,7 +180,7 @@ export async function apply(ctx: Context, config: Config = {}) {
           throw new Error('Repeated dictation references')
         }
         return output.text
-      }, signal)
+      }, callSignal)
       llmStatus = stepResult.status
       if (stepResult.status === 'cancelled' || stepResult.status === 'timeout' || stepResult.status === 'failed') {
         throw new Error(stepResult.status)

@@ -7,6 +7,7 @@ import {
   diffToPatches,
   runPipeline,
   validateRegisteredPipeline,
+  type AbortSignalLike,
   type MorphismDefinition,
   type MorphismRegistry,
   type Patch,
@@ -18,6 +19,7 @@ import {
 import {
   alignPolishedPunctuation,
   groupSpansForModel,
+  parseUtteranceSentences,
 } from '@miorin/dsh-voice-dictation'
 
 export {
@@ -44,13 +46,17 @@ export type PipelineLabel =
   | 'acronyms' | 'acronymsDesc'
   | 'llmPolish' | 'llmPolishDesc'
 
-function lineHasMultipleSpans(text: string, spans: readonly TextSpan[], target: TextSpan): boolean {
+function canOmitChunkPeriod(text: string, spans: readonly TextSpan[], target: TextSpan): boolean {
   const prevBreak = Math.max(text.lastIndexOf('\n', target.start - 1), text.lastIndexOf('\r', target.start - 1))
   const lineStart = prevBreak < 0 ? 0 : prevBreak + 1
   const nextN = text.indexOf('\n', target.end)
   const nextR = text.indexOf('\r', target.end)
   const lineEnd = nextN < 0 ? (nextR < 0 ? text.length : nextR) : (nextR < 0 ? nextN : Math.min(nextN, nextR))
-  return spans.some(span => span !== target && span.start < lineEnd && span.end > lineStart)
+  const hasSiblingSpan = spans.some(span => span !== target && span.start < lineEnd && span.end > lineStart)
+  if (!hasSiblingSpan) return true
+  let trimEnd = lineEnd
+  while (trimEnd > lineStart && /[ \t]/u.test(text[trimEnd - 1])) trimEnd--
+  return target.end === trimEnd && parseUtteranceSentences(text.slice(lineStart, lineEnd)).length <= 1
 }
 
 /**
@@ -58,23 +64,23 @@ function lineHasMultipleSpans(text: string, spans: readonly TextSpan[], target: 
  * into bounded sentence/repair chunks while preserving per-line period rules.
  */
 export function wrapModelMorphism(
-  call: (text: string, allowOmitPeriod: boolean) => ReturnType<TextMorphism<Record<string, unknown>>>,
+  call: (text: string, allowOmitPeriod: boolean, signal?: AbortSignalLike) => ReturnType<TextMorphism<Record<string, unknown>>>,
   options: { readonly chunkModel: boolean; readonly smartOmitPeriod: boolean },
 ): TextMorphism<Record<string, unknown>> {
   if (!options.chunkModel) {
-    return (text) => call(text, options.smartOmitPeriod)
+    return (text, _config, ctx) => call(text, options.smartOmitPeriod, ctx?.signal)
   }
   return (text, config, ctx) => {
     const spans = groupSpansForModel(text)
     if (spans.length <= 1) {
-      return call(text, options.smartOmitPeriod)
+      return call(text, options.smartOmitPeriod, ctx?.signal)
     }
     let spanIndex = 0
     const perSpan = chunkMorphism<Record<string, unknown>>(
-      (chunk) => {
+      (chunk, _cfg, chunkCtx) => {
         const current = spans[spanIndex++]
-        const allowOmit = options.smartOmitPeriod && (!current || !lineHasMultipleSpans(text, spans, current))
-        return call(chunk, allowOmit)
+        const allowOmit = options.smartOmitPeriod && (!current || canOmitChunkPeriod(text, spans, current))
+        return call(chunk, allowOmit, chunkCtx?.signal)
       },
       () => spans,
     )
