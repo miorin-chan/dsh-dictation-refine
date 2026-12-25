@@ -68,6 +68,7 @@ try {
       await shot('raw')
 
       // Speech post-processing switches save immediately even in Original mode, without consent.
+      assert.equal(await page.eval(`Boolean(document.querySelector('.dr-settings button[aria-label="智能句末标点省略 · 规则说明"]'))`), true)
       const smartOmit = `document.querySelector('.dr-settings [role=switch][aria-label="智能句末标点省略"]')`
       await click(smartOmit)
       assert.equal((await saved()).smartOmitPeriod, true)
@@ -119,7 +120,7 @@ try {
       await shot('consent-auto')
       await click(byText('取消', '[role=dialog] button'))
       assert.equal((await saved()).mode, 'manual')
-      assert.equal(await page.eval(`${inPage('[role=tab][aria-selected=true]')}.textContent`), '手动')
+      assert.equal(await page.eval(`(${byText('手动', '.dr-settings [role=tab]')})?.getAttribute('aria-selected')`), 'true')
 
       for (const width of [1000, 760, 390]) {
         await size(width, 1700)

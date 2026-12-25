@@ -1,4 +1,4 @@
-import { MESSAGES_EN, MESSAGES_ZH, type MorphismsMessages } from '@miorin/text-morphisms/react'
+import type { MorphismsMessages } from '@miorin/text-morphisms/react'
 import type { LABELS } from './labels.js'
 
 // PipelineEditor and its schema form. Dictation uses its own inline review.
@@ -10,10 +10,28 @@ type EditorMessages = Pick<MorphismsMessages,
   | Extract<keyof MorphismsMessages, `validation${string}`>>
 
 const messages: Record<keyof typeof LABELS, EditorMessages> = {
-  en: { ...MESSAGES_EN, addMorphism: 'Add step', emptyPipeline: 'No steps yet.', execLocal: 'Local' },
+  en: {
+    addMorphism: 'Add step', emptyPipeline: 'No steps yet.',
+    moveUp: 'Move up', moveDown: 'Move down', remove: 'Remove', moreActions: 'More actions', enabled: 'Enabled',
+    missingMorphismTitle: 'Unregistered pass',
+    missingMorphismHint: 'Preserved as read-only placeholder; original config is kept intact.',
+    addListItem: 'Add', removeListItem: 'Remove item', listItemPlaceholder: 'Enter item...', selectPlaceholder: 'Select...',
+    roleRewrite: 'Rewrite', roleValidate: 'Validate', execLocal: 'Local', execModel: 'Model', execAsync: 'Async',
+    validationRequired: 'This field is required.', validationInvalidType: 'Expected {expected}.',
+    validationInvalidEnum: 'Unsupported option.', validationOutOfRange: 'Value is out of range.',
+    validationTooShort: 'Must be at least {min}.', validationTooLong: 'Must be at most {max}.',
+    validationGeneric: 'Invalid value ({code}).',
+  },
   zh: {
-    ...MESSAGES_ZH, addMorphism: '添加步骤', emptyPipeline: '还没有步骤。', execLocal: '本地', execModel: '模型',
+    addMorphism: '添加步骤', emptyPipeline: '还没有步骤。',
+    moveUp: '上移', moveDown: '下移', remove: '移除', moreActions: '更多操作', enabled: '启用',
     missingMorphismTitle: '未注册的步骤', missingMorphismHint: '设置原样保留，仅供查看。',
+    addListItem: '添加', removeListItem: '删除项', listItemPlaceholder: '输入条目…', selectPlaceholder: '请选择…',
+    roleRewrite: '改写', roleValidate: '校验', execLocal: '本地', execModel: '模型', execAsync: '异步',
+    validationRequired: '此项为必填。', validationInvalidType: '需要类型为 {expected}。',
+    validationInvalidEnum: '不支持的选项。', validationOutOfRange: '数值超出允许范围。',
+    validationTooShort: '不能少于 {min}。', validationTooLong: '不能超过 {max}。',
+    validationGeneric: '配置值无效（{code}）。',
   },
   ja: {
     addMorphism: 'ステップを追加', emptyPipeline: 'ステップがありません。',
