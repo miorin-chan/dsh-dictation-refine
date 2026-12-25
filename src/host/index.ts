@@ -10,12 +10,14 @@ import { echoedReferences, lookupGlossary, noReferences, referenceEntryKeys, ref
 import { advisory, summarize, type Advisory } from '../lib/advisory.js'
 import {
   SPACED_ACRONYMS_ID,
+  alignPolishedPunctuation,
   attachAdvisoriesToPatches,
   createDictationRegistry,
   diffToPatches,
   executionPlan,
   usesModel,
   runPipeline,
+  wrapModelMorphism,
 } from '../lib/pipeline.js'
 
 export const name = 'dictation-refine'
@@ -114,8 +116,10 @@ export async function apply(ctx: Context, config: Config = {}) {
     const body = await request.json().catch(() => null)
     if (typeof body?.text !== 'string' || !body.text.trim() || !Number.isSafeInteger(body.revision)
       || (body.trigger !== 'manual' && body.trigger !== 'auto')
+      || (body.selection !== undefined && typeof body.selection !== 'boolean')
       || (body.sessionId !== undefined && typeof body.sessionId !== 'string')
       || (body.workspaceId !== undefined && typeof body.workspaceId !== 'string')) throw new Invalid()
+    const isSelection = body.selection === true
     const { preferences: prefs, revision } = plan()
     if (changing || revision !== body.revision || prefs.mode === 'raw' || (body.trigger === 'auto' && prefs.mode !== 'auto')) {
       throw new Conflict()
@@ -140,7 +144,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     const allHints: Advisory[] = []
     let deadlineMs: number | undefined
 
-    const registry = createDictationRegistry(async (stepText) => {
+    const modelRun = wrapModelMorphism(async (stepText, allowOmitPeriod) => {
       deadlineMs ??= Date.now() + prefs.timeoutMs
       const remainingMs = deadlineMs - Date.now()
       if (remainingMs <= 0) {
@@ -150,7 +154,7 @@ export async function apply(ctx: Context, config: Config = {}) {
       const stepResult = await polish(stepText, { timeoutMs: remainingMs }, async (text, stop) => {
         const { prefixes } = referencePrefixes(text, withReferences ? references : undefined, withExamples ? examples : undefined)
         stop.throwIfAborted()
-        const prompt = buildInstructions(text)
+        const prompt = buildInstructions(text, isSelection)
         const output = prefs.target === 'apple'
           ? await apple.polish(text, prompt, stop, prefixes)
           : prefs.target === 'local'
@@ -179,12 +183,18 @@ export async function apply(ctx: Context, config: Config = {}) {
       let edited = stepResult.text
       if (!/^\s/u.test(stepText)) edited = edited.trimStart()
       if (!/\s$/u.test(stepText)) edited = edited.trimEnd()
-      if (stepResult.status === 'unchanged' || edited === stepText) return { patches: [] }
-      const hints = advisory(stepText, edited)
+      const aligned = alignPolishedPunctuation(stepText, edited, {
+        smartOmitPeriod: allowOmitPeriod,
+        selection: isSelection,
+      }).text
+      if (aligned === stepText) return { patches: [] }
+      const hints = advisory(stepText, aligned)
       allHints.push(...hints)
-      const patches = attachAdvisoriesToPatches(diffToPatches(stepText, edited), hints)
+      const patches = attachAdvisoriesToPatches(diffToPatches(stepText, aligned), hints)
       return { patches }
-    })
+    }, { chunkModel: prefs.chunkModel, smartOmitPeriod: prefs.smartOmitPeriod })
+
+    const registry = createDictationRegistry(modelRun)
 
     const trace = await runPipeline(body.text, spec, registry, {
       signal,

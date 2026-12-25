@@ -222,7 +222,7 @@ test('one real glossary and refinement host share only scoped matches, selected 
   await ready.promise
   unsubscribe()
   assert.equal(sent.length, before)
-  reply = '先别提交。'
+  reply = '请先别提交'
   await controller.apply()
   controller.sync({ ...draft }, false)
   assert.equal(draft.draft, mixed + reply)

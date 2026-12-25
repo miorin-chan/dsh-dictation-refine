@@ -36,7 +36,9 @@ function mount(ui?: Record<string, unknown>) {
   const activity = 'conversation.input.activity'
   const occupants = new Map<Entry, unknown>()
   type Plan = (sessionId: string, signal: AbortSignal, workspaceId?: string) => ReturnType<typeof forEditor>
+  type PostProcess = (signal: AbortSignal) => Promise<{ smartOmitPeriod?: boolean; sentenceSeparator?: 'inline' | 'newline' } | undefined>
   let plan!: Plan
+  let postProcess!: PostProcess
   function register(entry: Entry, component: unknown) {
     assert.equal(typeof component, 'function')
     entries.add(entry)
@@ -46,9 +48,10 @@ function mount(ui?: Record<string, unknown>) {
   }
   const ordered = () => [...occupants.keys()].sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0)).map(e => occupants.get(e))
   plugin.apply({
-    on(name: string, listener: Plan) {
-      assert.equal(name, 'miorin/dictation-refine/plan')
-      plan = listener
+    on(name: string, listener: Plan | PostProcess) {
+      if (name === 'miorin/dictation-refine/plan') plan = listener as Plan
+      else if (name === 'miorin/dictation-refine/post-process') postProcess = listener as PostProcess
+      else assert.fail(`Unexpected event ${name}`)
     },
     effect: (install: () => () => void) => effects.push(install()),
     locale: { bind: () => (key: string) => key, register(key: string, labels: Labels) {
@@ -62,7 +65,7 @@ function mount(ui?: Record<string, unknown>) {
       subscribe: (_slot: string, fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) },
     },
   })
-  return { texts, entries, views, register, plan, notify() { for (const fn of listeners) fn() }, dispose() {
+  return { texts, entries, views, register, plan, postProcess, notify() { for (const fn of listeners) fn() }, dispose() {
     while (effects.length) effects.pop()!()
     assert.equal(texts.size + entries.size + listeners.size, 0)
   } }
@@ -86,15 +89,16 @@ test('a missing recorder leaves settings available and all eight locales release
 })
 
 test('the public plan preserves workspace-only transcripts and stops on revision change or unload', async t => {
-  const { plan, dispose } = mount()
+  const { plan, postProcess, dispose } = mount()
   const signal = new AbortController().signal
   const requests: object[] = []
-  const preferences = { ...defaults, mode: 'auto', provider: 'test', model: 'editor', terms: true }
+  const preferences = { ...defaults, mode: 'auto', provider: 'test', model: 'editor', terms: true, smartOmitPeriod: true, sentenceSeparator: 'newline' as const }
   t.mock.method(browser, 'fetch', async (url: URL, init: RequestInit) => {
     if (url.pathname.endsWith('/plan')) return Response.json({ revision: 7, preferences })
     requests.push(JSON.parse(String(init.body)))
     return new Response(null, { status: 409 })
   })
+  assert.deepEqual({ ...await postProcess(signal) }, { smartOmitPeriod: true, sentenceSeparator: 'newline' })
   const editor = await plan('', signal, 'workspace')
   assert.ok(editor?.automatic)
   assert.equal(editor.termsEnabled, true)
@@ -104,6 +108,18 @@ test('the public plan preserves workspace-only transcripts and stops on revision
   dispose()
   assert.deepEqual({ ...await editor.refine(text, signal, 'manual') }, { status: 'cancelled' })
   assert.deepEqual(requests, [{ text, revision: 7, trigger: 'auto', sessionId: '', workspaceId: 'workspace' }])
+})
+
+test('post-process event still exposes settings when refinement mode is raw', async t => {
+  const { plan, postProcess, dispose } = mount()
+  const signal = new AbortController().signal
+  t.mock.method(browser, 'fetch', async () => Response.json({
+    revision: 1,
+    preferences: { ...defaults, mode: 'raw', smartOmitPeriod: true, sentenceSeparator: 'newline' },
+  }))
+  assert.equal(await plan('', signal), undefined)
+  assert.deepEqual({ ...await postProcess(signal) }, { smartOmitPeriod: true, sentenceSeparator: 'newline' })
+  dispose()
 })
 
 test('the voice delegate follows late native registration and yields to a competing slot owner', () => {

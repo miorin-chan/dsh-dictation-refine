@@ -1,5 +1,13 @@
 import type { InputActions, InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
+  DEFAULT_VOICE_POST_PROCESS,
+  continuationJoinPrefix,
+  isOmittablePeriod,
+  parseUtteranceSentences,
+  postProcessTranscript,
+  type VoicePostProcessOptions,
+} from '@miorin/dsh-voice-dictation'
+import {
   createPassageRefinement, preparePassage,
   type DictationAction, type DraftSnapshot, type PlanScope, type TextRange, type RefinementOutcome, type VoiceRefinement,
 } from '@miorin/dsh-voice-dictation/refinement'
@@ -38,12 +46,27 @@ export function projectNativeDraft(state: NativeDraft): DraftSnapshot | undefine
   return { text: text + state.draft.slice(cursor), revision: state.draftRev }
 }
 
-async function readPlan(signal: AbortSignal) {
+async function readSettings(signal: AbortSignal): Promise<Plan | undefined> {
   const response = await fetch(new URL('api/dictation-refine/plan', document.baseURI), {
     cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
   })
   const value = response.ok && await response.json()
-  return isPlan(value) && value.preferences.mode !== 'raw' ? value : undefined
+  return isPlan(value) ? value : undefined
+}
+
+async function readPlan(signal: AbortSignal) {
+  const value = await readSettings(signal)
+  return value && value.preferences.mode !== 'raw' ? value : undefined
+}
+
+/** Always-on voice post-processing settings for `connectVoice` editors, even in raw mode. */
+export async function postProcessForEditor(signal: AbortSignal): Promise<VoicePostProcessOptions | undefined> {
+  const value = await readSettings(signal).catch(() => undefined)
+  if (!value || signal.aborted) return
+  return {
+    smartOmitPeriod: value.preferences.smartOmitPeriod,
+    sentenceSeparator: value.preferences.sentenceSeparator,
+  }
 }
 
 async function requestPolish(
@@ -54,6 +77,7 @@ async function requestPolish(
   signal: AbortSignal,
   t: Translate,
   workspaceId?: string,
+  selection?: boolean,
 ): Promise<RefinementOutcome> {
   const timeout = AbortSignal.timeout(plan.preferences.timeoutMs + 500)
   const stop = AbortSignal.any([signal, timeout])
@@ -61,7 +85,10 @@ async function requestPolish(
     stop.throwIfAborted()
     const response = await fetch(new URL('api/dictation-refine/polish', document.baseURI), {
       method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, signal: stop,
-      body: JSON.stringify({ revision: plan.revision, text: original, trigger, sessionId, workspaceId }),
+      body: JSON.stringify({
+        revision: plan.revision, text: original, trigger, sessionId, workspaceId,
+        ...(selection ? { selection: true } : {}),
+      }),
     })
     if (response.status === 409) return { status: 'stale' }
     const data = response.ok && await response.json()
@@ -96,8 +123,8 @@ function createPlanProvider(
     revision: plan.revision,
     automatic: plan.preferences.mode === 'auto',
     termsEnabled: plan.preferences.terms,
-    refine(original, stop, trigger) {
-      return requestPolish(sessionId, plan, original, trigger, AbortSignal.any([lifetimeSignal, stop]), t, workspaceId)
+    refine(original, stop, trigger, selection) {
+      return requestPolish(sessionId, plan, original, trigger, AbortSignal.any([lifetimeSignal, stop]), t, workspaceId, selection)
     },
   }
 }
@@ -131,6 +158,7 @@ export function createPassage(
   let generation = 0
   let inflight: AbortController | undefined
   let suspendedSpan: ReturnType<NativeEditor['captureInsertion']> | undefined
+  let lastNativeDictation: { readonly draftRev: number; readonly end: number; readonly omittedTailPeriod: '。' | '.' | '' } | undefined
   let view: NativePassageView = {}
   const listeners = new Set<() => void>()
 
@@ -166,6 +194,7 @@ export function createPassage(
     staged = undefined
     latestDraft = undefined
     suspendedSpan = undefined
+    lastNativeDictation = undefined
     inflight?.abort()
     inflight = undefined
     refinement.clear()
@@ -219,29 +248,64 @@ export function createPassage(
       if (inflight === planAbort) inflight = undefined
       suspendedSpan = undefined
     }
-    const settings = readPlan(AbortSignal.any([signal, planAbort.signal])).catch(() => undefined)
+    const settings = readSettings(AbortSignal.any([signal, planAbort.signal])).catch(() => undefined)
     const transcript = await native(request, signal)
     if (!transcript.ok || !transcript.value.text.trim() || signal.aborted || run !== generation || planAbort.signal.aborted) {
       release()
       return transcript
     }
-    const plan = await settings
+    const loaded = await settings
     if (run !== generation || signal.aborted || planAbort.signal.aborted) {
       release()
       return transcript
     }
+    const postOpts: VoicePostProcessOptions = loaded
+      ? { smartOmitPeriod: loaded.preferences.smartOmitPeriod, sentenceSeparator: loaded.preferences.sentenceSeparator }
+      : DEFAULT_VOICE_POST_PROCESS
+    const start = suspendedSpan
+    let currentSpan: ReturnType<NativeEditor['captureInsertion']> | undefined
+    try { currentSpan = actions.captureInsertion() } catch { /* handled below */ }
+    const isContinuation = Boolean(
+      lastNativeDictation
+      && currentSpan
+      && currentSpan.draftRev === lastNativeDictation.draftRev
+      && currentSpan.start === lastNativeDictation.end
+      && currentSpan.end === lastNativeDictation.end
+      && (!start || (start.draftRev === currentSpan.draftRev && start.start === currentSpan.start && start.end === currentSpan.end)),
+    )
+    const rawText = transcript.value.text
+    const { joinPrefix, precededByInlineSentence } = isContinuation && lastNativeDictation
+      ? continuationJoinPrefix(lastNativeDictation.omittedTailPeriod, rawText, postOpts)
+      : { joinPrefix: '', precededByInlineSentence: false }
+    const formatted = postProcessTranscript(rawText, { ...postOpts, precededByInlineSentence })
+    const original = formatted.text
+    if (!original.trim()) {
+      release()
+      return transcript
+    }
+    const rawLast = parseUtteranceSentences(rawText).at(-1)
+    const stage1HadPeriod = Boolean(rawLast && isOmittablePeriod(rawLast.body, rawLast.terminal))
+    const plan = loaded && loaded.preferences.mode !== 'raw' ? loaded : undefined
     function track(text: string, polished: boolean) {
       const span = suspendedSpan
       if (record && span && transcript.ok && workspaceId === getWorkspaceId?.()) {
-        record(span, text, transcript.value.text, polished)
+        record(span, text, original, polished)
       }
     }
     if (!plan) {
-      track(transcript.value.text, false)
+      const payload = joinPrefix ? `${joinPrefix}${original}` : original
+      track(payload, false)
+      const tailOmitted = formatted.omittedTailPeriod
       clear()
-      return transcript
+      if (currentSpan) {
+        lastNativeDictation = {
+          draftRev: currentSpan.draftRev + 1,
+          end: currentSpan.start + payload.length,
+          omittedTailPeriod: tailOmitted,
+        }
+      }
+      return payload !== rawText ? { ...transcript, value: { ...transcript.value, text: payload } } : transcript
     }
-    const original = transcript.value.text
     const provider = createPlanProvider(sessionId, plan, t, planAbort.signal, workspaceId)
     const scope: PlanScope = { signal: planAbort.signal, abort: () => planAbort.abort(), current: () => run === generation }
     const { prepared, text: deliveryText } = await preparePassage(
@@ -253,14 +317,20 @@ export function createPassage(
     let span: ReturnType<NativeEditor['captureInsertion']>
     try { span = actions.captureInsertion() }
     catch { clear(); return transcript }
-    const start = suspendedSpan
-    track(deliveryText, prepared.outcome?.status === 'polished' && prepared.showing === 'refined')
+    const payload = joinPrefix ? `${joinPrefix}${deliveryText}` : deliveryText
+    const tailOmitted = deliveryText === original
+      ? formatted.omittedTailPeriod
+      : postOpts.smartOmitPeriod && !parseUtteranceSentences(deliveryText).at(-1)?.terminal
+        ? (formatted.omittedTailPeriod || (stage1HadPeriod ? (/\p{Script=Han}/u.test(deliveryText) ? '。' : '.') : ''))
+        : ''
+    track(payload, prepared.outcome?.status === 'polished' && prepared.showing === 'refined')
     suspendedSpan = undefined
     const continueAt = !start || (start.draftRev === span.draftRev && start.start === span.start && start.end === span.end)
-      ? { start: span.start, end: span.end, revision: span.draftRev } : undefined
+      ? { start: span.start, end: span.end, revision: span.draftRev, ...(joinPrefix ? { joinPrefix } : {}) } : undefined
     if (inflight === planAbort) inflight = undefined
-    refinement.attach(prepared, { pending: { fragment: deliveryText, afterRevision: span.draftRev } }, false, continueAt)
-    return deliveryText !== original ? { ...transcript, value: { ...transcript.value, text: deliveryText } } : transcript
+    lastNativeDictation = { draftRev: span.draftRev + 1, end: span.start + payload.length, omittedTailPeriod: tailOmitted }
+    refinement.attach(prepared, { pending: { fragment: payload, afterRevision: span.draftRev } }, false, continueAt)
+    return payload !== rawText ? { ...transcript, value: { ...transcript.value, text: payload } } : transcript
   }
 
   function toggleEdit(index?: number) {

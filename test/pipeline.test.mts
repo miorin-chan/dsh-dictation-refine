@@ -6,7 +6,7 @@ import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import { createPassageRefinement } from '@miorin/dsh-voice-dictation/refinement'
 import * as plugin from '../index.js'
 import { defaults, needsConsent, valid, type Preferences } from '../lib/preferences.js'
-import { DEFAULT_PIPELINE, LLM_POLISH_ID, SENTENCE_CHUNKS_ID, SPACED_ACRONYMS_ID, modelIndex } from '../lib/pipeline.js'
+import { DEFAULT_PIPELINE, LLM_POLISH_ID, SPACED_ACRONYMS_ID, modelIndex } from '../lib/pipeline.js'
 
 const localOnlyPipeline = {
   version: 1 as const,
@@ -263,37 +263,19 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   await mounted.dispose()
 })
 
-test('sentence-chunks step validates config, runs llm per chunk with shared timeout and deduped counts, and yields a valid trace', async t => {
-  const chunkNode = (config: Record<string, unknown>, enabled = true) => ({
-    id: 'chunks', morphismId: SENTENCE_CHUNKS_ID, enabled, config,
-  })
+test('chunkModel and smartOmitPeriod run bounded model chunks with shared timeout, deduped counts, and exact per-line period alignment', async t => {
   const basePrefs: Preferences = { ...defaults, mode: 'manual', provider: 'mock', model: 'm1', timeoutMs: 500 }
 
-  assert.equal(valid({
-    ...basePrefs,
-    pipeline: { version: 1, nodes: [DEFAULT_PIPELINE.nodes[0], chunkNode({ minUnits: 6, maxUnits: 32, mergeRepairs: false, trailingPunctuation: 'strip-all' }), DEFAULT_PIPELINE.nodes[1]] },
-  }), true)
-  // Pure-local sentence-chunks with mechanical trailing-punctuation stripping requires no model consent.
-  assert.equal(valid({
-    ...defaults,
-    mode: 'auto',
-    pipeline: { version: 1, nodes: [chunkNode({ trailingPunctuation: 'strip-period' })] },
-  }), true)
-  // Reject invalid ranges, unknown enum values, unknown keys, and keep-only segment pipelines without an active rewrite.
-  for (const bad of [{ minUnits: 0 }, { maxUnits: 2 }, { mergeRepairs: 'yes' }, { trailingPunctuation: 'unknown' }, { extra: 1 }]) {
-    assert.equal(valid({ ...basePrefs, pipeline: { version: 1, nodes: [chunkNode(bad), DEFAULT_PIPELINE.nodes[1]] } }), false)
+  assert.equal(valid({ ...basePrefs, smartOmitPeriod: true, sentenceSeparator: 'newline', chunkModel: true }), true)
+  assert.equal(valid({ ...defaults, mode: 'raw', smartOmitPeriod: true, sentenceSeparator: 'newline' }), true)
+  assert.equal(needsConsent(defaults, { ...defaults, smartOmitPeriod: true, sentenceSeparator: 'newline' }), false)
+  // Reject malformed post-processing / chunking flags and unknown keys.
+  for (const bad of [{ smartOmitPeriod: 'yes' }, { sentenceSeparator: 'tab' }, { chunkModel: 1 }, { extra: 1 }]) {
+    assert.equal(valid({ ...basePrefs, ...bad }), false)
   }
-  assert.equal(valid({
-    ...basePrefs,
-    pipeline: {
-      version: 1,
-      nodes: [
-        { ...DEFAULT_PIPELINE.nodes[0], enabled: false },
-        chunkNode({ minUnits: 8, maxUnits: 48, mergeRepairs: true, trailingPunctuation: 'keep' }),
-        { ...DEFAULT_PIPELINE.nodes[1], enabled: false },
-      ],
-    },
-  }), false)
+  // Changing post-processing or chunkModel keeps existing model consent intact.
+  const consented: Preferences = { ...basePrefs, mode: 'auto', terms: true }
+  assert.equal(needsConsent(consented, { ...consented, smartOmitPeriod: true, sentenceSeparator: 'newline', chunkModel: true }), false)
 
   t.mock.method(os, 'platform', () => 'linux')
   const ctx = new Context()
@@ -354,22 +336,15 @@ test('sentence-chunks step validates config, runs llm per chunk with shared time
     if (response.ok) return response.json()
   }
 
-  const chunkedSpec = {
-    version: 1 as const,
-    nodes: [
-      DEFAULT_PIPELINE.nodes[0],
-      chunkNode({ minUnits: 8, maxUnits: 48, mergeRepairs: true }),
-      DEFAULT_PIPELINE.nodes[1],
-    ],
-  }
   await api('settings', {
     revision: 0,
     consent: 'transcript',
     termsConsent: true,
     examplesConsent: true,
-    preferences: { ...basePrefs, terms: true, useExamples: true, pipeline: chunkedSpec },
+    preferences: { ...basePrefs, terms: true, useExamples: true, chunkModel: true, smartOmitPeriod: true },
   })
 
+  // Inline multi-sentence chunked input keeps ALL periods (including final) even with smartOmitPeriod: true.
   const input = '打开 A P I 的绘画设置。哦不对。先别发。 我们再核对当前绘画记录，先别发。'
   respond = async text => {
     const body = text.split('\n口述原文\n')[1] ?? text
@@ -381,12 +356,11 @@ test('sentence-chunks step validates config, runs llm per chunk with shared time
   assert.ok(llmInputs[0].endsWith('\n口述原文\n打开 API 的绘画设置。哦不对。先别发。'))
   assert.ok(llmInputs[1].endsWith('\n口述原文\n我们再核对当前绘画记录，先别发。'))
   assert.equal(result.text, '打开 API 的会话设置。哦不对。先发。 我们再核对当前会话记录，先发。')
-  // Deduplicated across chunks: 1 matched rule + 1 vocabulary word = 2 terms; 1 pinned example; repeated advisory quote collapsed.
   assert.equal(result.termCount, 2)
   assert.equal(result.exampleCount, 1)
   assert.deepEqual(result.items, [{ before: '先别发', after: '先发' }])
-  assert.equal(result.trace.steps[1].morphismId, SENTENCE_CHUNKS_ID)
-  assert.equal(result.trace.steps[1].status, 'unchanged')
+  assert.equal(result.trace.steps.length, 2)
+  assert.equal(result.trace.steps[1].morphismId, LLM_POLISH_ID)
 
   // Verify @miorin/dsh-voice-dictation accepts the trace without falling back.
   let draft = input
@@ -402,13 +376,36 @@ test('sentence-chunks step validates config, runs llm per chunk with shared time
     showing: 'original',
     plan: {
       model: 'mock / m1',
-      stepTitle: id => id === 'spaced-acronyms' ? 'Acronyms' : id === 'llm-polish' ? 'mock / m1' : 'Chunks',
+      stepTitle: id => id === 'spaced-acronyms' ? 'Acronyms' : 'mock / m1',
       async refine() { return result },
     },
   }, { anchor: { draft: input, fragment: input, start: 0, end: input.length, revision: 1 } })
   await controller.apply()
   const diff = controller.read()?.diff
-  assert.ok(diff?.some(seg => seg.kind === 'edit' && seg.steps && seg.steps.length >= 2))
+  assert.ok(diff?.some(seg => seg.kind === 'edit'))
+
+  // Single-sentence dictation collapsed from 2 sentences omits its trailing period under smartOmitPeriod: true.
+  respond = async () => '改成周五。'
+  const collapsed = await api('polish', { revision: 1, trigger: 'manual', sessionId: 's1', text: '周三取消。不对，周五。' })
+  assert.equal(collapsed.status, 'polished')
+  assert.equal(collapsed.text, '改成周五')
+
+  // Newline-separated single-sentence lines omit periods on EVERY line when the model re-adds them.
+  const twoLines = '第一句\n第二句'
+  respond = async text => {
+    const body = text.split('\n口述原文\n')[1] ?? text
+    return `${body}。`
+  }
+  const strippedLines = await api('polish', { revision: 1, trigger: 'manual', sessionId: 's1', text: twoLines })
+  assert.equal(strippedLines.status, 'unchanged')
+  assert.equal(strippedLines.text, twoLines)
+
+  // Selection polish ignores smartOmitPeriod on punctuated selections.
+  await assert.doesNotReject(() => api('polish', { revision: 1, trigger: 'manual', sessionId: 's1', text: '保留句号。', selection: 'yes' }, 400))
+  respond = async () => '改写句号。'
+  const selRes = await api('polish', { revision: 1, trigger: 'manual', sessionId: 's1', text: '保留句号。', selection: true })
+  assert.equal(selRes.status, 'polished')
+  assert.equal(selRes.text, '改写句号。')
 
   // Failure on chunk 2 (echoed reference) rolls back the entire passage.
   let callIndex = 0
@@ -425,61 +422,6 @@ test('sentence-chunks step validates config, runs llm per chunk with shared time
   const timedOut = await api('polish', { revision: 1, trigger: 'manual', sessionId: 's1', text: input })
   assert.equal(timedOut.status, 'timeout')
   assert.equal(timedOut.text, input)
-
-  // Trailing punctuation preference strips only line-final periods mechanically without modifying LLM prompts.
-  await api('settings', {
-    revision: 1,
-    preferences: {
-      ...basePrefs,
-      terms: true,
-      useExamples: true,
-      pipeline: {
-        version: 1,
-        nodes: [
-          DEFAULT_PIPELINE.nodes[0],
-          chunkNode({ minUnits: 8, maxUnits: 48, mergeRepairs: true, trailingPunctuation: 'strip-period' }),
-          DEFAULT_PIPELINE.nodes[1],
-        ],
-      },
-    },
-  })
-  llmInputs.length = 0
-  respond = async text => {
-    const body = text.split('\n口述原文\n')[1] ?? text
-    const edited = body.replace('先别发', '先发').replace('绘画', '会话')
-    return edited.endsWith('。') ? edited : `${edited}。`
-  }
-  const stripped = await api('polish', { revision: 2, trigger: 'manual', sessionId: 's1', text: input })
-  assert.equal(stripped.status, 'polished')
-  assert.equal(stripped.text, '打开 API 的会话设置。哦不对。先发。 我们再核对当前会话记录，先发')
-  assert.equal(stripped.trace.steps[1].status, 'applied')
-  assert.ok(stripped.trace.steps[2].patches.some((p: { meta?: { advisories?: unknown[] } }) => p.meta?.advisories?.length))
-  assert.ok(llmInputs[0].endsWith('\n口述原文\n打开 API 的绘画设置。哦不对。先别发。'))
-  assert.ok(llmInputs[1].endsWith('\n口述原文\n我们再核对当前绘画记录，先别发'))
-
-  // Verify @miorin/dsh-voice-dictation accepts the stripped trace too.
-  let strippedDraft = input
-  const strippedController = createPassageRefinement(
-    () => ({
-      readDraft: () => ({ text: strippedDraft, revision: 1 }),
-      replace(next) {
-        strippedDraft = next
-        return { kind: 'applied', anchor: { draft: strippedDraft, fragment: next, start: 0, end: next.length, revision: 1 } }
-      },
-    }),
-    () => {},
-  )
-  strippedController.attach({
-    original: input,
-    showing: 'original',
-    plan: {
-      model: 'mock / m1',
-      stepTitle: id => id === 'spaced-acronyms' ? 'Acronyms' : id === 'llm-polish' ? 'mock / m1' : 'Chunks',
-      async refine() { return stripped },
-    },
-  }, { anchor: { draft: input, fragment: input, start: 0, end: input.length, revision: 1 } })
-  await strippedController.apply()
-  assert.ok(strippedController.read()?.diff?.some(seg => seg.kind === 'edit'))
 
   await mounted.dispose()
 })

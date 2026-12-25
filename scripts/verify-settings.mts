@@ -47,7 +47,6 @@ try {
     const saved = () => page.eval(`fetch('/api/dictation-refine/plan').then(r => r.json()).then(p => p.preferences)`) as Promise<Preferences>
     const steps = async () => (await saved()).pipeline?.nodes.map(node => node.morphismId)
     const posts = () => page.eval('window.settingsPosts')
-    const focused = (field: string) => page.eval(`document.activeElement === ${field}`)
     const select = (field: string) => page.eval(`(${field}.focus(), ${field}.select())`)
     const type = (text: string) => page.session.send('Input.insertText', { text })
     try {
@@ -68,6 +67,18 @@ try {
       })()`)
       await shot('raw')
 
+      // Speech post-processing switches save immediately even in Original mode, without consent.
+      const smartOmit = `document.querySelector('.dr-settings [role=switch][aria-label="智能句末标点省略"]')`
+      await click(smartOmit)
+      assert.equal((await saved()).smartOmitPeriod, true)
+      await click(byText('按句换行', '.dr-settings [role=tab]'))
+      assert.equal((await saved()).sentenceSeparator, 'newline')
+      await click(smartOmit)
+      await click(byText('同行连续', '.dr-settings [role=tab]'))
+      assert.equal((await saved()).smartOmitPeriod, false)
+      assert.equal((await saved()).sentenceSeparator, 'inline')
+      const startPosts = await posts() as number
+
       // Turning the model on saves nothing until the user has chosen a target and agreed.
       await click(byText('手动', '.dr-settings [role=tab]'))
       await shot('pending')
@@ -77,30 +88,15 @@ try {
       await click(`${labelled('模型 ·')}?.disabled === false && ${labelled('模型 ·')}`)
       await click(mockItem)
       await shot('consent')
-      assert.equal(await posts(), 0)
+      assert.equal(await posts(), startPosts)
       await click(byText('同意并启用', '[role=dialog] button'))
       assert.equal((await saved()).mode, 'manual')
 
-      // Adding, configuring and moving a step.
-      await click(byText('添加步骤', '.dr-settings button'))
-      await shot('add-menu')
-      await click(byText('短句分块', '[role=menuitem]'))
-      assert.deepEqual(await steps(), ['spaced-acronyms', 'sentence-chunks', 'llm-polish'])
+      // Toggling model chunking, typed wait field, and moving a pure rewrite step.
+      const chunkModel = `document.querySelector('.dr-settings [role=switch][aria-label="按短句分段处理"]')`
+      await click(chunkModel)
+      assert.equal((await saved()).chunkModel, true)
       await shot('steps')
-      const units = inPage('[data-field-key=maxUnits] input')
-      const before = await posts() as number
-      await select(units)
-      for (const digit of '120') {
-        await type(digit)
-        await sleep(250)
-        assert.equal(await focused(units), true, 'typing keeps focus')
-      }
-      assert.equal(await posts(), before, 'nothing is saved while typing')
-      await page.key('Enter')
-      await sleep(500)
-      assert.equal(await focused(units), true, 'Enter keeps focus')
-      assert.equal(await posts(), before + 1)
-      assert.equal((await saved()).pipeline?.nodes[1].config?.maxUnits, 120)
       const wait = inPage('input[id$="-time"]')
       await select(wait)
       await type('99')
@@ -110,7 +106,7 @@ try {
       await click(labelled('更多操作: 模型润色'))
       await shot('more-menu')
       await click(byText('上移', '[role=menuitem]'))
-      assert.deepEqual(await steps(), ['spaced-acronyms', 'llm-polish', 'sentence-chunks'])
+      assert.deepEqual(await steps(), ['llm-polish', 'spaced-acronyms'])
 
       // Sending more, or sending by itself, asks again. Cancelling returns to what was saved.
       const terms = `document.querySelector('.dr-settings [role=switch][aria-label="参考个人术语"]')`

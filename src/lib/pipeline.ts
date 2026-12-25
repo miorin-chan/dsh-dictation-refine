@@ -1,26 +1,28 @@
 import { summarize, type Advisory } from './advisory.js'
 import {
-  SENTENCE_CHUNKS_ID,
   SPACED_ACRONYMS_ID,
+  chunkMorphism,
   createMorphismRegistry,
-  createSentenceChunksDefinition,
   createSpacedAcronymsDefinition,
   diffToPatches,
   runPipeline,
   validateRegisteredPipeline,
+  type MorphismDefinition,
   type MorphismRegistry,
   type Patch,
-  type PatchMorphismDefinition,
   type PipelineSpec,
   type PipelineTrace,
-  type SegmentMorphismDefinition,
-  type SentenceChunksConfig,
   type TextMorphism,
+  type TextSpan,
 } from '@miorin/text-morphisms/core'
+import {
+  alignPolishedPunctuation,
+  groupSpansForModel,
+} from '@miorin/dsh-voice-dictation'
 
 export {
-  SENTENCE_CHUNKS_ID,
   SPACED_ACRONYMS_ID,
+  alignPolishedPunctuation,
   diffToPatches,
   runPipeline,
   type MorphismRegistry,
@@ -40,25 +42,44 @@ export const DEFAULT_PIPELINE: PipelineSpec = {
 
 export type PipelineLabel =
   | 'acronyms' | 'acronymsDesc'
-  | 'sentenceChunks' | 'sentenceChunksDesc'
-  | 'chunkTrailingPunct' | 'chunkTrailingPunctDesc'
-  | 'chunkPunctKeep' | 'chunkPunctStripPeriod' | 'chunkPunctStripAll'
-  | 'chunkMinUnits' | 'chunkMinUnitsDesc'
-  | 'chunkMaxUnits' | 'chunkMaxUnitsDesc'
-  | 'chunkMergeRepairs' | 'chunkMergeRepairsDesc'
   | 'llmPolish' | 'llmPolishDesc'
 
-const chunkFieldLabels: Readonly<Record<string, readonly [PipelineLabel, PipelineLabel]>> = {
-  trailingPunctuation: ['chunkTrailingPunct', 'chunkTrailingPunctDesc'],
-  mergeRepairs: ['chunkMergeRepairs', 'chunkMergeRepairsDesc'],
-  minUnits: ['chunkMinUnits', 'chunkMinUnitsDesc'],
-  maxUnits: ['chunkMaxUnits', 'chunkMaxUnitsDesc'],
+function lineHasMultipleSpans(text: string, spans: readonly TextSpan[], target: TextSpan): boolean {
+  const prevBreak = Math.max(text.lastIndexOf('\n', target.start - 1), text.lastIndexOf('\r', target.start - 1))
+  const lineStart = prevBreak < 0 ? 0 : prevBreak + 1
+  const nextN = text.indexOf('\n', target.end)
+  const nextR = text.indexOf('\r', target.end)
+  const lineEnd = nextN < 0 ? (nextR < 0 ? text.length : nextR) : (nextR < 0 ? nextN : Math.min(nextN, nextR))
+  return spans.some(span => span !== target && span.start < lineEnd && span.end > lineStart)
 }
 
-const chunkPunctOptionLabels: Readonly<Record<string, PipelineLabel>> = {
-  keep: 'chunkPunctKeep',
-  'strip-period': 'chunkPunctStripPeriod',
-  'strip-all': 'chunkPunctStripAll',
+/**
+ * Wrap a single-span model morphism so optional `chunkModel` splits long prose
+ * into bounded sentence/repair chunks while preserving per-line period rules.
+ */
+export function wrapModelMorphism(
+  call: (text: string, allowOmitPeriod: boolean) => ReturnType<TextMorphism<Record<string, unknown>>>,
+  options: { readonly chunkModel: boolean; readonly smartOmitPeriod: boolean },
+): TextMorphism<Record<string, unknown>> {
+  if (!options.chunkModel) {
+    return (text) => call(text, options.smartOmitPeriod)
+  }
+  return (text, config, ctx) => {
+    const spans = groupSpansForModel(text)
+    if (spans.length <= 1) {
+      return call(text, options.smartOmitPeriod)
+    }
+    let spanIndex = 0
+    const perSpan = chunkMorphism<Record<string, unknown>>(
+      (chunk) => {
+        const current = spans[spanIndex++]
+        const allowOmit = options.smartOmitPeriod && (!current || !lineHasMultipleSpans(text, spans, current))
+        return call(chunk, allowOmit)
+      },
+      () => spans,
+    )
+    return perSpan(text, config, ctx)
+  }
 }
 
 export function createDictationRegistry(
@@ -74,32 +95,7 @@ export function createDictationRegistry(
     label: t?.('acronyms') ?? baseAcronyms.label,
     description: t?.('acronymsDesc') ?? baseAcronyms.description,
   }
-  const baseChunks = createSentenceChunksDefinition()
-  const chunksDef: SegmentMorphismDefinition<SentenceChunksConfig> = {
-    ...baseChunks,
-    maxInstances: 1,
-    label: t?.('sentenceChunks') ?? baseChunks.label,
-    description: t?.('sentenceChunksDesc') ?? baseChunks.description,
-    schema: {
-      fields: baseChunks.schema.fields.map(field => {
-        const keys = chunkFieldLabels[field.key]
-        const localized = keys
-          ? { ...field, label: t?.(keys[0]) ?? field.label, description: t?.(keys[1]) ?? field.description }
-          : field
-        if (localized.type === 'enum' && localized.key === 'trailingPunctuation') {
-          return {
-            ...localized,
-            options: localized.options.map(opt => {
-              const key = chunkPunctOptionLabels[opt.value]
-              return key ? { ...opt, label: t?.(key) ?? opt.label } : opt
-            }),
-          }
-        }
-        return localized
-      }),
-    },
-  }
-  const llmDef: PatchMorphismDefinition<Record<string, unknown>> = {
+  const llmDef: MorphismDefinition<Record<string, unknown>> = {
     id: LLM_POLISH_ID,
     label: t?.('llmPolish') ?? 'Model polish',
     description: t?.('llmPolishDesc'),
@@ -110,7 +106,7 @@ export function createDictationRegistry(
     defaultConfig: {},
     run: llmRun ?? (() => { throw new Error('Model executor not bound') }),
   }
-  return createMorphismRegistry([acronymsDef, chunksDef, llmDef])
+  return createMorphismRegistry([acronymsDef, llmDef])
 }
 
 const registry = createDictationRegistry()
@@ -138,12 +134,7 @@ export function modelIndex(prefs: Plan): number {
 
 export function hasActiveRewrite(prefs: Plan): boolean {
   return resolvePipeline(prefs).nodes.some(node =>
-    node.enabled && (
-      registry.get(node.morphismId)?.role === 'rewrite'
-      || (node.morphismId === SENTENCE_CHUNKS_ID
-        && typeof node.config.trailingPunctuation === 'string'
-        && node.config.trailingPunctuation !== 'keep')
-    ),
+    node.enabled && registry.get(node.morphismId)?.role === 'rewrite',
   )
 }
 

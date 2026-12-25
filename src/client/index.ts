@@ -3,15 +3,16 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type { VoiceRefinementPlan } from '@miorin/dsh-voice-dictation'
+import type { VoicePostProcessPlan, VoiceRefinementPlan } from '@miorin/dsh-voice-dictation'
 import { LABELS } from './labels.js'
 import { createSettings, type UI } from './settings.js'
 import { registerVoice } from './voice.js'
-import { forEditor } from '../lib/passage.js'
+import { forEditor, postProcessForEditor } from '../lib/passage.js'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
     'miorin/dictation-refine/plan': VoiceRefinementPlan
+    'miorin/dictation-refine/post-process': VoicePostProcessPlan
   }
 }
 
@@ -29,6 +30,8 @@ export function apply(ctx: Context) {
     const tr = ctx.locale.bind(NS)
     return forEditor(sessionId, AbortSignal.any([signal, lifetime.signal]), tr, workspaceId)
   })
+  ctx.on('miorin/dictation-refine/post-process', signal =>
+    postProcessForEditor(AbortSignal.any([signal, lifetime.signal])))
   const Settings = createSettings(ui, ui && registerVoice(ctx, ui))
   ctx.slots.inject(name, () => ctx.slots.register({ name, key: '@miorin/dsh-dictation-refine', locale: NS },
     props => props.view === 'page'

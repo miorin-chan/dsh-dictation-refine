@@ -23,7 +23,10 @@ test('format 2 defaults missing example permission to off and rejects malformed 
   const old = { mode: 'manual', provider: 'chosen', model: 'editor', target: 'provider', terms: true, timeoutMs: 3000 }
   for (const preferences of [old, { ...old, pipeline: DEFAULT_PIPELINE }]) {
     const row = { format: 2, revision: 6, preferences }
-    assert.deepEqual(readChoice(row), { revision: 6, preferences: { ...preferences, useExamples: false } })
+    assert.deepEqual(readChoice(row), {
+      revision: 6,
+      preferences: { ...preferences, useExamples: false, smartOmitPeriod: false, sentenceSeparator: 'inline', chunkModel: false },
+    })
     assert.ok(!Object.hasOwn(preferences, 'useExamples'))
     for (const patch of [{ useExamples: null }, { useExamples: 'true' }, { useExamples: 1 }, { examples: true }]) {
       assert.throws(() => readChoice({ ...row, preferences: { ...preferences, ...patch } }), /Invalid dictation settings/)

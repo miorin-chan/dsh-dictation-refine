@@ -47,13 +47,19 @@ ACP sessions and Sideby Note offer the same button and the same comparison.
 
 ## Models and privacy
 
-Dictation and selections share an ordered list of steps.
+Before insertion or refinement, every dictation runs locally through speech post-processing (cleaning spacing
+around punctuation, splitting sentences, and applying **Smart ending period omission**
+and **Multiple sentences**: **Inline** or **New line**).
+Both settings stay available in Original mode and never apply to selected text.
+With smart omission turned on (off by default), plain periods (`.` or `。`) are omitted on single-sentence lines and
+on every line when split to new lines, while multiple sentences on one line keep every period including the last;
+question marks, exclamation marks, ellipses, quotes, decimals and versions stay intact.
+
+Dictation and selections share an ordered list of rewrite steps.
 By default, acronym merging runs before the model.
-You can reorder, disable, remove or restore steps, or add the optional **Sentence chunks** step before the model
-so smaller models polish short sentences (with tiny or self-correction fragments merged back) one chunk
-at a time within the same wait limit.
-Enabling **Sentence chunks** reveals its sub-options, including **Ending punctuation** (**Keep**, **Omit period**,
-or **Omit all ending punctuation**) applied mechanically at the end of each line without changing model prompts.
+You can reorder, disable, remove or restore steps.
+Enable **Process short chunks** under **Model polish** when smaller models benefit
+from polishing one short sentence or self-correction chunk at a time within the same wait limit.
 Acronym merging alone needs no model.
 It respects phrases in your workspace glossary and uses the public list when Draft Glossary is absent.
 

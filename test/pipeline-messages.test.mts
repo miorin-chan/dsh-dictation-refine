@@ -36,10 +36,12 @@ test('both consent modes disclose selection, destination and order separately fr
     }
     assert.ok(labels.beforeModel && labels.modelFirst && labels.termsHint)
     assert.ok(labels.examples && labels.examplesHint)
-    assert.ok(labels.chunkTrailingPunct && labels.chunkPunctKeep && labels.chunkPunctStripPeriod && labels.chunkPunctStripAll)
+    assert.ok(labels.postProcessTitle && labels.smartOmit && labels.smartOmitDesc && labels.smartOmitHelp && labels.smartOmitHelpLabel)
+    assert.ok(labels.separator && labels.separatorDesc && labels.sepInline && labels.sepNewline && labels.chunkModel && labels.chunkModelDesc)
     assert.notEqual(labels.examplesHint, labels.termsHint)
     assert.notEqual(labels.beforeModel, labels.modelFirst)
   }
   assert.equal(new Set(languages.map(language => LABELS[language].examplesHint)).size, languages.length)
-  assert.equal(new Set(languages.map(language => LABELS[language].chunkTrailingPunct)).size, languages.length)
+  assert.equal(new Set(languages.map(language => LABELS[language].smartOmit)).size, languages.length)
+  assert.equal(new Set(languages.map(language => LABELS[language].smartOmitHelp)).size, languages.length)
 })

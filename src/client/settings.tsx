@@ -49,6 +49,11 @@ const styles = `
 .dr-settings .dr-select { max-width: min(248px, 100cqi) }
 .dr-settings .dr-select span { min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
 .dr-settings .dr-more { width: 28px; padding: 0; color: var(--dsw-alias-label-tertiary) }
+.dr-settings .dr-help { display: inline-flex; align-items: center; justify-content: center; padding: 2px; border: 0; border-radius: 4px; background: none; color: var(--dsw-alias-label-tertiary); cursor: pointer }
+.dr-settings .dr-help:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 1px }
+@media (hover: hover) {
+  .dr-settings .dr-help:hover { color: var(--dsw-alias-label-primary) }
+}
 .dr-settings .knobs-control { flex-wrap: wrap }
 .dr-settings .knobs-title { overflow-wrap: anywhere }
 .dr-settings .dr-mode [role=tab] { padding-inline: 10px }
@@ -120,8 +125,8 @@ function useModels(provider: string) {
 }
 
 function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
-  const { Button, IconChevronDownOutlineRegular, IconEllipsisOutlineRegular, IconPlusOutlineRegular,
-    Input, Menu, Modal, SegmentedControl, Switch } = ui
+  const { Button, IconChevronDownOutlineRegular, IconEllipsisOutlineRegular, IconInfoOutlineRegular,
+    IconPlusOutlineRegular, Input, Menu, Modal, SegmentedControl, Switch, Tooltip } = ui
 
   function Select({ label, value, items, disabled, onChange, placeholder }: {
     label: string, value: string, items: Choice[], disabled: boolean, onChange: (id: string) => void, placeholder: string,
@@ -234,7 +239,25 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
           : !connected ? { text: t('offline') } : undefined
 
     return <div className="dr-settings" aria-busy={Boolean(view.saving)}>
-      <KnobsPanel scope={scope} styles={styles}>
+      <KnobsPanel scope={scope} heading={t('postProcessTitle')} keepHeadingInAggregate styles={styles}>
+        <KnobRow title={t('smartOmit')} description={t('smartOmitDesc')} descriptionId={`${id}-omit`}
+          indicator={<Tooltip label={t('smartOmitHelp')} side="top" portal maxWidth={320}>
+            <button type="button" className="dr-help" aria-label={`${t('smartOmit')} · ${t('smartOmitHelpLabel')}`}>
+              <IconInfoOutlineRegular size={14} />
+            </button>
+          </Tooltip>}
+          onTitleClick={locked ? undefined : () => edit({ smartOmitPeriod: !draft.smartOmitPeriod })}
+          control={<Switch label={t('smartOmit')} describedBy={`${id}-omit`} checked={draft.smartOmitPeriod} disabled={locked}
+            onChange={smartOmitPeriod => edit({ smartOmitPeriod })} />} />
+        <KnobRow title={t('separator')} description={t('separatorDesc')} wrap="wide"
+          control={<SegmentedControl<Preferences['sentenceSeparator']> id={`${id}-sep`} className="dr-mode"
+            label={t('separator')} disabled={locked} value={draft.sentenceSeparator}
+            options={(['inline', 'newline'] as const).map(value => ({
+              value, label: t(value === 'inline' ? 'sepInline' : 'sepNewline'),
+            }))}
+            onChange={sentenceSeparator => edit({ sentenceSeparator })} />} />
+      </KnobsPanel>
+      <KnobsPanel scope={scope}>
         <KnobRow title={t('title')} wrap="wide" feedback={feedback}
           description={t(draft.mode === 'auto' ? 'detail' : draft.mode === 'manual' ? 'manualDetail' : 'rawHint')}
           control={<SegmentedControl id={id} className="dr-mode" label={t('title')} disabled={locked} value={draft.mode}
@@ -281,6 +304,10 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
             control={<Switch label={t(label)} describedBy={`${id}-${label}`} checked={draft[field]} disabled={locked}
               onChange={checked => edit({ [field]: checked })} />} />
         ))}
+        <KnobRow title={t('chunkModel')} description={t('chunkModelDesc')} descriptionId={`${id}-chunk`}
+          onTitleClick={locked ? undefined : () => edit({ chunkModel: !draft.chunkModel })}
+          control={<Switch label={t('chunkModel')} describedBy={`${id}-chunk`} checked={draft.chunkModel} disabled={locked}
+            onChange={chunkModel => edit({ chunkModel })} />} />
         <KnobRow title={t('timeout')} titleFor={`${id}-time`} description={t('range')} descriptionId={`${id}-range`}
           control={<span className={KNOBS_INPUT_GROUP_CLASS}>
             <Wait value={draft.timeoutMs} id={`${id}-time`} describedBy={`${id}-range`} disabled={locked}

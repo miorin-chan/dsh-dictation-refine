@@ -8,6 +8,8 @@ import {
   type PipelineSpec,
 } from './pipeline.js'
 
+export type SentenceSeparator = 'inline' | 'newline'
+
 export interface Preferences {
   mode: 'raw' | 'manual' | 'auto'
   target: 'apple' | 'provider' | 'local'
@@ -16,6 +18,9 @@ export interface Preferences {
   timeoutMs: number
   terms: boolean
   useExamples: boolean
+  smartOmitPeriod: boolean
+  sentenceSeparator: SentenceSeparator
+  chunkModel: boolean
   pipeline?: PipelineSpec
 }
 
@@ -44,7 +49,9 @@ export interface Settings extends Plan {
 }
 
 export const defaults: Preferences = {
-  mode: 'raw', target: 'provider', provider: '', model: '', timeoutMs: 3000, terms: false, useExamples: false,
+  mode: 'raw', target: 'provider', provider: '', model: '', timeoutMs: 3000,
+  terms: false, useExamples: false,
+  smartOmitPeriod: false, sentenceSeparator: 'inline', chunkModel: false,
 }
 
 export function displayNames(prefs: Preferences, registry: MorphismRegistry, apple: string) {
@@ -70,8 +77,11 @@ export function valid(value: unknown): value is Preferences {
   if (!value || typeof value !== 'object') return false
   const keys = Object.keys(value)
   const hasPipeline = Object.hasOwn(value, 'pipeline')
-  if (keys.length !== (hasPipeline ? 8 : 7)) return false
-  const { mode, target, provider, model, terms, useExamples, timeoutMs, pipeline } = value as Partial<Preferences>
+  if (keys.length !== (hasPipeline ? 11 : 10)) return false
+  const {
+    mode, target, provider, model, terms, useExamples, timeoutMs,
+    smartOmitPeriod, sentenceSeparator, chunkModel, pipeline,
+  } = value as Partial<Preferences>
   if (hasPipeline && !isValidPipelineSpec(pipeline)) return false
   const prefs = value as Preferences
   const usesLlm = usesModel(prefs)
@@ -80,6 +90,9 @@ export function valid(value: unknown): value is Preferences {
     && (target === 'apple' || (target === 'local' && !provider && (!usesLlm || !!model))
       || (target === 'provider' && (!usesLlm || !!(provider && model))))
     && validTimeout(timeoutMs) && typeof terms === 'boolean' && typeof useExamples === 'boolean'
+    && typeof smartOmitPeriod === 'boolean'
+    && (sentenceSeparator === 'inline' || sentenceSeparator === 'newline')
+    && typeof chunkModel === 'boolean'
     && (usesLlm || (!terms && !useExamples))
 }
 
@@ -88,11 +101,20 @@ export function isPlan(value: unknown): value is Plan {
   return typeof plan?.revision === 'number' && Number.isSafeInteger(plan.revision) && plan.revision >= 0 && valid(plan.preferences)
 }
 
-// Older format-2 records and settings requests granted no permission to send examples.
+// Older format-2 records and settings requests omit newer optional flags; default them safely off/inline.
 export function readPlan(value: unknown): Plan | undefined {
   const row = value as { revision?: unknown; preferences?: unknown } | null
   if (!row?.preferences || typeof row.preferences !== 'object') return
-  const plan = { revision: row.revision, preferences: { useExamples: false, ...row.preferences } }
+  const plan = {
+    revision: row.revision,
+    preferences: {
+      useExamples: false,
+      smartOmitPeriod: false,
+      sentenceSeparator: 'inline' as const,
+      chunkModel: false,
+      ...row.preferences,
+    },
+  }
   return isPlan(plan) ? plan : undefined
 }
 

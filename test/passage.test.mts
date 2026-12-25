@@ -72,11 +72,12 @@ function recorder(t: TestContext, mode: 'manual' | 'auto' | 'raw', workspaceId?:
   return { calls, requests, state, token, editor, controller, dictate, edit, apply, toggle, native }
 }
 
-test('original mode leaves the entire native transcript untouched and never asks a model', async t => {
+test('original mode runs stage 1 post-processing locally and never asks a model', async t => {
   const f = recorder(t, 'raw')
   f.native.value.text = `  ${original}\n`
-  assert.equal(await f.dictate(), f.native)
-  assert.equal(f.state.draft, `开头。  ${original}\n末尾。`)
+  const result = await f.dictate()
+  assert.deepEqual(result, { ok: true, value: { ...f.native.value, text: original } })
+  assert.equal(f.state.draft, `开头。${original}末尾。`)
   assert.equal(f.controller.read().action, undefined)
   assert.deepEqual(f.requests, [])
 })
@@ -277,7 +278,7 @@ test('typed text can be refined from a selection, and repeated wording keeps its
   assert.deepEqual(f.requests, [])
   await f.apply()
   assert.equal(f.state.draft, '好的。好的 。结尾')
-  assert.deepEqual(f.requests, [{ revision: 9, trigger: 'manual', text: '嗯好的', sessionId: 'session', workspaceId: 'ws-1' }])
+  assert.deepEqual(f.requests, [{ revision: 9, trigger: 'manual', text: '嗯好的', sessionId: 'session', workspaceId: 'ws-1', selection: true }])
   assert.equal(f.controller.read().action?.kind, 'undo')
   f.toggle()
   assert.equal(f.state.draft, '好的。嗯好的 。结尾')
@@ -498,4 +499,47 @@ test('native auto consecutive dictations stitch diffs incrementally and preserve
   controller.toggleEdit(); controller.sync({ ...f.state }, false)
   assert.equal(f.state.draft, '开头。第一段先发末尾。')
   assert.equal(f.requests.length, 2)
+})
+
+test('native stage 1 handles inline and newline smartOmitPeriod across continuous raw dictations', async t => {
+  for (const [separator, expected1, expected2] of [
+    ['inline', '第一句', '第一句。第二句。'],
+    ['newline', '第一句', '第一句\n第二句'],
+  ] as const) {
+    let draft = ''
+    let draftRev = 1
+    let caret = 0
+    const actions = {
+      captureInsertion: () => ({ draftRev, start: caret, end: caret }),
+      insertText(text: string, span: { draftRev: number; start: number; end: number }) {
+        if (draftRev !== span.draftRev) return false
+        draft = draft.slice(0, span.start) + text + draft.slice(span.end)
+        draftRev++
+        caret = span.start + text.length
+        return true
+      },
+    }
+    const queue = ['第一句。 ', '第二句。']
+    const controller = createPassage('s', actions, async () => ({
+      ok: true as const, value: { text: queue.shift()! },
+    }), key => key)
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: { baseURI: 'https://local/' } })
+    t.after(() => Reflect.deleteProperty(globalThis, 'document'))
+    t.mock.method(globalThis, 'fetch', async () => Response.json({
+      revision: 1,
+      preferences: { ...defaults, mode: 'raw', smartOmitPeriod: true, sentenceSeparator: separator },
+    }))
+    controller.sync({ draft, draftRev, phase: 'plain', occurrences: [] }, false)
+    const run = async () => {
+      controller.suspend()
+      const sel = actions.captureInsertion()
+      const res = await controller.transcribe({}, signal)
+      assert.ok(res.ok && actions.insertText(res.value.text, sel))
+      controller.sync({ draft, draftRev, phase: 'plain', occurrences: [] }, false)
+    }
+    await run()
+    assert.equal(draft, expected1)
+    await run()
+    assert.equal(draft, expected2)
+  }
 })
