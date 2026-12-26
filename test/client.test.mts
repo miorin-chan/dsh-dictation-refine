@@ -143,3 +143,126 @@ test('the voice delegate follows late native registration and yields to a compet
   assert.equal(delegate().length, 0)
   slots.dispose()
 })
+
+test('the voice delegate prewarms only standby host-local providers when native recording starts', async () => {
+  let captured: ((active: boolean) => void) | undefined
+  let currentCatalog: {
+    selection: { providerId: string }
+    providers: Array<{ id: string; location: string; preparation: { phase: string } }>
+  } | null = null
+  const prepared: string[] = []
+  let shouldReject = false
+
+  const slots = mount({})
+  const name = 'conversation.input.activity'
+  const injected = {
+    hooks: { speechReadiness: { getSnapshot: () => ({ catalog: currentCatalog }) } },
+    transcribe() {},
+    createRecording() {},
+    prepare(providerId: string) {
+      prepared.push(providerId)
+      return shouldReject ? Promise.reject(new Error('wake failed')) : Promise.resolve()
+    },
+  }
+  const inputActions = { captureInsertion: () => ({ start: 0, end: 0, draftRev: 0 }) }
+  function Native(props: { onActiveChange: (active: boolean) => void }) {
+    captured = props.onActiveChange
+    return null
+  }
+  const remove = slots.register({ name, locale: 'voice-input', inject: () => injected }, Native)
+  slots.notify()
+  const entry = [...slots.entries].find(e => e.priority === -1) as { component: (props: unknown) => { type: (p: unknown) => unknown; props: unknown } }
+  const fakeReact = {
+    Fragment: Symbol('Fragment'),
+    createContext: (value: unknown) => ({ Provider: Symbol('Provider'), Consumer: Symbol('Consumer'), value }),
+    createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }),
+    useCallback: <T,>(fn: T) => fn,
+    useEffect() {},
+    useLayoutEffect() {},
+    useMemo: <T,>(fn: () => T) => fn(),
+    useRef: <T,>(value: T) => ({ current: value }),
+    useState: <T,>(init: T) => [init, () => {}],
+    useSyncExternalStore: <T,>(_sub: unknown, read: () => T) => read(),
+  }
+  const customReg: Module[] = []
+  runInNewContext(code, {
+    ...browser,
+    window: Object.assign(new EventTarget(), {
+      __ModuleLoader__: { load: (item: Module) => customReg.push(item) },
+    }),
+  })
+  const customPlugin = customReg[0].factory(key => key === primitives ? {} : key === 'react' ? fakeReact : key === 'react-dom' ? {} : require(key))
+  let delegateComponent!: (props: unknown) => { type: (p: unknown) => { props: { children: unknown[] } }; props: unknown }
+  const customEffects: (() => void)[] = []
+  const customEntries: Entry[] = []
+  const customOcc = new Map<Entry, unknown>()
+  const customListeners = new Set<() => void>()
+  const orderedCustom = () => [...customOcc.keys()].sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0)).map(e => customOcc.get(e))
+  customPlugin.apply({
+    on() {},
+    effect: (install: () => () => void) => customEffects.push(install()),
+    locale: { bind: () => (k: string) => k, register: () => () => {} },
+    slots: {
+      inject: (_s: string, install: () => () => void) => customEffects.push(install()),
+      register(e: Entry, comp: unknown) {
+        customEntries.push(e)
+        if (e.name === name) {
+          customOcc.set(e, { component: comp, options: e, ...e })
+          if (e.priority === -1) delegateComponent = comp as typeof delegateComponent
+        }
+        return () => { customOcc.delete(e) }
+      },
+      entries: orderedCustom,
+      entriesOfSlot: () => orderedCustom().slice(0, 1),
+      subscribe: (_s: string, fn: () => void) => { customListeners.add(fn); return () => customListeners.delete(fn) },
+    },
+  })
+  customOcc.set({ name, locale: 'voice-input', inject: () => injected }, { component: Native, options: { name }, name, locale: 'voice-input', inject: () => injected })
+  for (const fn of customListeners) fn()
+  assert.ok(entry && delegateComponent)
+  const wrapper = delegateComponent({
+    sessionId: 's-1',
+    inputActions,
+    transcribe() {},
+    onActiveChange() {},
+    useInput: () => undefined,
+    locked: false,
+  })
+  const tree = wrapper.type(wrapper.props) as { props: { children: Array<{ props?: { children?: { type?: typeof Native; props?: { onActiveChange: (active: boolean) => void } } } } | null> } }
+  for (const child of tree.props.children) {
+    if (child && typeof child === 'object' && child.props?.children?.type === Native) {
+      captured = child.props.children.props?.onActiveChange
+    }
+  }
+  assert.ok(captured, 'delegate passes onActiveChange to the native recorder')
+
+  // Standby host-local provider triggers prewarm once on start and swallows async rejections.
+  currentCatalog = {
+    selection: { providerId: 'qwen-local' },
+    providers: [{ id: 'qwen-local', location: 'host-local', preparation: { phase: 'standby' } }],
+  }
+  shouldReject = true
+  captured!(true)
+  await Promise.resolve()
+  assert.deepEqual(prepared, ['qwen-local'])
+
+  // Stopping recording never triggers prewarm.
+  captured!(false)
+  assert.deepEqual(prepared, ['qwen-local'])
+
+  // Ready, waking, or cloud providers do not trigger prewarm.
+  shouldReject = false
+  for (const provider of [
+    { id: 'qwen-local', location: 'host-local', preparation: { phase: 'ready' } },
+    { id: 'qwen-local', location: 'host-local', preparation: { phase: 'waking' } },
+    { id: 'cloud-asr', location: 'cloud', preparation: { phase: 'standby' } },
+  ]) {
+    currentCatalog = { selection: { providerId: provider.id }, providers: [provider] }
+    captured!(true)
+  }
+  assert.deepEqual(prepared, ['qwen-local'])
+
+  while (customEffects.length) customEffects.pop()!()
+  remove()
+  slots.dispose()
+})

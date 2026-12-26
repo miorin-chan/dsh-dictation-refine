@@ -12,11 +12,44 @@ const slot = 'conversation.input.activity'
 type Props = PropsRuntime<typeof slot> & { transcribe: Transcribe }
 type Selection = ReturnType<Props['inputActions']['captureInsertion']>
 type WorkspaceCatalog = { readonly items: readonly { readonly workspaceId: string; readonly sessionIds: readonly string[] }[] }
+type SpeechProvider = {
+  readonly id: string
+  readonly location?: string
+  readonly preparation?: { readonly phase?: string }
+}
+type SpeechSnapshot = {
+  readonly catalog?: {
+    readonly selection?: { readonly providerId?: string }
+    readonly providers?: readonly SpeechProvider[]
+  } | null
+}
+type NativeInjected = {
+  readonly hooks?: {
+    readonly speechReadiness?: { readonly getSnapshot?: () => SpeechSnapshot }
+  }
+  readonly transcribe?: unknown
+  readonly createRecording?: unknown
+  readonly prepare?: (providerId: string) => unknown
+}
+
+function prewarmStandbyLocal(actions: NativeInjected): void {
+  const catalog = actions.hooks?.speechReadiness?.getSnapshot?.()?.catalog
+  const providerId = catalog?.selection?.providerId
+  if (!providerId || typeof actions.prepare !== 'function') return
+  const provider = catalog?.providers?.find(item => item.id === providerId)
+  if (provider?.location !== 'host-local' || provider.preparation?.phase !== 'standby') return
+  try {
+    const pending = actions.prepare(providerId)
+    if (pending && typeof (pending as PromiseLike<unknown>).then === 'function') {
+      void Promise.resolve(pending).catch(() => {})
+    }
+  } catch { /* best-effort prewarm */ }
+}
 
 const editorNear = (anchor: Element | null) =>
   anchor?.closest('[data-composer-card]')?.querySelector<HTMLElement>('[data-composer-input]')
 
-function controls(ctx: Context, ui: UI, Native: ComponentType<Props>) {
+function controls(ctx: Context, ui: UI, Native: ComponentType<Props>, onStart: () => void) {
   const { RefinementActivityRow, RefinementControls } = createRefinementControls(React, ui, createPortal)
   const subscribeLocale = (listener: () => void) => ctx.locale.subscribe?.(listener) ?? (() => {})
   const readLocale = () => ctx.locale.getSnapshot?.().active ?? ctx.locale.getLocale?.().active ?? 'en'
@@ -41,7 +74,10 @@ function controls(ctx: Context, ui: UI, Native: ComponentType<Props>) {
     const [selected, setSelected] = useState<Selection>()
     const draft = useInput(state => (view.polishing || view.action || selected) ? state : undefined)
     const active = useCallback((value: boolean) => {
-      if (value) passage.suspend()
+      if (value) {
+        passage.suspend()
+        onStart()
+      }
       setExpanded(value)
       onActiveChange(value)
     }, [onActiveChange, passage])
@@ -127,10 +163,10 @@ export function registerVoice(ctx: Context, ui: UI) {
       if (!entry || failed.has(entry) || entry.locale !== 'voice-input' || entry.store || entry.children
         || typeof entry.component !== 'function' || (entry.options.priority ?? 0) !== 0
         || slots.entries(slot).some(e => e.options.priority === -1)) return
-      const actions = entry.inject?.()
+      const actions = entry.inject?.() as NativeInjected | undefined
       if (!actions?.hooks || typeof actions.transcribe !== 'function' || typeof actions.createRecording !== 'function') return
       native = entry
-      component = controls(ctx, ui, entry.component as ComponentType<Props>)
+      component = controls(ctx, ui, entry.component as ComponentType<Props>, () => prewarmStandbyLocal(actions))
       release = slots.register({ name: slot, priority: -1, locale: entry.locale as keyof LocaleNamespaceMap,
         inject: () => actions as Pick<Props, 'transcribe'> }, component)
     }
