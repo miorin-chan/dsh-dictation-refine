@@ -51,6 +51,15 @@ export function referenceEntryKeys(prefix: string): { termKeys: string[]; exampl
   }
 }
 
+/** Extract replacement targets and vocabulary words from one encoded prefix produced by `referencePrefixes`. */
+export function referenceAllowedTargets(prefix: string): string[] {
+  const data = JSON.parse(prefix.split('\n')[1]) as {
+    matches?: [string, string][]
+    vocabulary?: string[]
+  }
+  return [...(data.matches ?? []).map(([, to]) => to), ...(data.vocabulary ?? [])]
+}
+
 function headerFor(chinese: boolean, matches: number, vocabulary: number, examples: number) {
   if (!examples) return chinese
     ? '纠正语音识别错误。matches 中每对是[疑似误听,建议写法]。逐处判断，原意合理则保留。vocabulary 仅供核对专名。只输出整理后的原文。'

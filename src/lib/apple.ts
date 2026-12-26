@@ -7,6 +7,7 @@ import { isAbsolute, join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import { isAppleReason, type AppleReason } from './preferences.js'
+import { frameTranscript, polishExample } from './polish.js'
 
 export interface AppleStatus {
   available: boolean
@@ -188,7 +189,15 @@ export function createAppleBridge(options: { cacheDir?: string } = {}): AppleBri
         reject(error) { signal.removeEventListener('abort', onAbort); reject(error) },
       }
       signal.addEventListener('abort', onAbort, { once: true })
-      entry.child.stdin.write(`${JSON.stringify({ id, text, instructions, prefixes })}\n`, error => {
+      const payload = {
+        id,
+        text,
+        framedText: frameTranscript(text).prompt,
+        instructions,
+        prefixes,
+        example: polishExample(text),
+      }
+      entry.child.stdin.write(`${JSON.stringify(payload)}\n`, error => {
         if (error && entry.pending?.id === id && (error as NodeJS.ErrnoException).code !== 'EPIPE') {
           entry.pending = undefined
           signal.removeEventListener('abort', onAbort)

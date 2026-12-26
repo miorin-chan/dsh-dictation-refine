@@ -4,7 +4,7 @@ import os from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import * as plugin from '../index.js'
-import { buildInstructions } from '../lib/polish.js'
+import { buildInstructions, frameTranscript, polishExample } from '../lib/polish.js'
 import { defaults, readChoice } from '../lib/preferences.js'
 import { DEFAULT_PIPELINE } from '../lib/pipeline.js'
 
@@ -174,7 +174,7 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   await api('polish', { ...input, text: ' ' }, 400)
   assert.equal(calls.length, 0)
   assert.equal((await api('polish', input)).items.length, 1)
-  assert.equal(calls[0].messages[0].content[0].text, original)
+  assert.equal(calls[0].messages.at(-1).content[0].text, frameTranscript(original).prompt)
   assert.equal(reads, 1)
   const next = { revision: 7, preferences: { ...manual, terms: true, mode: 'auto' }, consent: 'transcript' }
   await api('settings', next, 400)
@@ -184,9 +184,9 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   assert.equal(result.termCount, 1)
   assert.equal(calls[1].system, calls[0].system)
   assert.doesNotMatch(JSON.stringify(calls[1]), /Maya|麦芽|workspace|current/)
-  const content = calls[1].messages[0].content[0].text
+  const content = calls[1].messages.at(-1).content[0].text
   assert.match(content, /Atlas/)
-  assert.ok(content.endsWith(original))
+  assert.ok(content.endsWith(frameTranscript(original).prompt))
   assert.equal(reads, 2)
   remove()
   const editor = { ...input, sessionId: '', workspaceId: 'workspace-a' }
@@ -211,17 +211,21 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   reply = '   '
   assert.deepEqual(await api('polish', input), { status: 'failed', text: original, items: [], termCount: 0, exampleCount: 0 })
   assert.doesNotMatch(calls[2].system, /Maya/)
+  // Model refusal degrades gracefully to unchanged original instead of overwriting the user's draft.
+  reply = '我没办法做这件事情。'
+  assert.deepEqual(await api('polish', input), { status: 'unchanged', text: original, items: [], termCount: 0, exampleCount: 0 })
   // Same model id as a registered provider, but choosing it privately must never dispatch there.
   const local = { revision: 9, preferences: { ...manual, target: 'local', provider: '' } }
   const before = await api('settings')
   assert.deepEqual(before.localModels, [])
   await api('settings', local, 400)
   const offList = ctx.on('miorin/dictation-refine/local-instruct-models', async () => [{ id: 'editor', name: 'Offline' }])
-  const offRun = ctx.on('miorin/dictation-refine/local-edit', async (id, text, instructions, prefixes) => {
+  const offRun = ctx.on('miorin/dictation-refine/local-edit', async (id, text, instructions, prefixes, _signal, envelope) => {
     assert.equal(id, 'editor')
     assert.equal(text, original)
     assert.deepEqual(prefixes, [])
     assert.equal(instructions, calls[0].system)
+    assert.deepEqual(envelope, { framedText: frameTranscript(original).prompt, example: polishExample(original) })
     return { text: '先别提交，等我确认。', prefixCount: 0 }
   })
   await api('settings', { ...local, preferences: { ...local.preferences, provider: 'chosen' } }, 400)
@@ -235,7 +239,7 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   offRun()
   assert.deepEqual((await api('settings')).preferences, local.preferences)
   assert.deepEqual(await api('polish', input), { status: 'failed', text: original, items: [], termCount: 0, exampleCount: 0 })
-  assert.equal(calls.length, 3)
+  assert.equal(calls.length, 4)
   await api('settings', { revision: 10, preferences: manual }, 400)
   await api('settings', { revision: 10, preferences: manual, consent: 'transcript' })
   assert.deepEqual((await api('plan')).preferences, manual)

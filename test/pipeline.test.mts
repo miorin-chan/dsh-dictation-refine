@@ -5,8 +5,14 @@ import { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import { createPassageRefinement } from '@miorin/dsh-voice-dictation/refinement'
 import * as plugin from '../index.js'
+import { frameTranscript } from '../lib/polish.js'
 import { defaults, needsConsent, valid, type Preferences } from '../lib/preferences.js'
 import { DEFAULT_PIPELINE, LLM_POLISH_ID, SPACED_ACRONYMS_ID, modelIndex } from '../lib/pipeline.js'
+
+function extractTranscript(message: string): string {
+  const match = /<transcript>\n([\s\S]*?)\n<\/transcript>/.exec(message)
+  return match ? match[1] : message
+}
 
 const localOnlyPipeline = {
   version: 1 as const,
@@ -94,9 +100,9 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
     prepareCall: async config => ({
       config,
       async *stream(request) {
-        const text = request.messages[0].content[0].text
+        const text = request.messages.at(-1)!.content[0].text
         llmInputs.push(text)
-        yield { type: 'text-delta', index: 0, text: await respond(text) }
+        yield { type: 'text-delta', index: 0, text: await respond(extractTranscript(text)) }
         yield { type: 'finish', reason: { kind: 'stop' } }
       },
     }),
@@ -152,7 +158,8 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
     revision: 2, trigger: 'manual', sessionId: 's1', text: '打开 A P I 设置，别发。',
   })
   assert.equal(fullRes.status, 'polished')
-  assert.deepEqual(llmInputs, ['打开 API 设置，别发。'])
+  assert.deepEqual(llmInputs.map(extractTranscript), ['打开 API 设置，别发。'])
+  assert.equal(llmInputs[0], frameTranscript('打开 API 设置，别发。').prompt)
   assert.equal(fullRes.text, '打开接口配置，发。')
   assert.equal(fullRes.items.length, 1)
   assert.equal(fullRes.trace.steps.length, 2)
@@ -211,7 +218,7 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
     assert.deepEqual(searches.slice(prior), Array(5).fill(expected))
     assert.equal(llmInputs.length, before + 5)
     for (const message of llmInputs.slice(before)) {
-      assert.ok(message.endsWith(`\n口述原文\n${expected}`))
+      assert.ok(message.includes('\n口述原文\n') && message.endsWith(frameTranscript(expected).prompt))
       assert.deepEqual(JSON.parse(message.split('\n')[1]), { examples: ['固定例句。', sample] })
     }
   }
@@ -310,9 +317,9 @@ test('chunkModel and smartOmitPeriod run bounded model chunks with shared timeou
     prepareCall: async config => ({
       config,
       async *stream(request) {
-        const text = request.messages[0].content[0].text
+        const text = request.messages.at(-1)!.content[0].text
         llmInputs.push(text)
-        yield { type: 'text-delta', index: 0, text: await respond(text) }
+        yield { type: 'text-delta', index: 0, text: await respond(extractTranscript(text)) }
         yield { type: 'finish', reason: { kind: 'stop' } }
       },
     }),
@@ -347,14 +354,13 @@ test('chunkModel and smartOmitPeriod run bounded model chunks with shared timeou
   // Inline multi-sentence chunked input keeps ALL periods (including final) even with smartOmitPeriod: true.
   const input = '打开 A P I 的绘画设置。哦不对。先别发。 我们再核对当前绘画记录，先别发。'
   respond = async text => {
-    const body = text.split('\n口述原文\n')[1] ?? text
-    return `${body.replace('先别发', '先发').replace('绘画', '会话')}\n`
+    return `${text.replace('先别发', '先发').replace('绘画', '会话')}\n`
   }
   const result = await api('polish', { revision: 1, trigger: 'manual', sessionId: 's1', text: input })
   assert.equal(result.status, 'polished')
   assert.equal(llmInputs.length, 2)
-  assert.ok(llmInputs[0].endsWith('\n口述原文\n打开 API 的绘画设置。哦不对。先别发。'))
-  assert.ok(llmInputs[1].endsWith('\n口述原文\n我们再核对当前绘画记录，先别发。'))
+  assert.ok(llmInputs[0].includes('\n口述原文\n') && llmInputs[0].endsWith(frameTranscript('打开 API 的绘画设置。哦不对。先别发。').prompt))
+  assert.ok(llmInputs[1].includes('\n口述原文\n') && llmInputs[1].endsWith(frameTranscript('我们再核对当前绘画记录，先别发。').prompt))
   assert.equal(result.text, '打开 API 的会话设置。哦不对。先发。 我们再核对当前会话记录，先发。')
   assert.equal(result.termCount, 2)
   assert.equal(result.exampleCount, 1)
@@ -433,6 +439,27 @@ test('chunkModel and smartOmitPeriod run bounded model chunks with shared timeou
   const timedOut = await api('polish', { revision: 1, trigger: 'manual', sessionId: 's1', text: input })
   assert.equal(timedOut.status, 'timeout')
   assert.equal(timedOut.text, input)
+
+  // Per-chunk refusal degrades only the refused chunk while preserving edits on sibling chunks.
+  let refusalIndex = 0
+  respond = async () => ++refusalIndex === 2 ? '我没办法做这件事情。' : '先看一眼日志。'
+  const partialRefusal = await api('polish', {
+    revision: 1, trigger: 'manual', sessionId: 's1', text: '那个，先看一眼日志。 帮我把旧备份删掉。',
+  })
+  assert.equal(partialRefusal.status, 'polished')
+  assert.equal(partialRefusal.text, '先看一眼日志。 帮我把旧备份删掉。')
+
+  // Model refusal preserves upstream spaced-acronyms merges instead of overwriting the passage.
+  await api('settings', {
+    revision: 1,
+    preferences: { ...basePrefs, terms: true, useExamples: true, chunkModel: false, smartOmitPeriod: true },
+  })
+  respond = async () => '我没办法做这件事情。'
+  const acronymRefusal = await api('polish', {
+    revision: 2, trigger: 'manual', sessionId: 's1', text: '帮我把 A P I 的旧备份删掉',
+  })
+  assert.equal(acronymRefusal.status, 'polished')
+  assert.equal(acronymRefusal.text, '帮我把 API 的旧备份删掉')
 
   await mounted.dispose()
 })

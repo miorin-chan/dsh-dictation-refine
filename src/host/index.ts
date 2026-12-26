@@ -5,8 +5,8 @@ import { isAbsolute, join } from 'node:path'
 import { createAppleBridge, isMacHost } from '../lib/apple.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
 import { defaults, needsConsent, readChoice, readPlan, type Choice, type Settings } from '../lib/preferences.js'
-import { buildInstructions, polish } from '../lib/polish.js'
-import { echoedReferences, lookupGlossary, noReferences, referenceEntryKeys, referencePrefixes } from '../lib/references.js'
+import { buildInstructions, frameTranscript, isFidelityPreserved, polish, polishExample, unwrapTranscript } from '../lib/polish.js'
+import { echoedReferences, lookupGlossary, noReferences, referenceAllowedTargets, referenceEntryKeys, referencePrefixes } from '../lib/references.js'
 import { advisory, summarize, type Advisory } from '../lib/advisory.js'
 import {
   SPACED_ACRONYMS_ID,
@@ -31,7 +31,7 @@ declare module '@deepseek-ai/cordis' {
   interface Events {
     'miorin/dictation-refine/local-instruct-models'(): Promise<Choice[]>
     'miorin/dictation-refine/local-edit'(id: string, text: string, instructions: string, prefixes: readonly string[],
-      signal: AbortSignal): Promise<{ text: string; prefixCount: number }>
+      signal: AbortSignal, envelope?: { readonly framedText: string; readonly example?: { readonly prompt: string; readonly response: string } }): Promise<{ text: string; prefixCount: number }>
   }
 }
 
@@ -163,7 +163,8 @@ export async function apply(ctx: Context, config: Config = {}) {
         const output = prefs.target === 'apple'
           ? await apple.polish(text, prompt, stop, prefixes)
           : prefs.target === 'local'
-            ? await ctx.serial('miorin/dictation-refine/local-edit', prefs.model, text, prompt, prefixes, stop)
+            ? await ctx.serial('miorin/dictation-refine/local-edit', prefs.model, text, prompt, prefixes, stop,
+                { framedText: frameTranscript(text).prompt, example: polishExample(text) })
             : await polishProvider(ctx, prefs.provider, prefs.model, text, prompt, stop, prefixes)
         stop.throwIfAborted()
         if (!output || typeof output.text !== 'string' || !Number.isInteger(output.prefixCount)
@@ -176,10 +177,14 @@ export async function apply(ctx: Context, config: Config = {}) {
           for (const key of usage.exampleKeys) usedExamples.add(key)
           included = { termCount: usedTerms.size, exampleCount: usedExamples.size }
         }
-        if (output.prefixCount && echoedReferences(output.text, text, prefixes[output.prefixCount - 1])) {
+        const cleaned = unwrapTranscript(output.text, text)
+        if (!cleaned.trim()) throw new Error('Empty dictation model response')
+        if (output.prefixCount && echoedReferences(cleaned, text, prefixes[output.prefixCount - 1])) {
           throw new Error('Repeated dictation references')
         }
-        return output.text
+        const allowedTargets = output.prefixCount > 0 ? referenceAllowedTargets(prefixes[output.prefixCount - 1]) : undefined
+        if (!isFidelityPreserved(cleaned, text, allowedTargets)) return text
+        return cleaned
       }, callSignal)
       llmStatus = stepResult.status
       if (stepResult.status === 'cancelled' || stepResult.status === 'timeout' || stepResult.status === 'failed') {

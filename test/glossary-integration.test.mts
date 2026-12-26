@@ -7,6 +7,7 @@ import * as refine from '../index.js'
 import { createPassage } from '../lib/passage.js'
 import { createDictationTracker } from '../lib/dictation-tracker.js'
 import { DEFAULT_PIPELINE, type PipelineSpec } from '../lib/pipeline.js'
+import { frameTranscript } from '../lib/polish.js'
 
 // Optional sibling checkout, never a runtime or package dependency.
 const bundle = process.env.DICTATION_GLOSSARY_DIR
@@ -62,7 +63,7 @@ test('one real glossary and refinement host share only scoped matches, selected 
     listModels: async () => [{ provider: 'test', id: 'editor', name: 'Editor' }],
     prepareCall: async config => ({ config, async *stream(request) {
       assert.doesNotMatch(request.system, /Atlas|Maya|XYZ|project999|绘画|vocabulary|examples|固定句/)
-      const text = request.messages[0].content[0].text
+      const text = request.messages.at(-1)!.content[0].text
       sent.push(text)
       yield { type: 'text-delta', index: 0, text: echo ? text : reply }
       yield { type: 'finish', reason: { kind: 'stop' } }
@@ -96,9 +97,10 @@ test('one real glossary and refinement host share only scoped matches, selected 
     assert.equal(result.status, echo ? 'failed' : 'polished')
     if (echo) assert.equal(result.text, text)
     const message = sent.at(-1)!
-    assert.ok(message.endsWith(text))
-    if (!count && !examples) assert.equal(message, text)
-    else assert.ok(Buffer.byteLength(message) - Buffer.byteLength(text) <= 512)
+    const framed = frameTranscript(text).prompt
+    assert.ok(message.endsWith(framed))
+    if (!count && !examples) assert.equal(message, framed)
+    else assert.ok(Buffer.byteLength(message) - Buffer.byteLength(framed) <= 512)
     return message
   }
   const rules = (prefix: string) => Array.from({ length: 1000 }, (_, i) => ({ from: prefix + i, to: prefix.toUpperCase() + i }))
@@ -135,7 +137,7 @@ test('one real glossary and refinement host share only scoped matches, selected 
   assert.equal(sent.length, beforeAcronym + 1)
   assert.equal(acronymResult.status, 'polished')
   assert.equal(acronymResult.trace.steps[0].after, '打开 DSH 的 API。')
-  assert.match(sent.at(-1)!, /打开 DSH 的 API。$/)
+  assert.ok(sent.at(-1)!.endsWith(frameTranscript('打开 DSH 的 API。').prompt))
   assert.doesNotMatch(sent.at(-1)!, /D S H|A P I/)
   // Session B (without workspace A's DSH) merges public API only, never leaks workspace A's DSH.
   const bAcronym = await call('/api/dictation-refine/polish', {
@@ -164,7 +166,7 @@ test('one real glossary and refinement host share only scoped matches, selected 
     reply = `请先确认。${phrase}`
     const result = await review()
     const modelFirst = nodes[0].morphismId === 'llm-polish'
-    assert.ok(sent.at(-1)!.endsWith(modelFirst ? phrase : '打开 A P I 设置，查看 API。'))
+    assert.ok(sent.at(-1)!.endsWith(frameTranscript(modelFirst ? phrase : '打开 A P I 设置，查看 API。').prompt))
     assert.equal(result.text, modelFirst ? '请先确认。打开 A P I 设置，查看 API。' : reply)
   }
   settings.preferences.pipeline = DEFAULT_PIPELINE
@@ -175,7 +177,7 @@ test('one real glossary and refinement host share only scoped matches, selected 
   }
   const conflict = await review('b')
   assert.equal(conflict.skippedAcronyms, true)
-  assert.equal(sent.at(-1), phrase)
+  assert.equal(sent.at(-1), frameTranscript(phrase).prompt)
 
   const pin = '工作区固定句。'
   const inherited = '全局固定句。'
@@ -228,7 +230,7 @@ test('one real glossary and refinement host share only scoped matches, selected 
   assert.equal(draft.draft, mixed + reply)
   assert.equal(controller.read().action?.exampleCount, 1)
   assert.deepEqual(JSON.parse(sent.at(-1)!.split('\n')[1]), { examples: [pin] })
-  assert.ok(sent.at(-1)!.endsWith('\n口述原文\n先别提交'))
+  assert.ok(sent.at(-1)!.includes('\n口述原文\n') && sent.at(-1)!.endsWith(frameTranscript('先别提交').prompt))
   controller.toggleEdit()
   controller.sync({ ...draft }, false)
   assert.equal(draft.draft, mixed + '先别提交')

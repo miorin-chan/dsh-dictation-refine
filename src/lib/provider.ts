@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { LlmModelInfo, LlmProviderInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { LlmModelInfo, LlmProviderInfo, MessageId, RequestMessage, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { frameTranscript, polishExample } from './polish.js'
 
 declare module '@deepseek-ai/dsh-llm/types' {
   interface LlmRequestPurposeMap {
@@ -91,12 +92,6 @@ async function readText(stream: AsyncIterable<StreamChunk>, signal: AbortSignal)
 
 // There is no tokenizer on PreparedLlmCall. Use a conservative byte estimate
 // for optional context only. Reserve a full rewrite and template overhead.
-function prefixBudget(text: string, instructions: string, window: number, maxTokens?: number) {
-  const bytes = Buffer.byteLength(text)
-  const output = Math.max(bytes + 64, maxTokens ?? 0)
-  return window - 128 - Buffer.byteLength(instructions) - bytes - output
-}
-
 export async function polishProvider(
   ctx: Context, provider: string, model: string, text: string, instructions: string, signal: AbortSignal,
   prefixes: readonly string[] = [],
@@ -117,19 +112,36 @@ export async function polishProvider(
     if (call.config.provider !== provider || call.config.model !== model || !acceptsText(call)) {
       throw new Error('Dictation model unavailable')
     }
+    const framed = frameTranscript(text).prompt
+    const example = polishExample(text)
+    const window = call.context?.contextWindow ?? 4096
+    const output = Math.max(Buffer.byteLength(text) + 64, call.config.maxTokens ?? 0)
+    const baseFixed = 128 + Buffer.byteLength(instructions) + Buffer.byteLength(framed) + output
+    const exampleBytes = Buffer.byteLength(example.prompt) + Buffer.byteLength(example.response)
+    const useExample = baseFixed + exampleBytes <= window
+    const budget = window - baseFixed - (useExample ? exampleBytes : 0)
     let prefixCount = prefixes.length
-    if (prefixCount) {
-      const budget = prefixBudget(text, instructions, call.context?.contextWindow ?? 4096, call.config.maxTokens)
-      while (prefixCount && Buffer.byteLength(prefixes[prefixCount - 1]) > budget) prefixCount--
-    }
-    const input = prefixCount ? prefixes[prefixCount - 1] + text : text
-    const output = await readText(call.stream({
+    while (prefixCount && Buffer.byteLength(prefixes[prefixCount - 1]) > budget) prefixCount--
+    const input = prefixCount ? prefixes[prefixCount - 1] + framed : framed
+    const messages: RequestMessage[] = useExample
+      ? [
+          { role: 'user', content: [{ type: 'text', text: example.prompt }] },
+          {
+            id: 'dictation-refine-example' as MessageId,
+            role: 'assistant',
+            source: { kind: 'model', provider, model },
+            content: [{ type: 'text', text: example.response }],
+          },
+          { role: 'user', content: [{ type: 'text', text: input }] },
+        ]
+      : [{ role: 'user', content: [{ type: 'text', text: input }] }]
+    const outputText = await readText(call.stream({
       ...call.config,
       purpose: 'dictation-refine',
       system: instructions,
-      messages: [{ role: 'user', content: [{ type: 'text', text: input }] }],
+      messages,
       signal,
     }), signal)
-    return { text: output, prefixCount }
+    return { text: outputText, prefixCount }
   })
 }

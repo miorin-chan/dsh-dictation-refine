@@ -221,6 +221,9 @@ test('Apple helper receives strings only and a reduced mixed prefix reports its 
   assert.equal(requests.length, 1)
   const [request] = requests
   assert.equal(request.text, '打开绘画。')
+  assert.match(String(request.framedText), /<transcript>\n打开绘画。\n<\/transcript>/)
+  assert.equal(typeof (request.example as { prompt?: unknown })?.prompt, 'string')
+  assert.ok(String((request.example as { response?: unknown })?.response).length > 0)
   assert.doesNotMatch(String(request.instructions), /固定句|动态句|examples/)
   const matches = [['绘画', '会话']]
   assert.deepEqual((request.prefixes as string[]).map(prefix => JSON.parse(prefix.split('\n')[1])), [

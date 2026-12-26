@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConfigureCall, GenerateOptions, LlmCallConfig, LlmModelInfo, ReasoningEffortId, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { frameTranscript, polishExample } from '../lib/polish.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
 
 const route = { provider: 'chosen', model: 'editor' }
@@ -87,27 +88,58 @@ test('sends only one request-only input and returns completed text without reaso
     { type: 'block-end', index: 1, block: { type: 'text', text: edited } },
     { type: 'text-delta', index: 2, text: ' 再决定。\n' }, stop,
   ])
+  const framed = frameTranscript(transcript).prompt
+  const example = polishExample(transcript)
   assert.deepEqual(await polish(), { text: edited + ' 再决定。\n', prefixCount: 0 })
   assert.deepEqual(requests, [{ ...route, reasoningEffort: 'off', maxTokens: 512, signal,
     purpose: 'dictation-refine', system: instructions,
-    messages: [{ role: 'user', content: [{ type: 'text', text: transcript }] }],
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: example.prompt }] },
+      {
+        id: 'dictation-refine-example',
+        role: 'assistant',
+        source: { kind: 'model', ...route },
+        content: [{ type: 'text', text: example.response }],
+      },
+      { role: 'user', content: [{ type: 'text', text: framed }] },
+    ],
   }])
 })
 
-test('prepared context can shrink optional data but never the original or reserved output', async () => {
+test('prepared context can shrink optional data or drop the 1-shot example without shrinking the framed original', async () => {
   const { llm, ctx, signal, requests } = fixture()
   const prepare = llm.prepareCall
+  const framed = frameTranscript(transcript).prompt
+  const example = polishExample(transcript)
+  const baseFixed = 128 + 512 + Buffer.byteLength(instructions + framed)
+  const exampleBytes = Buffer.byteLength(example.prompt) + Buffer.byteLength(example.response)
   const prefixes = ['词\n', '词汇\n']
   for (const available of [7, 6, 4, 3, 0]) {
-    const contextWindow = 128 + 512 + Buffer.byteLength(instructions + transcript) + available
+    const contextWindow = baseFixed + exampleBytes + available
     llm.prepareCall = async (...args) => ({ ...await prepare(...args), context: { contextWindow } })
     const result = await polishProvider(ctx, route.provider, route.model, transcript, instructions, signal, prefixes)
     const count = available >= 7 ? 2 : available >= 4 ? 1 : 0
     assert.deepEqual(result, { text: 'draft', prefixCount: count })
     assert.equal(requests.at(-1)?.system, instructions)
-    assert.deepEqual(requests.at(-1)?.messages, [{ role: 'user', content: [{ type: 'text', text: (prefixes[count - 1] ?? '') + transcript }] }])
+    assert.deepEqual(requests.at(-1)?.messages, [
+      { role: 'user', content: [{ type: 'text', text: example.prompt }] },
+      {
+        id: 'dictation-refine-example',
+        role: 'assistant',
+        source: { kind: 'model', ...route },
+        content: [{ type: 'text', text: example.response }],
+      },
+      { role: 'user', content: [{ type: 'text', text: (prefixes[count - 1] ?? '') + framed }] },
+    ])
   }
-  assert.equal(requests.length, 5)
+  // When the context window cannot fit the 1-shot example alongside the framed original, drop only the example.
+  llm.prepareCall = async (...args) => ({ ...await prepare(...args), context: { contextWindow: baseFixed + 10 } })
+  const tight = await polishProvider(ctx, route.provider, route.model, transcript, instructions, signal, prefixes)
+  assert.deepEqual(tight, { text: 'draft', prefixCount: 2 })
+  assert.deepEqual(requests.at(-1)?.messages, [
+    { role: 'user', content: [{ type: 'text', text: prefixes[1] + framed }] },
+  ])
+  assert.equal(requests.length, 6)
 })
 
 test('rejects partial, truncated, failed, cancelled, empty and tool output without retry', async () => {
