@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { PendingSubmission } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { InputState, InputActions } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { fetchBridge } from '@miorin/dsh-http-bridge/client'
 import { createDictationTracker, type Candidate } from './dictation-tracker.js'
 
 type Selection = ReturnType<InputActions['captureInsertion']>
@@ -130,9 +131,9 @@ export function nativeCapture(ctx: Context, sessionId: Parameters<Context['sessi
   async function request(action: 'candidateStatus' | 'collectCandidates', candidates?: Candidate[]) {
     if (ctx.sessions.binding(sessionId) !== binding || !ctx.slots.entries('conversation.input.right')
       .some(entry => entry.locale === 'dsh-draft-glossary')) return
-    const response = await fetch(new URL('api/draft-glossary', document.baseURI), {
-      method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(3000), headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, sessionId, workspaceId, candidates }),
+    const response = await fetchBridge(new URL('api/draft-glossary', document.baseURI), {
+      method: 'POST', signal: AbortSignal.timeout(3000),
+      json: { action, sessionId, workspaceId, candidates },
     })
     if (response.ok) return response.json()
   }

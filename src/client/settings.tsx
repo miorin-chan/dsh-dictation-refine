@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { fetchBridge } from '@miorin/dsh-http-bridge/client'
 import type { registerVoice } from './voice.js'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KnobItem, KnobRow, KnobsPanel, KNOBS_INPUT_GROUP_CLASS } from '@miorin/dsh-plugin-knobs-ui'
@@ -121,7 +122,7 @@ function useModels(provider: string) {
     url.searchParams.set('provider', provider)
     async function load() {
       try {
-        const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]) })
+        const response = await fetchBridge(url, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]) })
         const data = await response.json()
         if (!response.ok || !isChoices(data?.models)) throw new Error()
         if (!controller.signal.aborted) setCatalog({ provider, models: data.models })

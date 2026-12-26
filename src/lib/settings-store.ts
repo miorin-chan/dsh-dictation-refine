@@ -1,3 +1,4 @@
+import { fetchBridge } from '@miorin/dsh-http-bridge/client'
 import {
   LOCAL_INSTRUCT_BUNDLE, isAppleReason, isPlan, needsConsent, sameModelTarget, valid,
   type Choice, type Preferences, type Settings,
@@ -24,9 +25,9 @@ export function isChoices(data: unknown): data is Choice[] {
 }
 
 async function request(signal: AbortSignal, body?: object): Promise<Settings> {
-  const response = await fetch(new URL('api/dictation-refine/settings', document.baseURI), {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]), cache: 'no-store',
-    ...(body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  const response = await fetchBridge(new URL('api/dictation-refine/settings', document.baseURI), {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+    ...(body && { method: 'POST', json: body }),
   })
   if (!response.ok) throw response
   const data = await response.json()

@@ -103,8 +103,8 @@ test('the public plan preserves workspace-only transcripts and stops on revision
   const signal = new AbortController().signal
   const requests: object[] = []
   const preferences = { ...defaults, mode: 'auto', provider: 'test', model: 'editor', terms: true, smartOmitPeriod: true, sentenceSeparator: 'newline' as const }
-  t.mock.method(globalThis, 'fetch', async (url: URL, init?: RequestInit) => {
-    if (url.pathname.endsWith('/plan')) return Response.json({ revision: 7, preferences })
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: RequestInit) => {
+    if (new URL(String(url)).pathname.endsWith('/plan')) return Response.json({ revision: 7, preferences })
     requests.push(JSON.parse(String(init?.body)))
     return new Response(null, { status: 409 })
   })

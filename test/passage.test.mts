@@ -40,9 +40,10 @@ function recorder(t: TestContext, mode: 'manual' | 'auto' | 'raw', workspaceId?:
   }, key => key === 'apple' ? 'Apple' : key, () => workspaceId)
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { baseURI: 'https://local/' } })
   t.after(() => Reflect.deleteProperty(globalThis, 'document'))
-  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
-    if (url.pathname === '/api/dictation-refine/plan') return Response.json(plan)
-    assert.equal(url.pathname, '/api/dictation-refine/polish')
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, init: RequestInit) => {
+    const pathname = new URL(String(url)).pathname
+    if (pathname === '/api/dictation-refine/plan') return Response.json(plan)
+    assert.equal(pathname, '/api/dictation-refine/polish')
     requests.push(JSON.parse(String(init.body)))
     return calls.respond(init.signal!)
   })
@@ -209,8 +210,8 @@ test('native drafts with reference chips project into detect offsets and toggle 
   }
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { baseURI: 'https://local/' } })
   t.after(() => Reflect.deleteProperty(globalThis, 'document'))
-  t.mock.method(globalThis, 'fetch', async (url: URL) =>
-    url.pathname === '/api/dictation-refine/plan'
+  t.mock.method(globalThis, 'fetch', async (url: string | URL) =>
+    new URL(String(url)).pathname === '/api/dictation-refine/plan'
       ? Response.json(plan)
       : Response.json({ status: 'polished', text: refined, items: [item], termCount: 0 }))
 

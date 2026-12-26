@@ -1,6 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type { DomainTableSpec } from '@deepseek-ai/dsh-storage-domain'
+import { jsonResponse, registerFetchRoute } from '@miorin/dsh-http-bridge/host'
 import { isAbsolute, join } from 'node:path'
 import { createAppleBridge, isMacHost } from '../lib/apple.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
@@ -228,10 +229,11 @@ export async function apply(ctx: Context, config: Config = {}) {
   }
 
   for (const page of ['plan', 'settings', 'models', 'polish'] as const) {
-    ctx.effect(() => ctx.connection.fetch.register({
-      path: `/api/dictation-refine/${page}`, requestBody: 'buffered',
+    registerFetchRoute(ctx, {
+      path: `/api/dictation-refine/${page}`,
+      requestBody: 'buffered',
       methods: page === 'settings' ? ['GET', 'POST'] : page === 'polish' ? ['POST'] : ['GET'],
-      async fetch(request) {
+      async handle(request, { url, signal }) {
         const headers = { 'Cache-Control': 'no-store' }
         if (request.method === 'POST' && request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') {
           return new Response(null, { status: 415, headers })
@@ -239,15 +241,15 @@ export async function apply(ctx: Context, config: Config = {}) {
         try {
           const value = page === 'plan' ? plan() : page === 'polish' ? await refine(request)
             : page === 'settings' ? await settings(request) : {
-              models: await listModels(ctx, new URL(request.url).searchParams.get('provider') ?? '',
-                AbortSignal.any([request.signal, AbortSignal.timeout(7500)])),
+              models: await listModels(ctx, url.searchParams.get('provider') ?? '',
+                AbortSignal.any([signal, AbortSignal.timeout(7500)])),
             }
-          return Response.json(value, { headers })
+          return jsonResponse(value)
         } catch (error) {
           const status = error instanceof Conflict ? 409 : error instanceof Invalid ? 400 : 503
           return new Response(null, { status, headers })
         }
       },
-    }))
+    })
   }
 }

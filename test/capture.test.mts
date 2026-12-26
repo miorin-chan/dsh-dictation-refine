@@ -45,7 +45,7 @@ function setup(t: TestContext, mode = 'auto', enabled = true) {
   }
   t.after(() => { capture.clear(); passage.clear(); Reflect.deleteProperty(globalThis, 'document') })
   Object.defineProperty(globalThis, 'document', { value: { baseURI: 'http://fixture/' }, configurable: true })
-  t.mock.method(globalThis, 'fetch', async (url: URL) => Response.json(url.pathname.endsWith('/plan')
+  t.mock.method(globalThis, 'fetch', async (url: string | URL) => Response.json(new URL(String(url)).pathname.endsWith('/plan')
     ? { revision: 1, preferences: { ...defaults, mode, target: 'apple' } }
     : { status: 'polished', text: refined, items: [] }))
   async function dictate() {

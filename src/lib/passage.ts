@@ -1,4 +1,5 @@
 import type { InputActions, InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { fetchBridge } from '@miorin/dsh-http-bridge/client'
 import {
   DEFAULT_VOICE_POST_PROCESS,
   continuationJoinPrefix,
@@ -47,8 +48,8 @@ export function projectNativeDraft(state: NativeDraft): DraftSnapshot | undefine
 }
 
 async function readSettings(signal: AbortSignal): Promise<Plan | undefined> {
-  const response = await fetch(new URL('api/dictation-refine/plan', document.baseURI), {
-    cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
+  const response = await fetchBridge(new URL('api/dictation-refine/plan', document.baseURI), {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
   })
   const value = response.ok && await response.json()
   return isPlan(value) ? value : undefined
@@ -83,12 +84,12 @@ async function requestPolish(
   const stop = AbortSignal.any([signal, timeout])
   try {
     stop.throwIfAborted()
-    const response = await fetch(new URL('api/dictation-refine/polish', document.baseURI), {
-      method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, signal: stop,
-      body: JSON.stringify({
+    const response = await fetchBridge(new URL('api/dictation-refine/polish', document.baseURI), {
+      method: 'POST', signal: stop,
+      json: {
         revision: plan.revision, text: original, trigger, sessionId, workspaceId,
         ...(selection ? { selection: true } : {}),
-      }),
+      },
     })
     if (response.status === 409) return { status: 'stale' }
     const data = response.ok && await response.json()
