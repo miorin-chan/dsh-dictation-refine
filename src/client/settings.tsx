@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { registerVoice } from './voice.js'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KnobItem, KnobRow, KnobsPanel, KNOBS_INPUT_GROUP_CLASS } from '@miorin/dsh-plugin-knobs-ui'
@@ -11,8 +11,11 @@ import {
   resolvePipeline,
 } from '../lib/pipeline.js'
 import { pipelineMessages } from './pipeline-messages.js'
-import { defaults, disclosures, needsConsent, valid, type Choice, type Preferences, type Settings } from '../lib/preferences.js'
-import { createSettingsStore, isChoices } from '../lib/settings-store.js'
+import {
+  defaults, disclosures, needsConsent, resolveLocalTargetView, valid,
+  type Choice, type Preferences, type Settings,
+} from '../lib/preferences.js'
+import { createSettingsStore, isChoices, type SettingsStore } from '../lib/settings-store.js'
 
 const APPLE_REASON_KEY = {
   unsupportedOS: 'appleUnsupportedOS',
@@ -35,8 +38,17 @@ const referenceOptions = [
 
 type Catalog = { provider: string; models: Choice[] }
 
+export interface LocalPluginBridge {
+  subscribe(listener: () => void): () => void
+  canOpen(): boolean
+  open(localPluginActive: boolean): void
+  subscribeBundles?(listener: () => void): () => void
+}
+
+const emptySubscribe = () => () => {}
+
 export type UI = typeof import('@deepseek-ai/dsh-client-ui-primitives')
-type Props = { t: TranslateNS<'dsh-dictation-refine'>; language?: string }
+type Props = { t: TranslateNS<'dsh-dictation-refine'>; language?: string; store?: SettingsStore }
 const scope = 'dsh-dictation-refine'
 /** Wait limits in seconds. Preferences keep milliseconds. */
 const WAIT = { min: 0.5, max: 15 }
@@ -124,9 +136,9 @@ function useModels(provider: string) {
     failed: !!provider && failed === provider, retry: () => setAttempt(n => n + 1) }
 }
 
-function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
+function panel(ui: UI, voice: ReturnType<typeof registerVoice>, localBridge?: LocalPluginBridge) {
   const { Button, IconChevronDownOutlineRegular, IconEllipsisOutlineRegular, IconInfoOutlineRegular,
-    IconPlusOutlineRegular, Input, Menu, Modal, SegmentedControl, Switch, Tooltip } = ui
+    IconPlusOutlineRegular, IconRightUpOutlineRegular, Input, Menu, Modal, SegmentedControl, Switch, Tooltip } = ui
 
   function Select({ label, value, items, disabled, onChange, placeholder }: {
     label: string, value: string, items: Choice[], disabled: boolean, onChange: (id: string) => void, placeholder: string,
@@ -197,12 +209,19 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
     ),
   }
 
-  return function PreferencesPanel({ t, language }: Props) {
+  return function PreferencesPanel({ t, language, store: externalStore }: Props) {
     const connected = useSyncExternalStore(voice.subscribe, voice.read)
+    const canOpenLocal = useSyncExternalStore(
+      localBridge?.subscribe ?? emptySubscribe,
+      () => localBridge?.canOpen() ?? false,
+    )
     const id = useId()
-    const [store] = useState(createSettingsStore)
+    const [defaultStore] = useState(createSettingsStore)
+    const store = externalStore ?? defaultStore
     const view = useSyncExternalStore(store.subscribe, store.read)
-    useEffect(() => store.open(), [store])
+    const lastLocalRefreshAt = useRef(0)
+    useEffect(() => externalStore ? undefined : defaultStore.open(), [externalStore, defaultStore])
+    useEffect(() => localBridge?.subscribeBundles?.(() => store.refresh(true)), [store])
 
     const shown = view.kind === 'ready' ? view.draft : undefined
     const usesLlm = Boolean(shown && usesModel(shown))
@@ -223,8 +242,8 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
     const locked = notice === 'conflict'
     const hasPass = hasActiveRewrite(draft)
     const local = usesLlm && draft.target === 'local'
-    const pickTarget = saved.macHost || saved.localModels.length > 0 || local
-    const localMissing = local && !!draft.model && !saved.localModels.some(m => m.id === draft.model)
+    const localView = resolveLocalTargetView(saved, draft.model)
+    const localMissing = local && localView.missingSelection
     const validModel = Boolean(catalog?.models.some(item => item.id === draft.model))
     const issue = !saved.providers.length ? 'needsProvider' : failed ? 'modelsFailed' : !provider ? draft.provider ? 'missingProvider' : undefined
       : !catalog ? 'modelsLoading' : !catalog.models.length ? 'noModels' : draft.model && !validModel ? 'missingModel' : undefined
@@ -235,10 +254,20 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
     const status = (text: string, action?: typeof cancel) => action ? <span className="dr-status"><span>{text}</span>{action}</span> : text
     const feedback = notice ? { tone: 'alert' as const, text: status(t(notice), locked ? reload : undefined) }
       : hasPass && unsent ? { text: status(t('pending'), cancel) }
-        : hasPass && local && !draft.model ? { text: status(`${t('local')} · ${t('choose')}`, cancel) }
+        : hasPass && local && !draft.model
+          ? { text: status(localView.kind === 'guide' ? t('localPending') : `${t('local')} · ${t('choose')}`, cancel) }
           : !connected ? { text: t('offline') } : undefined
 
-    return <div className="dr-settings" aria-busy={Boolean(view.saving)}>
+    const refreshEmptyLocal = () => {
+      if (!local || localView.kind !== 'guide') return
+      const now = Date.now()
+      if (now - lastLocalRefreshAt.current < 1500) return
+      lastLocalRefreshAt.current = now
+      store.refresh()
+    }
+
+    return <div className="dr-settings" aria-busy={Boolean(view.saving)}
+      onPointerEnter={refreshEmptyLocal} onFocusCapture={refreshEmptyLocal}>
       <KnobsPanel scope={scope} heading={t('postProcessTitle')} keepHeadingInAggregate styles={styles}>
         <KnobRow title={t('smartOmit')} description={t('smartOmitDesc')} descriptionId={`${id}-omit`}
           indicator={<Tooltip label={t('smartOmitHelp')} side="top" portal maxWidth={320}>
@@ -279,19 +308,29 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
         </KnobItem>
       </KnobsPanel>}
       {usesLlm && <KnobsPanel scope={scope} heading={t('llmPolish')} keepHeadingInAggregate>
-        {pickTarget && <KnobRow title={t('runsOn')} wrap="wide" description={t(local ? 'localHint' : usingDSH ? 'privacy' : appleHintKey(saved))}
+        <KnobRow title={t('runsOn')} wrap="wide" description={t(local ? 'localHint' : usingDSH ? 'privacy' : appleHintKey(saved))}
           control={<SegmentedControl<Preferences['target']> id={`${id}-target`} className="dr-mode" label={t('runsOn')} disabled={locked} value={draft.target}
             options={[...(saved.macHost ? [{ value: 'apple' as const, label: t('apple'), disabled: !saved.appleAvailable && draft.target !== 'apple',
               title: saved.appleAvailable ? undefined : t(appleHintKey(saved)) }] : []),
-              ...(local || saved.localModels.length ? [{ value: 'local' as const, label: t('local') }] : []),
-              { value: 'provider', label: t('provider') }]} onChange={target => edit({ target,
-                ...((local || target === 'local') && { provider: '', model: '' }) })} />} />}
-        {local && <KnobRow title={t('local')} wrap="wide"
-          feedback={localMissing || !saved.localModels.length ? { tone: 'alert', text: t('missingModel') } : undefined}
-          control={<Select label={t('local')} value={draft.model} items={saved.localModels} placeholder={t('choose')}
-            disabled={locked} onChange={model => edit({ model,
-              timeoutMs: original.target !== 'local' && draft.timeoutMs === defaults.timeoutMs ? 15000 : draft.timeoutMs })} />} />}
-        {usingDSH && <KnobRow title={t('service')} description={pickTarget ? undefined : t('privacy')} wrap="wide"
+              { value: 'local' as const, label: t('local') },
+              { value: 'provider', label: t('provider') }]} onChange={target => {
+                edit({ target, ...((local || target === 'local') && { provider: '', model: '' }) })
+                if (target === 'local' && !saved.localModels.length) store.refresh()
+              }} />} />
+        {local && (localView.kind === 'guide'
+          ? <KnobRow title={t('local')} wrap="wide"
+              description={t(localView.reason === 'needsDownload' ? 'localNeedsDownload' : 'localNeedsPlugin')}
+              feedback={localView.missingSelection ? { tone: 'alert', text: t('missingModel') } : undefined}
+              control={canOpenLocal && localBridge ? <Button size="sm" variant="outline" disabled={locked}
+                onClick={() => localBridge.open(Boolean(saved.localPluginActive))}>
+                {t('openLocalPlugin')}{IconRightUpOutlineRegular && <IconRightUpOutlineRegular size={14} />}
+              </Button> : undefined} />
+          : <KnobRow title={t('local')} wrap="wide"
+              feedback={localView.missingSelection ? { tone: 'alert', text: t('missingModel') } : undefined}
+              control={<Select label={t('local')} value={draft.model} items={localView.models} placeholder={t('choose')}
+                disabled={locked} onChange={model => edit({ model,
+                  timeoutMs: original.target !== 'local' && draft.timeoutMs === defaults.timeoutMs ? 15000 : draft.timeoutMs })} />} />)}
+        {usingDSH && <KnobRow title={t('service')} wrap="wide"
           control={<Select label={t('service')} value={draft.provider} placeholder={t('choose')} items={saved.providers}
             disabled={locked} onChange={provider => edit({ provider, model: '' })} />} />}
         {usingDSH && <KnobRow title={t('model')} wrap="wide" feedback={issue ? { tone: issue === 'modelsLoading' ? 'status' : 'alert', text: t(issue) } : undefined}
@@ -329,6 +368,6 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
   }
 }
 
-export function createSettings(ui?: UI, voice?: ReturnType<typeof registerVoice>) {
-  return ui && voice ? panel(ui, voice) : ({ t }: Props) => <p role="alert">{t('incompatible')}</p>
+export function createSettings(ui?: UI, voice?: ReturnType<typeof registerVoice>, localBridge?: LocalPluginBridge) {
+  return ui && voice ? panel(ui, voice, localBridge) : ({ t }: Props) => <p role="alert">{t('incompatible')}</p>
 }

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { DEFAULT_PIPELINE } from '../lib/pipeline.js'
-import { defaults, disclosures, type Preferences, type Settings } from '../lib/preferences.js'
-import { createSettingsStore } from '../lib/settings-store.js'
+import { LOCAL_INSTRUCT_BUNDLE, defaults, disclosures, resolveLocalTargetView, type Preferences, type Settings } from '../lib/preferences.js'
+import { canNavigateToLocalPlugin, createSettingsStore, navigateToLocalPlugin } from '../lib/settings-store.js'
 
 type Write = { revision: number; preferences: Preferences; consent?: string; termsConsent?: boolean; examplesConsent?: boolean }
 
@@ -192,10 +192,30 @@ test('focus, visibility and other tabs refresh quietly, but never over a waiting
   store.edit({ target: 'local', provider: '', model: '' })
   assert.equal(server.signals.at(-1)!.aborted, true)
   stale()
+  // A subsequent quiet refresh updates availability for the same revision without wiping the unsaved draft.
+  server.settings = { ...server.settings, localPluginActive: true, localModels: [{ id: 'qwen', name: 'Qwen' }] }
   focus()
   await settle()
-  assert.equal(server.reads, 4)
+  assert.equal(server.reads, 5)
   assert.equal(ready().draft.target, 'local')
+  assert.equal(ready().saved.localPluginActive, true)
+  assert.equal(ready().saved.localModels.length, 1)
+  // A refresh whose revision moved ahead elsewhere leaves the unsaved draft intact.
+  const currentRevision = ready().saved.revision
+  server.settings = {
+    ...server.settings,
+    revision: currentRevision + 1,
+    preferences: { ...server.settings.preferences, timeoutMs: 9000 },
+    localPluginActive: false,
+    localModels: [],
+  }
+  store.refresh()
+  await settle()
+  assert.equal(server.reads, 6)
+  assert.equal(ready().draft.target, 'local')
+  assert.equal(ready().saved.revision, currentRevision)
+  assert.equal(ready().saved.localPluginActive, true)
+  server.settings = { ...server.settings, revision: currentRevision, preferences: manual }
   store.discard()
 
   // Another tab follows a save, superseding its own older read. The saving tab does not reload.
@@ -216,4 +236,68 @@ test('focus, visibility and other tabs refresh quietly, but never over a waiting
   visible()
   assert.equal(server.reads, before + 1)
   assert.equal(channels.size, 0)
+})
+
+test('settings validation rejects malformed localPluginActive values', async t => {
+  const server = host(t, manual)
+  const { store } = await openStore(t)
+  for (const localPluginActive of ['yes', 1, null]) {
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ ...server.settings, localPluginActive }))
+    store.reload()
+    await settle()
+    assert.equal(store.read().kind, 'unavailable')
+  }
+})
+
+test('resolveLocalTargetView distinguishes plugin setup, model download, and model selection', () => {
+  assert.deepEqual(resolveLocalTargetView({ localPluginActive: false, localModels: [] }, ''), {
+    kind: 'guide', reason: 'needsPlugin', missingSelection: false,
+  })
+  assert.deepEqual(resolveLocalTargetView({ localPluginActive: undefined, localModels: [] }, 'gone'), {
+    kind: 'guide', reason: 'needsPlugin', missingSelection: true,
+  })
+  assert.deepEqual(resolveLocalTargetView({ localPluginActive: true, localModels: [] }, ''), {
+    kind: 'guide', reason: 'needsDownload', missingSelection: false,
+  })
+  const models = [{ id: 'm1', name: 'Model 1' }]
+  assert.deepEqual(resolveLocalTargetView({ localPluginActive: true, localModels: models }, 'm1'), {
+    kind: 'select', models, missingSelection: false,
+  })
+  assert.deepEqual(resolveLocalTargetView({ localPluginActive: true, localModels: models }, 'gone'), {
+    kind: 'select', models, missingSelection: true,
+  })
+})
+
+test('local plugin navigation prefers Universe discovery or unfold and falls back to openBundle', () => {
+  assert.equal(canNavigateToLocalPlugin({}), false)
+  assert.equal(navigateToLocalPlugin({}, false), false)
+
+  const calls: string[] = []
+  const navigation = { openBundle: (pkg: string) => { calls.push(`bundle:${pkg}`) } }
+  const uninstalledUniverse = {
+    getSnapshot: () => ({ members: [] }),
+    openDiscovery: (pkg: string) => { calls.push(`discover:${pkg}`) },
+    unfold: (pkg: string) => { calls.push(`unfold:${pkg}`); return true },
+  }
+  assert.equal(canNavigateToLocalPlugin({ universe: uninstalledUniverse }), true)
+  assert.equal(navigateToLocalPlugin({ navigation, universe: uninstalledUniverse }, false), true)
+  assert.deepEqual(calls, [`discover:${LOCAL_INSTRUCT_BUNDLE}`])
+
+  calls.length = 0
+  const installedUniverse = {
+    getSnapshot: () => ({ members: [{ name: LOCAL_INSTRUCT_BUNDLE }] }),
+    openDiscovery: (pkg: string) => { calls.push(`discover:${pkg}`) },
+    unfold: (pkg: string) => { calls.push(`unfold:${pkg}`); return true },
+  }
+  assert.equal(navigateToLocalPlugin({ navigation, universe: installedUniverse }, true), true)
+  assert.deepEqual(calls, [`unfold:${LOCAL_INSTRUCT_BUNDLE}`])
+
+  calls.length = 0
+  const fallbackUniverse = { unfold: () => false }
+  assert.equal(navigateToLocalPlugin({ navigation, universe: fallbackUniverse }, true), true)
+  assert.deepEqual(calls, [`bundle:${LOCAL_INSTRUCT_BUNDLE}`])
+
+  calls.length = 0
+  assert.equal(navigateToLocalPlugin({ navigation }, false), true)
+  assert.deepEqual(calls, [`bundle:${LOCAL_INSTRUCT_BUNDLE}`])
 })

@@ -39,6 +39,8 @@ export function isAppleReason(value: unknown): value is AppleReason {
   return typeof value === 'string' && (APPLE_REASONS as readonly string[]).includes(value)
 }
 
+export const LOCAL_INSTRUCT_BUNDLE = '@miorin/dsh-local-instruct-models'
+
 export interface Plan { preferences: Preferences; revision: number }
 export interface Choice { id: string; name: string }
 export interface Settings extends Plan {
@@ -46,7 +48,38 @@ export interface Settings extends Plan {
   appleAvailable: boolean
   appleReason?: AppleReason
   providers: Choice[]
+  localPluginActive?: boolean
   localModels: Choice[]
+}
+
+export type LocalTargetView =
+  | {
+      readonly kind: 'guide'
+      readonly reason: 'needsPlugin' | 'needsDownload'
+      readonly missingSelection: boolean
+    }
+  | {
+      readonly kind: 'select'
+      readonly models: Choice[]
+      readonly missingSelection: boolean
+    }
+
+export function resolveLocalTargetView(
+  saved: Pick<Settings, 'localPluginActive' | 'localModels'>,
+  selectedModel: string,
+): LocalTargetView {
+  if (saved.localModels.length === 0) {
+    return {
+      kind: 'guide',
+      reason: saved.localPluginActive ? 'needsDownload' : 'needsPlugin',
+      missingSelection: Boolean(selectedModel),
+    }
+  }
+  return {
+    kind: 'select',
+    models: saved.localModels,
+    missingSelection: Boolean(selectedModel) && !saved.localModels.some(m => m.id === selectedModel),
+  }
 }
 
 export const defaults: Preferences = {

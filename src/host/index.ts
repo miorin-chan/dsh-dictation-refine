@@ -80,7 +80,9 @@ export async function apply(ctx: Context, config: Config = {}) {
     const status = macHost
       ? await apple.probe(signal, { fresh: !body }).catch(() => ({ available: false, reason: 'unavailable' as const }))
       : { available: false }
-    const localModels = await ctx.serial('miorin/dictation-refine/local-instruct-models').catch(() => undefined) ?? []
+    const queriedLocal = await ctx.serial('miorin/dictation-refine/local-instruct-models').catch(() => undefined)
+    const localPluginActive = Array.isArray(queriedLocal)
+    const localModels = localPluginActive ? queriedLocal : []
     if (update) {
       const next = update.preferences
       const { preferences: prev, revision } = plan()
@@ -108,7 +110,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     return {
       ...plan(), macHost, appleAvailable: status.available,
       ...(macHost && !status.available && status.reason && { appleReason: status.reason }),
-      providers: listProviders(ctx), localModels,
+      providers: listProviders(ctx), localPluginActive, localModels,
     }
   }
 

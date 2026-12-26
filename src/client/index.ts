@@ -5,11 +5,15 @@ import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { VoicePostProcessPlan, VoiceRefinementPlan } from '@miorin/dsh-voice-dictation'
 import { LABELS } from './labels.js'
-import { createSettings, type UI } from './settings.js'
+import { createSettings, type LocalPluginBridge, type UI } from './settings.js'
 import { registerVoice } from './voice.js'
 import { forEditor, postProcessForEditor } from '../lib/passage.js'
+import { canNavigateToLocalPlugin, navigateToLocalPlugin, type AtlasUniverseNavigator, type SettingsStore } from '../lib/settings-store.js'
 
 declare module '@deepseek-ai/cordis' {
+  interface Context {
+    atlasUniverse?: AtlasUniverseNavigator
+  }
   interface Events {
     'miorin/dictation-refine/plan': VoiceRefinementPlan
     'miorin/dictation-refine/post-process': VoicePostProcessPlan
@@ -32,9 +36,41 @@ export function apply(ctx: Context) {
   })
   ctx.on('miorin/dictation-refine/post-process', signal =>
     postProcessForEditor(AbortSignal.any([signal, lifetime.signal])))
-  const Settings = createSettings(ui, ui && registerVoice(ctx, ui))
+  let navigation: Context['pluginNavigation'] | undefined
+  let universe: AtlasUniverseNavigator | undefined
+  const navListeners = new Set<() => void>()
+  const notifyNav = () => { for (const fn of navListeners) fn() }
+  ctx.inject?.(['pluginNavigation'], scope => {
+    const next = scope.pluginNavigation
+    navigation = next
+    notifyNav()
+    scope.effect(() => () => {
+      if (navigation === next) { navigation = undefined; notifyNav() }
+    })
+  })
+  ctx.inject?.(['atlasUniverse'], scope => {
+    const next = scope.atlasUniverse
+    universe = next
+    notifyNav()
+    scope.effect(() => () => {
+      if (universe === next) { universe = undefined; notifyNav() }
+    })
+  })
+  const localPluginBridge: LocalPluginBridge = {
+    subscribe: listener => { navListeners.add(listener); return () => { navListeners.delete(listener) } },
+    canOpen: () => canNavigateToLocalPlugin({ navigation, universe }),
+    open: (localPluginActive: boolean) => { navigateToLocalPlugin({ navigation, universe }, localPluginActive) },
+    subscribeBundles: listener => ctx.slots.subscribe(name, listener),
+  }
+  const Settings = createSettings(ui, ui && registerVoice(ctx, ui), localPluginBridge)
   ctx.slots.inject(name, () => ctx.slots.register({ name, key: '@miorin/dsh-dictation-refine', locale: NS },
-    props => props.view === 'page'
-      ? React.createElement(Settings, { t: props.t, language: ctx.locale.getLocale?.().active })
-      : null))
+    props => {
+      if (props.view !== 'page') return null
+      const store = (props as { store?: SettingsStore }).store
+      return React.createElement(Settings, {
+        t: props.t,
+        language: ctx.locale.getLocale?.().active,
+        ...(store && { store }),
+      })
+    }))
 }

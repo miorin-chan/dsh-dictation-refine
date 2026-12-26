@@ -66,8 +66,9 @@ It respects phrases in your workspace glossary and uses the public list when Dra
 - **Apple** processes text on the Mac running the DSH host.
   It requires macOS 26 or newer, Swift and an available system language model.
   Speech recognition has separate network settings.
-- **Local** appears after you download a model in the optional **Local Instruct Models** plugin.
-  Reopen dictation refinement, choose **Manual**, then **Local**, and pick a model.
+- **Local** is always listed under **Runs on** and uses models managed by the optional **Local Instruct Models** plugin.
+  When the plugin is not installed, disabled, or has no downloaded model yet, choose **Local** and follow the button
+  to open **Local Instruct Models** to download one, then return here to pick the model.
   Check dates and negations. Switching to Local raises a 3-second default wait to 15 seconds.
   You can also warm up the model in its plugin.
   Neither downloading nor warming up selects a model or registers it with DSH.

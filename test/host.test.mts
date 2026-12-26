@@ -405,9 +405,18 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   // Same model id as a registered provider, but choosing it privately must never dispatch there.
   const local = { revision: 9, preferences: { ...manual, target: 'local', provider: '' } }
   const before = await api('settings')
+  assert.equal(before.localPluginActive, false)
   assert.deepEqual(before.localModels, [])
   await api('settings', local, 400)
+  const offEmptyList = ctx.on('miorin/dictation-refine/local-instruct-models', async () => [])
+  const activeEmpty = await api('settings')
+  assert.equal(activeEmpty.localPluginActive, true)
+  assert.deepEqual(activeEmpty.localModels, [])
+  offEmptyList()
   const offList = ctx.on('miorin/dictation-refine/local-instruct-models', async () => [{ id: 'editor', name: 'Offline' }])
+  const activeReady = await api('settings')
+  assert.equal(activeReady.localPluginActive, true)
+  assert.deepEqual(activeReady.localModels, [{ id: 'editor', name: 'Offline' }])
   const offRun = ctx.on('miorin/dictation-refine/local-edit', async (id, text, instructions, prefixes, _signal, envelope) => {
     assert.equal(id, 'editor')
     assert.equal(text, original)

@@ -76,6 +76,10 @@ export const LABELS = {
     llmPolishDesc: "由所选模型整理口头赘词、重复与改口，并校验否定词、数字与日期变化。",
     localOnlyHint: "当前仅启用本地确定性步骤，不调用模型也不发送原文到外部服务。",
     noActivePass: "至少启用一个改写步骤，或切换回「保留原文」。",
+    localPending: "下载并选择本地模型后生效。",
+    localNeedsDownload: "在「本地指令模型」中下载模型后即可在此选择。",
+    localNeedsPlugin: "安装并启用「本地指令模型」插件，下载模型后即可在此选择。",
+    openLocalPlugin: "打开本地指令模型",
   },
   en: {
     ...KNOBS_LABELS.en,
@@ -152,6 +156,10 @@ export const LABELS = {
     llmPolishDesc: "Use the selected model to clean up phrasing, fillers and self-corrections with negation/number checks.",
     localOnlyHint: "Only local deterministic passes are enabled; no model is called and no text leaves the host.",
     noActivePass: "Enable at least one pass, or switch back to Original.",
+    localPending: "Download and choose a local model to activate this mode.",
+    localNeedsDownload: "Download a model in Local Instruct Models to choose it here.",
+    localNeedsPlugin: "Install and enable the Local Instruct Models plugin, then download a model to choose it here.",
+    openLocalPlugin: "Open Local Instruct Models",
   },
   ja: {
     ...KNOBS_LABELS.ja,
@@ -228,6 +236,10 @@ export const LABELS = {
     llmPolishDesc: "選択したモデルで言い回しや言い直しを整え、否定・数値・日付の変化を確認します。",
     localOnlyHint: "ローカルの確定的ステップのみ有効です。モデルは呼ばず外部送信も行いません。",
     noActivePass: "少なくとも1つのステップを有効にするか、「原文」に切り替えてください。",
+    localPending: "ローカルモデルをダウンロードして選択すると有効になります。",
+    localNeedsDownload: "「ローカル指示追従モデル」でモデルをダウンロードすると、ここで選択できます。",
+    localNeedsPlugin: "「ローカル指示追従モデル」プラグインをインストールして有効にし、モデルをダウンロードするとここで選択できます。",
+    openLocalPlugin: "ローカル指示追従モデルを開く",
   },
   de: {
     ...KNOBS_LABELS.de,
@@ -304,6 +316,10 @@ export const LABELS = {
     llmPolishDesc: "Bereinigt Formulierungen, Füllwörter und Selbstkorrekturen mit dem gewählten Modell samt Risiko-Hinweisen.",
     localOnlyHint: "Nur lokale deterministische Schritte sind aktiv; kein Modellaufruf und keine Datenübertragung.",
     noActivePass: "Aktivieren Sie mindestens einen Schritt oder wechseln Sie zurück zu „Original“.",
+    localPending: "Laden Sie ein lokales Modell herunter und wählen Sie es aus, um diesen Modus zu aktivieren.",
+    localNeedsDownload: "Laden Sie unter „Lokale Instruct-Modelle“ ein Modell herunter, um es hier auszuwählen.",
+    localNeedsPlugin: "Installieren und aktivieren Sie das Plugin „Lokale Instruct-Modelle“ und laden Sie dort ein Modell herunter, um es hier auszuwählen.",
+    openLocalPlugin: "Lokale Instruct-Modelle öffnen",
   },
   fr: {
     ...KNOBS_LABELS.fr,
@@ -380,6 +396,10 @@ export const LABELS = {
     llmPolishDesc: "Améliore la formulation et les hésitations avec le modèle choisi tout en vérifiant négations, nombres et dates.",
     localOnlyHint: "Seules des étapes locales déterministes sont actives ; aucun modèle n’est appelé.",
     noActivePass: "Activez au moins une étape ou revenez à « Original ».",
+    localPending: "Téléchargez et choisissez un modèle local pour activer ce mode.",
+    localNeedsDownload: "Téléchargez un modèle dans « Modèles locaux de suivi d’instructions » pour le choisir ici.",
+    localNeedsPlugin: "Installez et activez le plugin « Modèles locaux de suivi d’instructions », puis téléchargez un modèle pour le choisir ici.",
+    openLocalPlugin: "Ouvrir le plugin",
   },
   es: {
     ...KNOBS_LABELS.es,
@@ -456,6 +476,10 @@ export const LABELS = {
     llmPolishDesc: "Mejora la redacción y autocorrecciones con el modelo elegido y revisa negaciones, números y fechas.",
     localOnlyHint: "Solo hay pasos locales deterministas activos; no se llama a ningún modelo ni se envían datos.",
     noActivePass: "Active al menos un paso o vuelva a «Original».",
+    localPending: "Descargue y elija un modelo local para activar este modo.",
+    localNeedsDownload: "Descargue un modelo en «Modelos locales de seguimiento de instrucciones» para elegirlo aquí.",
+    localNeedsPlugin: "Instale y active el complemento «Modelos locales de seguimiento de instrucciones» y descargue un modelo para elegirlo aquí.",
+    openLocalPlugin: "Abrir complemento",
   },
   pt: {
     ...KNOBS_LABELS.pt,
@@ -532,6 +556,10 @@ export const LABELS = {
     llmPolishDesc: "Melhora fluidez e autocorreções com o modelo escolhido, conferindo negações, números e datas.",
     localOnlyHint: "Apenas etapas locais determinísticas estão ativas; nenhum modelo é chamado.",
     noActivePass: "Ative pelo menos uma etapa ou volte para «Original».",
+    localPending: "Baixe e escolha um modelo local para ativar este modo.",
+    localNeedsDownload: "Baixe um modelo em “Modelos locais de seguimento de instruções” para escolhê-lo aqui.",
+    localNeedsPlugin: "Instale e ative o plug-in “Modelos locais de seguimento de instruções” e baixe um modelo para escolhê-lo aqui.",
+    openLocalPlugin: "Abrir plug-in",
   },
   ru: {
     ...KNOBS_LABELS.ru,
@@ -608,6 +636,10 @@ export const LABELS = {
     llmPolishDesc: "Улучшает формулировки и самоисправления выбранной моделью с проверкой отрицаний, чисел и дат.",
     localOnlyHint: "Включены только локальные детерминированные шаги; модель не вызывается и текст никуда не отправляется.",
     noActivePass: "Включите хотя бы один шаг или переключитесь на «Оригинал».",
+    localPending: "Скачайте и выберите локальную модель, чтобы включить режим.",
+    localNeedsDownload: "Скачайте модель в разделе «Локальные модели для выполнения инструкций», чтобы выбрать её здесь.",
+    localNeedsPlugin: "Установите и включите плагин «Локальные модели для выполнения инструкций», затем скачайте модель, чтобы выбрать её здесь.",
+    openLocalPlugin: "Открыть плагин",
   },
 }
 

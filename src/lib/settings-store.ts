@@ -1,5 +1,5 @@
 import {
-  isAppleReason, isPlan, needsConsent, sameModelTarget, valid,
+  LOCAL_INSTRUCT_BUNDLE, isAppleReason, isPlan, needsConsent, sameModelTarget, valid,
   type Choice, type Preferences, type Settings,
 } from './preferences.js'
 import { usesModel } from './pipeline.js'
@@ -31,7 +31,9 @@ async function request(signal: AbortSignal, body?: object): Promise<Settings> {
   if (!response.ok) throw response
   const data = await response.json()
   if (!isChoices(data?.providers) || !isChoices(data.localModels) || typeof data.macHost !== 'boolean'
-    || typeof data.appleAvailable !== 'boolean' || (data.appleReason !== undefined && !isAppleReason(data.appleReason))
+    || typeof data.appleAvailable !== 'boolean'
+    || (data.localPluginActive !== undefined && typeof data.localPluginActive !== 'boolean')
+    || (data.appleReason !== undefined && !isAppleReason(data.appleReason))
     || !isPlan(data)) throw new Error('Invalid settings')
   return data as Settings
 }
@@ -78,11 +80,15 @@ export function createSettingsStore() {
     read(saved => set(saved ? ready(saved) : { kind: 'unavailable' }))
   }
 
-  /** Reload quietly, unless the page holds something the reload would replace. A failure keeps the page as it is. */
+  /** Reload quietly. Preserves an unsaved local draft when the saved revision has not changed. */
   function refresh(supersede = false) {
-    if (view.kind !== 'ready' || view.saving || view.notice || view.draft !== view.saved.preferences) return
+    if (view.kind !== 'ready' || view.saving || view.notice) return
     if (reading && !supersede) return
-    read(saved => { if (saved) set(ready(saved)) })
+    read(saved => {
+      if (!saved || view.kind !== 'ready' || view.saving || view.notice) return
+      if (view.draft === view.saved.preferences) set(ready(saved))
+      else if (saved.revision === view.saved.revision) set({ ...view, saved })
+    })
   }
 
   function flush() {
@@ -131,6 +137,7 @@ export function createSettingsStore() {
       }
     },
     reload,
+    refresh,
     edit(patch: Partial<Preferences>) {
       if (view.kind !== 'ready' || view.notice === 'conflict') return
       cancelRead()
@@ -154,3 +161,42 @@ export function createSettingsStore() {
 }
 
 export type SettingsStore = ReturnType<typeof createSettingsStore>
+
+/** Minimal structural contract of `@miorin/dsh-atlas-universe`'s optional `atlasUniverse` client service. */
+export interface AtlasUniverseNavigator {
+  getSnapshot?(): { members?: readonly { name?: string }[]; error?: string } | undefined
+  unfold?(name: string): boolean
+  openDiscovery?(name: string): void
+}
+
+export interface LocalPluginNavigationDeps {
+  readonly navigation?: { openBundle?(packageName: string): void }
+  readonly universe?: AtlasUniverseNavigator
+}
+
+export function canNavigateToLocalPlugin(deps: LocalPluginNavigationDeps): boolean {
+  return Boolean(
+    typeof deps.navigation?.openBundle === 'function'
+    || typeof deps.universe?.unfold === 'function'
+    || typeof deps.universe?.openDiscovery === 'function',
+  )
+}
+
+export function navigateToLocalPlugin(deps: LocalPluginNavigationDeps, localPluginActive: boolean): boolean {
+  const { navigation, universe } = deps
+  try {
+    const snapshot = universe?.getSnapshot?.()
+    const members = snapshot && !snapshot.error && Array.isArray(snapshot.members) ? snapshot.members : undefined
+    if (!localPluginActive && members && !members.some(m => m?.name === LOCAL_INSTRUCT_BUNDLE)
+      && typeof universe?.openDiscovery === 'function') {
+      universe.openDiscovery(LOCAL_INSTRUCT_BUNDLE)
+      return true
+    }
+    if (universe?.unfold?.(LOCAL_INSTRUCT_BUNDLE) === true) return true
+  } catch { /* Fall back to native plugin navigation. */ }
+  if (typeof navigation?.openBundle === 'function') {
+    navigation.openBundle(LOCAL_INSTRUCT_BUNDLE)
+    return true
+  }
+  return false
+}

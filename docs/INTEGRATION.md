@@ -117,7 +117,7 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 | 路由 | 输入与行为 |
 | --- | --- |
 | `GET /plan` | 返回 `{ revision, preferences }`。读取本地偏好，不探测模型。 |
-| `GET /settings` | 额外返回 `macHost`、`appleAvailable`、可选的 `appleReason`、`providers` 和 `localModels`。 |
+| `GET /settings` | 额外返回 `macHost`、`appleAvailable`、可选的 `appleReason`、`providers`、`localPluginActive` 和 `localModels`。 |
 | `GET /models?provider=…` | 列出指定服务商的模型。查询可能联网。 |
 | `POST /settings` | 传 `revision` 和完整 `preferences`。新增 DSH 外发、更换服务商或模型、改为自动、开启任一参考时确认 `consent: 'transcript'`，按启用项另传 `termsConsent: true`、`examplesConsent: true`。 |
 | `POST /polish` | 传 `{ revision, text, trigger, sessionId?, workspaceId? }`，其中 `trigger` 为 `manual` 或 `auto`。只使用宿主已保存的目标。 |
@@ -125,10 +125,10 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 设置页的读写集中在 `src/lib/settings-store.ts`。改动先显示，再在后台保存，页面不因保存而锁定。
 同一时间只有一个 `POST /settings`，期间的后续改动合并为下一次请求。
 需要授权的改动停在草稿里，用户同意的是当时那份草稿，之后再改须重新确认。
-保存失败时回到上次保存的设置。
-返回 409 时锁定页面，直到用户重新加载。没有等待中的改动时，窗口聚焦、
-标签页恢复可见或收到同源 `BroadcastChannel`（`dsh-dictation-refine`）会静默重载 `GET /settings`，
-以便发现新下载的本地指令模型并同步多标签页修改。
+保存失败时回到上次保存的设置。返回 409 时锁定页面，直到用户重新加载。窗口聚焦、标签页恢复可见、
+插件面板变化或收到同源 `BroadcastChannel`（`dsh-dictation-refine`）时会静默重载 `GET /settings`，
+以便发现新安装或新下载的本地指令模型并同步多标签页修改；草稿尚未保存且服务端 `revision` 未变化时，
+仅更新 `saved` 可用性而不覆盖未保存草稿。
 重载失败不覆盖当前界面状态。
 
 `preferences` 有 `mode`（`raw`、`manual`、`auto`）、`target`（`apple`、`provider`、`local`）、`provider`、`model`、
