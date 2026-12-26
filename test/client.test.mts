@@ -1,86 +1,96 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
-import { test } from 'node:test'
-import { runInNewContext } from 'node:vm'
+import { after, test } from 'node:test'
+import {
+  assertEightLocaleParity,
+  createTestContext,
+  loadClientBundle,
+  type ReactLike,
+} from '@miorin/dsh-plugin-test-kit'
 import { defaults } from '../lib/preferences.js'
 import type { forEditor } from '../lib/passage.js'
+
 const primitives = '@deepseek-ai/dsh-client-ui-primitives'
-const require = createRequire(import.meta.url)
 const read = (path: string) => readFile(new URL('../' + path, import.meta.url), 'utf8')
 const manifest = JSON.parse(await read('package.json'))
-const code = await read(manifest.exports['./client'])
+const clientUrl = new URL('../' + manifest.exports['./client'], import.meta.url)
 const ns = 'dsh-dictation-refine'
-type Entry = { name: string, id?: string, key?: string, locale?: string, priority?: number, inject?: () => unknown }
-type Module = { id: string, factory(load: (key: string) => unknown): { apply(ctx: unknown): void } }
-type Labels = Record<string, Record<string, string>>
-const registrations: Module[] = []
-const browser = {
-  window: Object.assign(new EventTarget(), {
-    __ModuleLoader__: { load: (item: Module) => registrations.push(item) },
-  }),
-  AbortController, AbortSignal, URL,
-  document: Object.assign(new EventTarget(), { baseURI: 'http://fixture/', hidden: false }),
-  fetch: async (_url: URL, _init?: RequestInit): Promise<Response> => { throw Error('Unexpected network call') },
+
+const prevDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
+Object.defineProperty(globalThis, 'document', {
+  value: Object.assign(new EventTarget(), { baseURI: 'http://fixture/', hidden: false }),
+  configurable: true,
+  writable: true,
+})
+after(() => {
+  if (prevDocument !== undefined) Object.defineProperty(globalThis, 'document', prevDocument)
+  else Reflect.deleteProperty(globalThis, 'document')
+})
+
+function loadBundle(options?: { ui?: Record<string, unknown>; react?: ReactLike }) {
+  return loadClientBundle(clientUrl, {
+    expectedId: manifest.name,
+    react: options?.react,
+    modules: {
+      [primitives]: options?.ui,
+      'react-dom': {},
+    },
+  })
 }
-runInNewContext(code, browser)
+
+// Real DSH SlotRegistry entries expose option fields alongside `.options`; preserve identity for WeakSet checks.
+function withFlatSlotEntries(ctx: ReturnType<typeof createTestContext>) {
+  const cache = new WeakMap<object, Record<string, unknown>>()
+  const flatten = (entry: { options: Record<string, unknown>; component: unknown }) => {
+    let wrapped = cache.get(entry)
+    if (!wrapped) {
+      wrapped = { ...entry.options, options: entry.options, component: entry.component }
+      cache.set(entry, wrapped)
+    }
+    return wrapped
+  }
+  const origEntries = ctx.slots.entries.bind(ctx.slots)
+  const origEntriesOfSlot = ctx.slots.entriesOfSlot.bind(ctx.slots)
+  ctx.slots.entries = (slotName => origEntries(slotName).map(flatten)) as typeof ctx.slots.entries
+  ctx.slots.entriesOfSlot = (slotName => origEntriesOfSlot(slotName).map(flatten)) as typeof ctx.slots.entriesOfSlot
+  return ctx
+}
 
 function mount(ui?: Record<string, unknown>) {
-  const plugin = registrations[0].factory(key => key === primitives ? ui
-    : key === 'react-dom' ? {} : require(key))
-  const effects: (() => void)[] = []
-  const texts = new Map<string, Labels>()
-  const entries = new Set<Entry>()
-  const views = new Map<string, (props: { view: string; t: (key: string) => string }) => { type: (p: { t: (k: string) => string }) => unknown; props: { t: (k: string) => string } } | null>()
-  const listeners = new Set<() => void>()
-  const activity = 'conversation.input.activity'
-  const occupants = new Map<Entry, unknown>()
+  const bundle = loadBundle({ ui })
+  const ctx = withFlatSlotEntries(createTestContext())
   type Plan = (sessionId: string, signal: AbortSignal, workspaceId?: string) => ReturnType<typeof forEditor>
   type PostProcess = (signal: AbortSignal) => Promise<{ smartOmitPeriod?: boolean; sentenceSeparator?: 'inline' | 'newline' } | undefined>
   let plan!: Plan
   let postProcess!: PostProcess
-  function register(entry: Entry, component: unknown) {
-    assert.equal(typeof component, 'function')
-    entries.add(entry)
-    if (entry.name === activity) occupants.set(entry, { component, options: entry, ...entry })
-    if (entry.name === 'plugins.bundle.config' && entry.key) views.set(entry.key, component as never)
-    return () => { entries.delete(entry); occupants.delete(entry); if (entry.key) views.delete(entry.key) }
+  const rawOn = ctx.on
+  ctx.on = (event: string, listener: (...args: any[]) => void) => {
+    if (event === 'miorin/dictation-refine/plan') plan = listener as Plan
+    else if (event === 'miorin/dictation-refine/post-process') postProcess = listener as PostProcess
+    else assert.fail(`Unexpected event ${event}`)
+    return rawOn(event, listener)
   }
-  const ordered = () => [...occupants.keys()].sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0)).map(e => occupants.get(e))
-  plugin.apply({
-    on(name: string, listener: Plan | PostProcess) {
-      if (name === 'miorin/dictation-refine/plan') plan = listener as Plan
-      else if (name === 'miorin/dictation-refine/post-process') postProcess = listener as PostProcess
-      else assert.fail(`Unexpected event ${name}`)
+  bundle.plugin.apply(ctx)
+  return {
+    bundle,
+    ctx,
+    plan,
+    postProcess,
+    dispose() {
+      ctx.disposeSync()
+      ctx.assertClean()
     },
-    effect: (install: () => () => void) => effects.push(install()),
-    locale: { bind: () => (key: string) => key, register(key: string, labels: Labels) {
-      assert.ok(!texts.has(key))
-      texts.set(key, labels)
-      return () => texts.delete(key)
-    } },
-    slots: {
-      inject: (_slot: string, install: () => () => void) => effects.push(install()),
-      register, entries: ordered, entriesOfSlot: () => ordered().slice(0, 1),
-      subscribe: (_slot: string, fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) },
-    },
-  })
-  return { texts, entries, views, register, plan, postProcess, notify() { for (const fn of listeners) fn() }, dispose() {
-    while (effects.length) effects.pop()!()
-    assert.equal(texts.size + entries.size + listeners.size, 0)
-  } }
+  }
 }
 
 test('a missing recorder leaves settings available and all eight locales release on disposal', () => {
-  assert.equal(registrations.length, 1)
-  assert.equal(registrations[0].id, manifest.name)
-  const { texts, entries, dispose } = mount()
-  assert.equal(entries.size, 1)
-  assert.equal([...entries][0].key, manifest.name)
-  const labels = texts.get(ns)!
-  assert.equal(Object.keys(labels).length, 8)
+  const { bundle, ctx, dispose } = mount()
+  assert.equal(bundle.id, manifest.name)
+  assert.equal(ctx.slots.size, 1)
+  assert.equal(ctx.slots.require('plugins.bundle.config').options.key, manifest.name)
+  const labels = ctx.locale.getNamespace(ns)!
+  assertEightLocaleParity(labels)
   for (const locale of Object.values(labels)) {
-    assert.deepEqual(Object.keys(locale).sort(), Object.keys(labels.en).sort())
     assert.match(locale.consent, /\{provider\}/)
     assert.match(locale.manualConsent, /\{model\}/)
     assert.doesNotMatch(Object.values(locale).join(' '), /Qwen|千问/)
@@ -93,9 +103,9 @@ test('the public plan preserves workspace-only transcripts and stops on revision
   const signal = new AbortController().signal
   const requests: object[] = []
   const preferences = { ...defaults, mode: 'auto', provider: 'test', model: 'editor', terms: true, smartOmitPeriod: true, sentenceSeparator: 'newline' as const }
-  t.mock.method(browser, 'fetch', async (url: URL, init: RequestInit) => {
+  t.mock.method(globalThis, 'fetch', async (url: URL, init?: RequestInit) => {
     if (url.pathname.endsWith('/plan')) return Response.json({ revision: 7, preferences })
-    requests.push(JSON.parse(String(init.body)))
+    requests.push(JSON.parse(String(init?.body)))
     return new Response(null, { status: 409 })
   })
   assert.deepEqual({ ...await postProcess(signal) }, { smartOmitPeriod: true, sentenceSeparator: 'newline' })
@@ -113,7 +123,7 @@ test('the public plan preserves workspace-only transcripts and stops on revision
 test('post-process event still exposes settings when refinement mode is raw', async t => {
   const { plan, postProcess, dispose } = mount()
   const signal = new AbortController().signal
-  t.mock.method(browser, 'fetch', async () => Response.json({
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
     revision: 1,
     preferences: { ...defaults, mode: 'raw', smartOmitPeriod: true, sentenceSeparator: 'newline' },
   }))
@@ -123,25 +133,20 @@ test('post-process event still exposes settings when refinement mode is raw', as
 })
 
 test('the voice delegate follows late native registration and yields to a competing slot owner', () => {
-  const slots = mount({})
+  const { ctx, dispose } = mount({})
   const name = 'conversation.input.activity'
   const injected = { hooks: {}, transcribe() {}, createRecording() {} }
-  const remove = slots.register({ name, locale: 'voice-input', inject: () => injected }, function VoiceInput() {})
-  slots.notify()
-  slots.notify()
-  const delegate = () => [...slots.entries].filter(e => e.priority === -1)
+  const remove = ctx.slots.register({ name, locale: 'voice-input', inject: () => injected }, function VoiceInput() {})
+  const delegate = () => ctx.slots.entries(name).filter(e => e.options.priority === -1)
   assert.equal(delegate().length, 1)
-  assert.equal(delegate()[0].inject!(), injected)
-  const release = slots.register({ name, priority: -2 }, function Other() {})
-  slots.notify()
+  assert.equal(delegate()[0].options.inject!(), injected)
+  const release = ctx.slots.register({ name, priority: -2 }, function Other() {})
   assert.equal(delegate().length, 0)
   release()
-  slots.notify()
   assert.equal(delegate().length, 1)
   remove()
-  slots.notify()
   assert.equal(delegate().length, 0)
-  slots.dispose()
+  dispose()
 })
 
 test('the voice delegate prewarms only standby host-local providers when native recording starts', async () => {
@@ -153,7 +158,6 @@ test('the voice delegate prewarms only standby host-local providers when native 
   const prepared: string[] = []
   let shouldReject = false
 
-  const slots = mount({})
   const name = 'conversation.input.activity'
   const injected = {
     hooks: { speechReadiness: { getSnapshot: () => ({ catalog: currentCatalog }) } },
@@ -169,10 +173,8 @@ test('the voice delegate prewarms only standby host-local providers when native 
     captured = props.onActiveChange
     return null
   }
-  const remove = slots.register({ name, locale: 'voice-input', inject: () => injected }, Native)
-  slots.notify()
-  const entry = [...slots.entries].find(e => e.priority === -1) as { component: (props: unknown) => { type: (p: unknown) => unknown; props: unknown } }
-  const fakeReact = {
+  // Stateless VDOM stand-in: only inspects the delegate's returned element tree.
+  const fakeReact: ReactLike & Record<string, unknown> = {
     Fragment: Symbol('Fragment'),
     createContext: (value: unknown) => ({ Provider: Symbol('Provider'), Consumer: Symbol('Consumer'), value }),
     createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }),
@@ -184,42 +186,16 @@ test('the voice delegate prewarms only standby host-local providers when native 
     useState: <T,>(init: T) => [init, () => {}],
     useSyncExternalStore: <T,>(_sub: unknown, read: () => T) => read(),
   }
-  const customReg: Module[] = []
-  runInNewContext(code, {
-    ...browser,
-    window: Object.assign(new EventTarget(), {
-      __ModuleLoader__: { load: (item: Module) => customReg.push(item) },
-    }),
-  })
-  const customPlugin = customReg[0].factory(key => key === primitives ? {} : key === 'react' ? fakeReact : key === 'react-dom' ? {} : require(key))
-  let delegateComponent!: (props: unknown) => { type: (p: unknown) => { props: { children: unknown[] } }; props: unknown }
-  const customEffects: (() => void)[] = []
-  const customEntries: Entry[] = []
-  const customOcc = new Map<Entry, unknown>()
-  const customListeners = new Set<() => void>()
-  const orderedCustom = () => [...customOcc.keys()].sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0)).map(e => customOcc.get(e))
-  customPlugin.apply({
-    on() {},
-    effect: (install: () => () => void) => customEffects.push(install()),
-    locale: { bind: () => (k: string) => k, register: () => () => {} },
-    slots: {
-      inject: (_s: string, install: () => () => void) => customEffects.push(install()),
-      register(e: Entry, comp: unknown) {
-        customEntries.push(e)
-        if (e.name === name) {
-          customOcc.set(e, { component: comp, options: e, ...e })
-          if (e.priority === -1) delegateComponent = comp as typeof delegateComponent
-        }
-        return () => { customOcc.delete(e) }
-      },
-      entries: orderedCustom,
-      entriesOfSlot: () => orderedCustom().slice(0, 1),
-      subscribe: (_s: string, fn: () => void) => { customListeners.add(fn); return () => customListeners.delete(fn) },
-    },
-  })
-  customOcc.set({ name, locale: 'voice-input', inject: () => injected }, { component: Native, options: { name }, name, locale: 'voice-input', inject: () => injected })
-  for (const fn of customListeners) fn()
-  assert.ok(entry && delegateComponent)
+  const customBundle = loadBundle({ ui: {}, react: fakeReact })
+  const customCtx = withFlatSlotEntries(createTestContext())
+  customBundle.plugin.apply(customCtx)
+  const remove = customCtx.slots.register({ name, locale: 'voice-input', inject: () => injected }, Native)
+  const delegateEntry = customCtx.slots.entries(name).find(e => e.options.priority === -1)
+  assert.ok(delegateEntry)
+  const delegateComponent = delegateEntry.component as (props: unknown) => {
+    type: (p: unknown) => { props: { children: unknown[] } }
+    props: unknown
+  }
   const wrapper = delegateComponent({
     sessionId: 's-1',
     inputActions,
@@ -262,7 +238,7 @@ test('the voice delegate prewarms only standby host-local providers when native 
   }
   assert.deepEqual(prepared, ['qwen-local'])
 
-  while (customEffects.length) customEffects.pop()!()
   remove()
-  slots.dispose()
+  customCtx.disposeSync()
+  customCtx.assertClean()
 })

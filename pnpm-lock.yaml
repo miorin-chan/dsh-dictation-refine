@@ -56,6 +56,9 @@ importers:
       '@miorin/dsh-plugin-knobs-ui':
         specifier: 0.1.2
         version: 0.1.2(react@19.3.1)
+      '@miorin/dsh-plugin-test-kit':
+        specifier: 0.1.1
+        version: 0.1.1(react@19.3.1)
       '@miorin/dsh-voice-dictation':
         specifier: 0.2.2
         version: 0.2.2
@@ -825,6 +828,21 @@ packages:
     engines: {node: ^22.18.0 || >=24.11.0}
     peerDependencies:
       react: ^18.3.0 || ^19.0.0
+
+  '@miorin/dsh-plugin-test-kit@0.1.1':
+    resolution: {integrity: sha512-Z8hPOPGpqEduHSn3h7n851kIoI0dJ/kKlLwrVip0tXayaO5edR/rmcKE1qwt48yhg9zJpQcrj6oYFEgCHxn2JQ==}
+    engines: {node: ^22.18.0 || >=24.11.0}
+    peerDependencies:
+      jsdom: ^25.0.0 || ^26.0.0
+      react: ^18.3.0 || ^19.0.0
+      react-dom: ^18.3.0 || ^19.0.0
+    peerDependenciesMeta:
+      jsdom:
+        optional: true
+      react:
+        optional: true
+      react-dom:
+        optional: true
 
   '@miorin/dsh-voice-dictation@0.2.2':
     resolution: {integrity: sha512-fPPGyttPJ17p943SAx/Kk9Nv1oeYGGFBcE6jDfqa8cYpaiSVzp43D9Tgi/onLeacmP3QqTqRXDMz4TgweVXxmg==}
@@ -1739,6 +1757,10 @@ snapshots:
 
   '@miorin/dsh-plugin-knobs-ui@0.1.2(react@19.3.1)':
     dependencies:
+      react: 19.3.1
+
+  '@miorin/dsh-plugin-test-kit@0.1.1(react@19.3.1)':
+    optionalDependencies:
       react: 19.3.1
 
   '@miorin/dsh-voice-dictation@0.2.2': {}

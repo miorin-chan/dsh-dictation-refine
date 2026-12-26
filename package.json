@@ -89,6 +89,7 @@
     "@deepseek-ai/dsh-storage-domain": "0.4.0-alpha.1",
     "@miorin/cs-ai-acronyms": "0.1.0",
     "@miorin/dsh-plugin-knobs-ui": "0.1.2",
+    "@miorin/dsh-plugin-test-kit": "0.1.1",
     "@miorin/dsh-voice-dictation": "0.2.2",
     "@miorin/text-morphisms": "0.1.0",
     "@types/node": "22.20.5",
