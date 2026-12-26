@@ -6,8 +6,11 @@ import {
   createSpacedAcronymsDefinition,
   diffToPatches,
   runPipeline,
+  validateConfig,
+  validatePipelineSpec,
   validateRegisteredPipeline,
   type AbortSignalLike,
+  type ConfigSchema,
   type MorphismDefinition,
   type MorphismRegistry,
   type Patch,
@@ -124,6 +127,70 @@ export function isValidPipelineSpec(value: unknown): value is PipelineSpec {
   const spec = value as PipelineSpec
   return Object.keys(spec).length === 2 && spec.nodes.every(node => Object.keys(node).every(key => nodeFields.has(key)))
     && spec.nodes.filter(isModel).length <= 1
+}
+
+const LEGACY_SENTENCE_CHUNKS_ID = 'sentence-chunks'
+
+const LEGACY_SENTENCE_CHUNKS_SCHEMA: ConfigSchema = {
+  fields: [
+    {
+      key: 'trailingPunctuation',
+      label: '',
+      type: 'enum',
+      default: 'keep',
+      options: [
+        { value: 'keep', label: '' },
+        { value: 'strip-period', label: '' },
+        { value: 'strip-all', label: '' },
+      ],
+    },
+    { key: 'mergeRepairs', label: '', type: 'boolean', default: true },
+    { key: 'minUnits', label: '', type: 'number', default: 8, min: 1, max: 200, integer: true },
+    { key: 'maxUnits', label: '', type: 'number', default: 48, min: 4, max: 500, integer: true },
+  ],
+}
+
+export interface MigratedLegacyPipeline {
+  readonly pipeline: PipelineSpec
+  readonly smartOmitPeriod: boolean
+  readonly chunkModel: boolean
+  readonly hadActivePunctuationRewrite: boolean
+}
+
+/**
+ * Strip a persisted pre-`234c8b6` `sentence-chunks` node and extract its replacement flags.
+ *
+ * Scope: durable `dictation_refine.choices` reads via `readChoice` only; `POST /settings` (`readPlan`)
+ * still rejects `sentence-chunks`.
+ * Removal condition: remove after `0.4.0` pre-release profiles have re-saved settings or on the next
+ * `dictation_refine` storage domain version bump.
+ */
+export function migrateLegacyPipeline(value: unknown): MigratedLegacyPipeline | undefined {
+  const parsed = validatePipelineSpec(value)
+  if (!parsed.ok) return undefined
+  const raw = value as { readonly nodes: readonly Record<string, unknown>[] }
+  if (Object.keys(raw).length !== 2 || !raw.nodes.every(node => Object.keys(node).every(key => nodeFields.has(key)))) {
+    return undefined
+  }
+  const chunkIndices = parsed.value.nodes.flatMap((node, i) => node.morphismId === LEGACY_SENTENCE_CHUNKS_ID ? [i] : [])
+  if (chunkIndices.length !== 1) return undefined
+  const chunkIndex = chunkIndices[0]
+  const chunkNode = parsed.value.nodes[chunkIndex]
+  const config = validateConfig(LEGACY_SENTENCE_CHUNKS_SCHEMA, chunkNode.config)
+  if (!config.ok) return undefined
+  const nextPipeline: PipelineSpec = {
+    version: 1,
+    nodes: (raw.nodes.filter((_, i) => i !== chunkIndex) as unknown) as PipelineSpec['nodes'],
+  }
+  if (!isValidPipelineSpec(nextPipeline)) return undefined
+  const llmIndex = parsed.value.nodes.findIndex(node => node.enabled && node.morphismId === LLM_POLISH_ID)
+  const stripsTrailingPunct = chunkNode.enabled && config.value.trailingPunctuation !== 'keep'
+  return {
+    pipeline: nextPipeline,
+    smartOmitPeriod: stripsTrailingPunct,
+    chunkModel: chunkNode.enabled && llmIndex > chunkIndex,
+    hadActivePunctuationRewrite: stripsTrailingPunct,
+  }
 }
 
 export function resolvePipeline(prefs: Plan): PipelineSpec {

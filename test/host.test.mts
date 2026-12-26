@@ -34,6 +34,194 @@ test('format 2 defaults missing example permission to off and rejects malformed 
   }
 })
 
+test('readChoice migrates valid legacy sentence-chunks nodes and rejects malformed counterparts', () => {
+  const base = { mode: 'auto', target: 'apple', provider: '', model: '', timeoutMs: 3000, terms: true }
+  const acronyms = { id: 'acronyms', morphismId: 'spaced-acronyms', enabled: true, config: {} }
+  const llm = { id: 'llm', morphismId: 'llm-polish', enabled: true, config: {} }
+  const chunks = (overrides: Record<string, unknown> = {}, config: Record<string, unknown> = {}) => ({
+    id: 'chunks',
+    morphismId: 'sentence-chunks',
+    enabled: true,
+    config: { trailingPunctuation: 'strip-period', mergeRepairs: true, minUnits: 8, maxUnits: 48, ...config },
+    ...overrides,
+  })
+
+  assert.deepEqual(
+    readChoice({ format: 2, revision: 9, preferences: { ...base, pipeline: { version: 1, nodes: [acronyms, chunks(), llm] } } }),
+    {
+      revision: 9,
+      preferences: {
+        ...base,
+        useExamples: false,
+        smartOmitPeriod: true,
+        sentenceSeparator: 'inline',
+        chunkModel: true,
+        pipeline: { version: 1, nodes: [acronyms, llm] },
+      },
+    },
+  )
+
+  // Pre-f0e41c0 config without trailingPunctuation defaults smartOmitPeriod off while keeping chunkModel.
+  assert.deepEqual(
+    readChoice({
+      format: 2,
+      revision: 10,
+      preferences: {
+        ...base,
+        pipeline: {
+          version: 1,
+          nodes: [acronyms, { id: 'chunks', morphismId: 'sentence-chunks', enabled: true, config: { minUnits: 8, maxUnits: 48, mergeRepairs: true } }, llm],
+        },
+      },
+    }).preferences,
+    {
+      ...base,
+      useExamples: false,
+      smartOmitPeriod: false,
+      sentenceSeparator: 'inline',
+      chunkModel: true,
+      pipeline: { version: 1, nodes: [acronyms, llm] },
+    },
+  )
+
+  // Disabled sentence-chunks extracts neither smartOmitPeriod nor chunkModel.
+  const disabledResult = readChoice({
+    format: 2,
+    revision: 11,
+    preferences: { ...base, pipeline: { version: 1, nodes: [acronyms, chunks({ enabled: false }), llm] } },
+  }).preferences
+  assert.equal(disabledResult.smartOmitPeriod, false)
+  assert.equal(disabledResult.chunkModel, false)
+
+  // sentence-chunks placed after llm-polish enables smartOmitPeriod without chunkModel.
+  const afterLlmResult = readChoice({
+    format: 2,
+    revision: 12,
+    preferences: { ...base, pipeline: { version: 1, nodes: [acronyms, llm, chunks({}, { trailingPunctuation: 'strip-all' })] } },
+  }).preferences
+  assert.equal(afterLlmResult.smartOmitPeriod, true)
+  assert.equal(afterLlmResult.chunkModel, false)
+
+  // Pure punctuation-trimming legacy record falls back to raw mode with smartOmitPeriod enabled.
+  const disabledAcronyms = { ...acronyms, enabled: false }
+  const disabledLlm = { ...llm, enabled: false }
+  const purePunct = { ...base, mode: 'manual', terms: false }
+  const purePunctResult = readChoice({
+    format: 2,
+    revision: 13,
+    preferences: { ...purePunct, pipeline: { version: 1, nodes: [disabledAcronyms, chunks(), disabledLlm] } },
+  }).preferences
+  assert.equal(purePunctResult.mode, 'raw')
+  assert.equal(purePunctResult.smartOmitPeriod, true)
+  assert.equal(purePunctResult.chunkModel, false)
+  assert.deepEqual(purePunctResult.pipeline, { version: 1, nodes: [disabledAcronyms, disabledLlm] })
+
+  const rejected = [
+    // Two sentence-chunks nodes
+    { ...base, pipeline: { version: 1, nodes: [acronyms, chunks({ id: 'c1' }), chunks({ id: 'c2' }), llm] } },
+    // Malformed sentence-chunks configs
+    { ...base, pipeline: { version: 1, nodes: [acronyms, chunks({}, { trailingPunctuation: 'bogus' }), llm] } },
+    { ...base, pipeline: { version: 1, nodes: [acronyms, chunks({}, { minUnits: 0 }), llm] } },
+    { ...base, pipeline: { version: 1, nodes: [acronyms, chunks({}, { extra: true }), llm] } },
+    // Extra node property on sentence-chunks
+    { ...base, pipeline: { version: 1, nodes: [acronyms, chunks({ onError: 'skip' }), llm] } },
+    // Hybrid record already containing new post-process field alongside legacy node
+    { ...base, smartOmitPeriod: false, pipeline: { version: 1, nodes: [acronyms, chunks(), llm] } },
+    // Inactive-rewrite record with no active punctuation rewrite
+    { ...purePunct, pipeline: { version: 1, nodes: [disabledAcronyms, chunks({}, { trailingPunctuation: 'keep' }), disabledLlm] } },
+    { ...purePunct, pipeline: { version: 1, nodes: [disabledAcronyms, chunks({ enabled: false }), disabledLlm] } },
+  ]
+  for (const preferences of rejected) {
+    assert.throws(() => readChoice({ format: 2, revision: 14, preferences }), /Invalid dictation settings/)
+  }
+})
+
+test('host opens persisted legacy sentence-chunks records without rewriting on read, and POST /settings rejects legacy nodes', async t => {
+  t.mock.method(os, 'platform', () => 'linux')
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const routes = new Map<string, ConnectionFetchRoute>()
+  const acronyms = { id: 'acronyms', morphismId: 'spaced-acronyms', enabled: true, config: {} }
+  const llm = { id: 'llm', morphismId: 'llm-polish', enabled: true, config: {} }
+  const legacyChunks = {
+    id: 'chunks',
+    morphismId: 'sentence-chunks',
+    enabled: true,
+    config: { trailingPunctuation: 'strip-period', mergeRepairs: true, minUnits: 8, maxUnits: 48 },
+  }
+  const initialSaved = {
+    format: 2,
+    revision: 4,
+    preferences: {
+      mode: 'manual',
+      target: 'provider',
+      provider: 'chosen',
+      model: 'editor',
+      timeoutMs: 3000,
+      terms: false,
+      pipeline: { version: 1, nodes: [acronyms, legacyChunks, llm] },
+    },
+  }
+  let saved: unknown = initialSaved
+  let puts = 0
+  ctx.provide('storageDomain', { async open(spec) {
+    spec.tables.choices.valueSchema.parse(saved)
+    return {
+      table: () => ({
+        get: () => saved,
+        put: async (_, value) => { puts++; saved = spec.tables.choices.valueSchema.parse(value) },
+      }),
+      close() {},
+    }
+  } })
+  ctx.provide('connection', { fetch: { register(route: ConnectionFetchRoute) {
+    routes.set(route.path, route)
+    return () => routes.delete(route.path)
+  } } })
+  ctx.provide('llm', {
+    listProviders: () => [{ id: 'chosen', name: 'Chosen' }],
+    listModels: async () => [{ provider: 'chosen', id: 'editor', name: 'Editor' }],
+  })
+  const mounted = await ctx.plugin(plugin)
+  const expectedPrefs = {
+    ...manual,
+    smartOmitPeriod: true,
+    sentenceSeparator: 'inline',
+    chunkModel: true,
+    pipeline: { version: 1, nodes: [acronyms, llm] },
+  }
+  for (const path of ['plan', 'settings']) {
+    const route = routes.get(`/api/dictation-refine/${path}`)!
+    const response = await route.fetch(new Request(`http://localhost${route.path}`))
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.equal(body.revision, 4)
+    assert.deepEqual(body.preferences, expectedPrefs)
+  }
+  assert.equal(puts, 0)
+  assert.equal(saved, initialSaved)
+
+  const settingsRoute = routes.get('/api/dictation-refine/settings')!
+  const rejectedRes = await settingsRoute.fetch(new Request(`http://localhost${settingsRoute.path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision: 4, preferences: initialSaved.preferences }),
+  }))
+  assert.equal(rejectedRes.status, 400)
+  assert.equal(puts, 0)
+
+  const updatedPrefs = { ...expectedPrefs, timeoutMs: 4000 }
+  const okRes = await settingsRoute.fetch(new Request(`http://localhost${settingsRoute.path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision: 4, preferences: updatedPrefs }),
+  }))
+  assert.equal(okRes.status, 200)
+  assert.equal(puts, 1)
+  assert.deepEqual(saved, { format: 2, revision: 5, preferences: updatedPrefs })
+  await mounted.dispose()
+})
+
 test('provider consent covers only the selected references, destination and trigger', async t => {
   t.mock.method(os, 'platform', () => 'linux')
   const ctx = new Context()

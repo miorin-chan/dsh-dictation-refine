@@ -1,5 +1,6 @@
 import {
   hasActiveRewrite,
+  migrateLegacyPipeline,
   modelIndex,
   resolvePipeline,
   usesModel,
@@ -140,8 +141,46 @@ export function disclosures(prefs: Preferences) {
   } as const
 }
 
+/**
+ * Read a persisted `choices` record, migrating pre-`234c8b6` format-2 pipelines that still hold a
+ * `sentence-chunks` node into `smartOmitPeriod`, `chunkModel`, and the remaining unary pipeline.
+ *
+ * Scope: durable `dictation_refine.choices` reads only (`POST /settings` uses `readPlan` directly).
+ * Removal condition: remove after `0.4.0` pre-release profiles have re-saved settings or on the next
+ * `dictation_refine` storage domain version bump.
+ */
 export function readChoice(value: unknown): Plan {
-  const plan = readPlan(value)
-  if (!plan || (value as { format?: unknown }).format !== 2) throw new TypeError('Invalid dictation settings')
-  return plan
+  if ((value as { format?: unknown } | null)?.format !== 2) throw new TypeError('Invalid dictation settings')
+  const direct = readPlan(value)
+  if (direct) return direct
+  const row = value as { revision?: unknown; preferences?: Record<string, unknown> }
+  const prefs = row.preferences
+  if (
+    prefs && typeof prefs === 'object' && !Array.isArray(prefs)
+    && Object.hasOwn(prefs, 'pipeline')
+    && !Object.hasOwn(prefs, 'smartOmitPeriod')
+    && !Object.hasOwn(prefs, 'sentenceSeparator')
+    && !Object.hasOwn(prefs, 'chunkModel')
+  ) {
+    const migrated = migrateLegacyPipeline(prefs.pipeline)
+    if (migrated) {
+      const needsRawFallback = (prefs.mode === 'manual' || prefs.mode === 'auto')
+        && !hasActiveRewrite({ pipeline: migrated.pipeline })
+      if (!needsRawFallback || migrated.hadActivePunctuationRewrite) {
+        const plan = readPlan({
+          revision: row.revision,
+          preferences: {
+            ...prefs,
+            ...(needsRawFallback ? { mode: 'raw' } : {}),
+            smartOmitPeriod: migrated.smartOmitPeriod,
+            sentenceSeparator: 'inline',
+            chunkModel: migrated.chunkModel,
+            pipeline: migrated.pipeline,
+          },
+        })
+        if (plan) return plan
+      }
+    }
+  }
+  throw new TypeError('Invalid dictation settings')
 }

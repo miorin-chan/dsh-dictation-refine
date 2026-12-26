@@ -232,6 +232,10 @@ DSH 使用预备调用公布的窗口，无元数据时以 4096 为估算基准�
 
 继续使用配置档存储域 `dictation_refine` 版本 1 的 `choices` 表、`automatic` 键。
 术语和例句参考默认关闭，未含 `useExamples` 的配置按关闭例句处理。
+读取已存 `format: 2` 记录时，若旧管线仍含已退役的 `sentence-chunks` 节点且未带新版后处理字段，
+`readChoice` 会在存储读取边界将其剥离并映射为 `smartOmitPeriod` 与 `chunkModel`（无其余启用改写步骤时回退为 `raw`），
+`POST /settings` 仍拒绝该旧节点；
+待 `0.4.0` 预发布本地配置档重新保存或下次提升 `dictation_refine` 存储域版本时移除该兼容分支。
 主动保存后写入 `format: 2` 和递增的修订号。
 旧实现与实验记录可从本仓库 `27e3cd0` 的同名文档回看。
 
