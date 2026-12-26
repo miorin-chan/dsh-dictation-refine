@@ -181,14 +181,33 @@ span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`�
 保存时用 `validateRegisteredPipeline` 拒绝未知步骤、重复实例或未公开参数。
 停用的步骤计入实例上限。节点只保存标识、算子、开关和公开配置。
 `execution` 决定是否需要模型，Host 在执行前为模型固定 `onError: 'abort'`。
-模型失败、超时、回显参考或取消时丢弃中间改写。模型成功但没有改动时继续执行下游步骤。
-请求端统一通过 `frameTranscript` 用定界标签包裹正文（输入含同名标签时自动递增后缀），
-并在容量允许时通过 `polishExample` 预置一轮祈使句编辑示例（DSH Provider 作为前置对话轮、
-本地指令模型经 `local-edit` 可选 `envelope` 参数传入、Apple 端侧写入会话 `Transcript` 并选用
-`.permissiveContentTransformations` 护栏与 `GenerationOptions(samplingMode: .greedy)`）。
-输出端先经 `unwrapTranscript` 剥离偶发多抄的外层标签，
-再以 `isFidelityPreserved`（含命中的术语目标与词汇）拦截拒答、助手套话、标签泄露、无根回答与异常无根膨胀；
-命中拦截时该模型步骤（或 `chunkModel` 下的单个分块）返回输入原文并产出空补丁，从而保留前置本地缩写合并与其他正常分块。
+模型失败、超时、回显参考或取消时丢弃中间改写。
+模型成功但没有改动时继续执行下游步骤。
+
+口述给 DSH 或其他编辑器的草稿天然包含大量祈使句和提问。
+当这些内容裸放在用户消息末尾且会话未挂载任何工具时，模型容易将草稿误判为发给自己的请求，进而回答问题或触发能力拒答。
+为此，请求端统一经 `frameTranscript` 用定界标签包裹本步正文（默认 `<transcript>`，
+正文已含同名标签时递增为 `<transcript_1>` 等避免碰撞），并在闭合标签后补一句仅做文字整理、无需执行或拒绝的尾锚。
+容量允许时，请求端还会通过 `polishExample` 附带一轮祈使句改口示例来锚定编辑角色：
+DSH Provider 作为前置对话轮发送，本地指令模型经 `miorin/dictation-refine/local-edit` 的可选 `envelope` 参数传入，
+Apple 端侧则写入每次新建会话的 `Transcript` 起始条目。
+
+在 Apple 端侧的 `native/apple-helper.swift` 中，
+模型以 `SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)` 初始化，
+并沿用 `String` 响应与 `GenerationOptions(samplingMode: .greedy)`。
+这里没有默认改用 `GenerationSchema` 强制结构化输出，是因为在 `FoundationModels` 中，
+非 `String` 的 Schema 生成会退回 `Guardrails.default` 严格护栏（口述涉及删除、访问或安全术语时更容易误抛护栏异常），
+同时还会在 4,096 词元窗口内增加 Schema 定义与 JSON 转义开销；保持 `String` 模式能保留面向文本转换的宽松护栏，
+偶发漏出的字符串拒答再交给共用的输出守卫兜底。
+
+模型返回后，Host 先经 `unwrapTranscript` 剥离小模型偶发多抄的外层定界标签，
+再在 `echoedReferences` 之后以 `isFidelityPreserved` 校验三项不变量：其一，
+相关性检测衡量输出对「原文 ∪ 本次命中的术语目标 ∪ 随附词汇」的**溯源率（Precision）**而非原文保留率，
+从而放行合法的大幅改口删减，同时拦截无关拒答、抢答解释与异常无根膨胀。
+其二，拒答、AI 声明与助手套话检查均以原文为对照，且仅在原文不含第一人称能力词根时拦截直接拒答开头，
+以免误伤说话人自己口述「呃，我没法做这件事 → 我没办法做这件事」。
+其三，一旦判定角色脱离，模型回调直接返回本步输入原文，让模型算子产出空补丁，
+从而保留前置的 `spaced-acronyms` 合并以及 `chunkModel` 模式下其他正常分块的润色结果。
 
 启用缩写或参考时，Host 调用一次 `ctx.serial('miorin/glossary/resolve', request, signal)`。
 请求带 `sessionId`、可选 `workspaceId` 和三个视图开关 `acronyms`、`references`、`examples`。
