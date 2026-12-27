@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type { DomainTableSpec } from '@deepseek-ai/dsh-storage-domain'
 import { jsonResponse, registerFetchRoute } from '@miorin/dsh-http-bridge/host'
+import { defineZodLikeSchema } from '@miorin/dsh-plugin-knobs-ui/host'
 import { isAbsolute, join } from 'node:path'
 import { createAppleBridge, isMacHost } from '../lib/apple.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
@@ -36,20 +37,17 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-const valueSchema = {
-  parse(value: unknown) { readChoice(value); return value },
-  safeParse(value: unknown) {
-    try { return { success: true, data: this.parse(value) } }
-    catch (error) { return { success: false, error } }
-  },
-}
+const valueSchema = defineZodLikeSchema<unknown, DomainTableSpec<string, unknown>['valueSchema']>(value => {
+  readChoice(value)
+  return value
+})
 class Conflict extends Error {}
 class Invalid extends Error {}
 
 export async function apply(ctx: Context, config: Config = {}) {
   const domain = await ctx.storageDomain.open({
     name: 'dictation_refine', version: 1,
-    tables: { choices: { valueSchema: valueSchema as DomainTableSpec<string, unknown>['valueSchema'] } },
+    tables: { choices: { valueSchema } },
   })
   const choices = domain.table('choices')
   const macHost = isMacHost()

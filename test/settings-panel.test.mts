@@ -76,6 +76,7 @@ test('settings panel always shows the local target tab and guides users to Local
   const fakeReact = {
     Fragment: Symbol('Fragment'),
     createContext: (value: unknown) => ({ Provider: Symbol('Provider'), Consumer: Symbol('Consumer'), value }),
+    forwardRef: (fn: unknown) => fn,
     createElement: (type: unknown, props: Record<string, unknown> | null, ...children: unknown[]) => ({
       type,
       props: props ?? {},

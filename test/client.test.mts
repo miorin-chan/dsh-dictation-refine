@@ -177,6 +177,7 @@ test('the voice delegate prewarms only standby host-local providers when native 
   const fakeReact: ReactLike & Record<string, unknown> = {
     Fragment: Symbol('Fragment'),
     createContext: (value: unknown) => ({ Provider: Symbol('Provider'), Consumer: Symbol('Consumer'), value }),
+    forwardRef: (fn: unknown) => fn,
     createElement: (type: unknown, props: unknown, ...children: unknown[]) => ({ type, props, children }),
     useCallback: <T,>(fn: T) => fn,
     useEffect() {},

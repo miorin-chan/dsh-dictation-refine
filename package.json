@@ -90,7 +90,7 @@
     "@deepseek-ai/dsh-storage-domain": "0.4.0-rc.1",
     "@miorin/cs-ai-acronyms": "0.1.0",
     "@miorin/dsh-http-bridge": "0.1.0",
-    "@miorin/dsh-plugin-knobs-ui": "0.1.2",
+    "@miorin/dsh-plugin-knobs-ui": "link:../../packages/dsh-plugin-knobs-ui",
     "@miorin/dsh-plugin-test-kit": "0.1.1",
     "@miorin/dsh-voice-dictation": "0.2.2",
     "@miorin/text-morphisms": "0.1.0",
