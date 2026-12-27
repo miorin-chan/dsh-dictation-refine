@@ -238,6 +238,60 @@ test('focus, visibility and other tabs refresh quietly, but never over a waiting
   assert.equal(channels.size, 0)
 })
 
+test('returning from model management supersedes stale reads and leaves first use and replacement to the picker', async t => {
+  const server = host(t, defaults)
+  const { store, ready } = await openStore(t)
+  store.edit({ mode: 'manual', target: 'local', timeoutMs: 8000 })
+  const stale = server.holdNext()
+  store.refresh()
+  const signal = server.signals.at(-1)!
+  const first = { id: 'a', name: 'First' }
+  server.settings = { ...server.settings, localPluginActive: true, localModels: [first] }
+  const finish = server.holdNext()
+  store.refreshModels()
+  assert.ok(signal.aborted)
+  assert.equal(ready().modelRefresh, 'loading')
+  store.edit({ chunkModel: true })
+  stale()
+  finish()
+  await settle()
+  assert.equal(ready().modelRefresh, undefined)
+  assert.deepEqual(ready().saved.localModels, [first])
+  assert.deepEqual(ready().draft, { ...defaults, target: 'local', mode: 'manual', timeoutMs: 8000, chunkModel: true })
+  assert.equal(server.writes.length, 0)
+  store.edit({ model: first.id })
+  await settle()
+  const second = { id: 'b', name: 'Second' }
+  server.settings = { ...server.settings, localModels: [second] }
+  store.refreshModels()
+  await settle()
+  assert.equal(ready().draft.model, first.id, 'removing the active model does not silently replace it')
+  assert.deepEqual(ready().saved.localModels, [second])
+  assert.equal(server.writes.length, 1)
+  store.edit({ model: second.id })
+  await settle()
+  assert.deepEqual(server.writes.map(w => w.preferences.model), ['a', 'b'])
+})
+
+test('a failed manager refresh can retry, and a concurrent settings change never overwrites the draft', async t => {
+  const server = host(t, manual)
+  const { store, ready } = await openStore(t)
+  store.edit({ target: 'local', provider: '', model: '' })
+  const draft = ready().draft
+  server.fail = 503
+  store.refreshModels()
+  await settle()
+  assert.equal(ready().modelRefresh, 'failed')
+  assert.equal(ready().draft, draft)
+  server.settings.revision++
+  store.refreshModels()
+  await settle()
+  assert.equal(ready().notice, 'conflict')
+  assert.equal(ready().draft, draft)
+  store.edit({ model: 'b' })
+  assert.equal(server.writes.length, 0)
+})
+
 test('settings validation rejects malformed localPluginActive values', async t => {
   const server = host(t, manual)
   const { store } = await openStore(t)

@@ -256,7 +256,41 @@ test('settings panel always shows the local target tab and guides users to Local
   ;(uniBtn.props.onClick as () => void)()
   assert.deepEqual(universeCalls, [`unfold:${LOCAL_INSTRUCT_BUNDLE}`])
 
-  // 4. All injected scope cleanups and plugin effects tear down cleanly without leaked listeners.
+  // The model plugin supplies the dialog even when Universe is present. A ready model never replaces management.
+  const manager = injectCallbacks.get('localInstructModels')
+  assert.ok(manager)
+  manager.cb({
+    localInstructModels: { Dialog: () => null },
+    effect: (install: () => () => void) => manager.cleanups.push(install()),
+  })
+  const localRow = (store: ReturnType<typeof createSettingsStore>) => {
+    const page = renderTree(settingsView({ view: 'page', t: tFn, store }))
+    const [row] = collect(page, n => n.props['aria-label'] === 'localModel' && n.props.role === 'group')
+    assert.ok(row)
+    const [manage] = collect(row, n => n.type === Button && n.props['aria-haspopup'] === 'dialog')
+    assert.ok(manage)
+    assert.match(textOf(manage), /manageModels/)
+    assert.doesNotMatch(textOf(page), /openLocalPlugin/)
+    return { page, row }
+  }
+  const empty = localRow(activeEmptyStore)
+  assert.equal(collect(empty.row, n => n.type === Button && n.props.onClick === activeEmptyStore.discard).length, 1)
+  const [pendingItem] = collect(empty.page, n => n.props.className === 'knobs-item' && textOf(n).includes('localPending'))
+  assert.ok(pendingItem)
+  assert.match(textOf(pendingItem), /localModel/)
+  const readyStore = await savedSettings({
+    revision: 1, preferences: { ...defaults, mode: 'manual', target: 'local', model: 'first' },
+    macHost: false, appleAvailable: false, providers: [], localPluginActive: true,
+    localModels: [{ id: 'first', name: 'First' }],
+  })
+  const ready = localRow(readyStore)
+  assert.match(textOf(ready.row), /First/)
+  assert.doesNotMatch(textOf(ready.page), /localPending/)
+  assert.equal(collect(ready.row, n => n.type === Button && n.props.onClick === readyStore.discard).length, 0)
+  for (const cleanup of manager.cleanups) cleanup()
+  assert.match(textOf(renderTree(settingsView({ view: 'page', t: tFn, store: readyStore }))), /openLocalPlugin/)
+
+  // All injected scope cleanups and plugin effects tear down cleanly without leaked listeners.
   for (const cleanup of uniEntry.cleanups) cleanup()
   for (const cleanup of navEntry.cleanups) cleanup()
   while (effects.length) effects.pop()!()

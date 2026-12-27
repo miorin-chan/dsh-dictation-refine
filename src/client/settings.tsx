@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ComponentType, type Ref } from 'react'
 import { fetchBridge } from '@miorin/dsh-http-bridge/client'
 import type { registerVoice } from './voice.js'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -16,7 +16,7 @@ import {
   defaults, disclosures, needsConsent, resolveLocalTargetView, valid,
   type Choice, type Preferences, type Settings,
 } from '../lib/preferences.js'
-import { createSettingsStore, isChoices, type SettingsStore } from '../lib/settings-store.js'
+import { createSettingsStore, isChoices, type SettingsStore, type SettingsView } from '../lib/settings-store.js'
 
 const APPLE_REASON_KEY = {
   unsupportedOS: 'appleUnsupportedOS',
@@ -39,10 +39,11 @@ const referenceOptions = [
 
 type Catalog = { provider: string; models: Choice[] }
 
+export type LocalModelDialog = ComponentType<{ open: boolean; onClose(): void; onSettled(): void }>
 export interface LocalPluginBridge {
   subscribe(listener: () => void): () => void
-  canOpen(): boolean
-  open(localPluginActive: boolean): void
+  read(): LocalModelDialog | 'navigate' | undefined
+  navigate(localPluginActive: boolean): void
   subscribeBundles?(listener: () => void): () => void
 }
 
@@ -141,18 +142,74 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>, localBridge?: Lo
   const { Button, IconChevronDownOutlineRegular, IconEllipsisOutlineRegular, IconInfoOutlineRegular,
     IconPlusOutlineRegular, IconRightUpOutlineRegular, Input, Menu, Modal, SegmentedControl, Switch, Tooltip } = ui
 
-  function Select({ label, value, items, disabled, onChange, placeholder }: {
+  function Select({ label, value, items, disabled, onChange, placeholder, buttonRef }: {
     label: string, value: string, items: Choice[], disabled: boolean, onChange: (id: string) => void, placeholder: string,
+    buttonRef?: Ref<HTMLButtonElement>
   }) {
     const [open, setOpen] = useState(false)
     const name = items.find(item => item.id === value)?.name || value || placeholder
     return <Menu portal align="end" autoFocus open={open && !disabled} selectedId={value} maxVisibleRows={9}
       items={items.map(item => ({ id: item.id, label: item.name || item.id }))} onClose={() => setOpen(false)}
       onSelect={id => { setOpen(false); if (value !== id && !disabled) onChange(id) }}
-      anchor={<Button size="sm" variant="outline" className="dr-select" aria-haspopup="menu" aria-expanded={open && !disabled}
+      anchor={<Button ref={buttonRef} size="sm" variant="outline" className="dr-select" aria-haspopup="menu" aria-expanded={open && !disabled}
         aria-label={`${label} · ${name}`} title={name} onClick={() => setOpen(!open)} disabled={disabled || !items.length}>
         <span>{name}</span><IconChevronDownOutlineRegular size={12} />
       </Button>} />
+  }
+
+  function LocalModelRow({ t, store, view }: {
+    t: Props['t']; store: SettingsStore; view: Extract<SettingsView, { kind: 'ready' }>
+  }) {
+    const manager = useSyncExternalStore(localBridge?.subscribe ?? emptySubscribe, () => localBridge?.read())
+    const Dialog = manager === 'navigate' ? undefined : manager
+    const [managing, setManaging] = useState(false)
+    const select = useRef<HTMLButtonElement>(null)
+    const trigger = useRef<HTMLButtonElement>(null)
+    const retry = useRef<HTMLButtonElement>(null)
+    const returning = useRef(false)
+    const { saved, draft, modelRefresh } = view
+    const local = resolveLocalTargetView(saved, draft.model)
+    const locked = view.notice === 'conflict'
+    const refresh = () => {
+      returning.current = true
+      setManaging(false)
+      store.refreshModels()
+    }
+    useEffect(() => {
+      if (managing && !Dialog) refresh()
+    }, [managing, Dialog])
+    useEffect(() => {
+      if (!returning.current || managing || modelRefresh === 'loading') return
+      returning.current = false
+      // Modal restores its opener. Don't steal focus if the user moved on during the read.
+      if (document.activeElement !== trigger.current && document.activeElement !== document.body) return
+      const target = retry.current ?? select.current ?? trigger.current
+      target?.focus({ preventScroll: true })
+      target?.scrollIntoView({ block: 'nearest' })
+    }, [managing, modelRefresh])
+
+    const guide = local.kind === 'guide' ? t(local.reason === 'needsDownload' ? 'localNeedsDownload' : 'localNeedsPlugin') : undefined
+    const failure = locked ? 'conflict' : modelRefresh === 'failed' ? 'modelsFailed' : undefined
+    const pending = !draft.model && !locked
+    return <>
+      <KnobRow title={t('localModel')} wrap="wide" role="group" aria-label={t('localModel')}
+        description={modelRefresh === 'loading' ? t('modelsLoading') : failure ? undefined : guide}
+        feedback={failure ? { tone: 'alert', text: <span className="dr-status">{t(failure)}
+          <Button ref={retry} size="sm" variant="outline" onClick={locked ? store.reload : refresh}>{t('retry')}</Button></span> }
+          : local.missingSelection ? { tone: 'alert', text: t('missingModel') }
+          : pending ? { text: t('localPending') } : undefined}
+        control={<>
+          {local.kind === 'select' && <Select buttonRef={select} label={t('localModel')} value={draft.model} items={local.models}
+            placeholder={t('choose')} disabled={locked || !!modelRefresh} onChange={model => store.edit({ model,
+              timeoutMs: saved.preferences.target !== 'local' && draft.timeoutMs === defaults.timeoutMs ? 15000 : draft.timeoutMs })} />}
+          {manager && <Button ref={trigger} size="sm" variant="outline" disabled={locked || !!view.saving}
+            aria-haspopup={Dialog ? 'dialog' : undefined} onClick={() => Dialog ? setManaging(true) : localBridge?.navigate(!!saved.localPluginActive)}>
+            {t(Dialog ? 'manageModels' : 'openLocalPlugin')}{!Dialog && IconRightUpOutlineRegular && <IconRightUpOutlineRegular size={14} />}
+          </Button>}
+          {pending && <Button size="sm" variant="ghost" onClick={store.discard}>{t('cancel')}</Button>}
+        </>} />
+      {Dialog && <Dialog open={managing} onClose={refresh} onSettled={() => store.refresh(true)} />}
+    </>
   }
 
   /** Seconds the user can type freely. The value is saved when editing ends. */
@@ -212,10 +269,6 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>, localBridge?: Lo
 
   return function PreferencesPanel({ t, language, store: externalStore }: Props) {
     const connected = useSyncExternalStore(voice.subscribe, voice.read)
-    const canOpenLocal = useSyncExternalStore(
-      localBridge?.subscribe ?? emptySubscribe,
-      () => localBridge?.canOpen() ?? false,
-    )
     const id = useId()
     const [defaultStore] = useState(createSettingsStore)
     const store = externalStore ?? defaultStore
@@ -243,8 +296,7 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>, localBridge?: Lo
     const locked = notice === 'conflict'
     const hasPass = hasActiveRewrite(draft)
     const local = usesLlm && draft.target === 'local'
-    const localView = resolveLocalTargetView(saved, draft.model)
-    const localMissing = local && localView.missingSelection
+    const localMissing = draft.target === 'local' && resolveLocalTargetView(saved, draft.model).missingSelection
     const validModel = Boolean(catalog?.models.some(item => item.id === draft.model))
     const issue = !saved.providers.length ? 'needsProvider' : failed ? 'modelsFailed' : !provider ? draft.provider ? 'missingProvider' : undefined
       : !catalog ? 'modelsLoading' : !catalog.models.length ? 'noModels' : draft.model && !validModel ? 'missingModel' : undefined
@@ -253,14 +305,12 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>, localBridge?: Lo
     const sent = disclosures(draft)
     const cancel = <Button size="sm" variant="outline" onClick={store.discard}>{t('cancel')}</Button>
     const status = (text: string, action?: typeof cancel) => action ? <span className="dr-status"><span>{text}</span>{action}</span> : text
-    const feedback = notice ? { tone: 'alert' as const, text: status(t(notice), locked ? reload : undefined) }
+    const feedback = notice && !(local && locked) ? { tone: 'alert' as const, text: status(t(notice), locked ? reload : undefined) }
       : hasPass && unsent ? { text: status(t('pending'), cancel) }
-        : hasPass && local && !draft.model
-          ? { text: status(localView.kind === 'guide' ? t('localPending') : `${t('local')} · ${t('choose')}`, cancel) }
-          : !connected ? { text: t('offline') } : undefined
+        : !connected ? { text: t('offline') } : undefined
 
     const refreshEmptyLocal = () => {
-      if (!local || localView.kind !== 'guide') return
+      if (!local || saved.localModels.length || view.modelRefresh || localBridge?.read() !== 'navigate') return
       const now = Date.now()
       if (now - lastLocalRefreshAt.current < 1500) return
       lastLocalRefreshAt.current = now
@@ -316,21 +366,9 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>, localBridge?: Lo
               { value: 'local' as const, label: t('local') },
               { value: 'provider', label: t('provider') }]} onChange={target => {
                 edit({ target, ...((local || target === 'local') && { provider: '', model: '' }) })
-                if (target === 'local' && !saved.localModels.length) store.refresh()
+                if (target === 'local') store.refresh()
               }} />} />
-        {local && (localView.kind === 'guide'
-          ? <KnobRow title={t('local')} wrap="wide"
-              description={t(localView.reason === 'needsDownload' ? 'localNeedsDownload' : 'localNeedsPlugin')}
-              feedback={localView.missingSelection ? { tone: 'alert', text: t('missingModel') } : undefined}
-              control={canOpenLocal && localBridge ? <Button size="sm" variant="outline" disabled={locked}
-                onClick={() => localBridge.open(Boolean(saved.localPluginActive))}>
-                {t('openLocalPlugin')}{IconRightUpOutlineRegular && <IconRightUpOutlineRegular size={14} />}
-              </Button> : undefined} />
-          : <KnobRow title={t('local')} wrap="wide"
-              feedback={localView.missingSelection ? { tone: 'alert', text: t('missingModel') } : undefined}
-              control={<Select label={t('local')} value={draft.model} items={localView.models} placeholder={t('choose')}
-                disabled={locked} onChange={model => edit({ model,
-                  timeoutMs: original.target !== 'local' && draft.timeoutMs === defaults.timeoutMs ? 15000 : draft.timeoutMs })} />} />)}
+        {local && <LocalModelRow t={t} view={view} store={store} />}
         {usingDSH && <KnobRow title={t('service')} wrap="wide"
           control={<Select label={t('service')} value={draft.provider} placeholder={t('choose')} items={saved.providers}
             disabled={locked} onChange={provider => edit({ provider, model: '' })} />} />}

@@ -67,10 +67,13 @@ It respects phrases in your workspace glossary and uses the public list when Dra
   It requires macOS 26 or newer, Swift and an available system language model.
   Speech recognition has separate network settings.
 - **Local** is always listed under **Runs on** and uses models managed by the optional **Local Instruct Models** plugin.
-  When the plugin is not installed, disabled, or has no downloaded model yet, choose **Local** and follow the button
-  to open **Local Instruct Models** to download one, then return here to pick the model.
+  Choose **Local** and follow the prompts to install and enable the plugin if needed.
+  Click **Manage models** in the model row to download or warm up a model.
+  **Back to model selection** refreshes the list and keeps your draft.
+  Choose a model to save your changes or click **Cancel** to discard them.
+  To switch models, use the same controls.
+  Your current choice stays in effect until you select another model.
   Check dates and negations. Switching to Local raises a 3-second default wait to 15 seconds.
-  You can also warm up the model in its plugin.
   Neither downloading nor warming up selects a model or registers it with DSH.
 - **DSH** asks you to choose a registered provider and model and confirm when to send text.
   Refinement saves its own choice without changing the conversation model.

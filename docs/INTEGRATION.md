@@ -131,6 +131,13 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 仅更新 `saved` 可用性而不覆盖未保存草稿。
 重载失败不覆盖当前界面状态。
 
+型号行挂载可选客户端服务 `localInstructModels.Dialog`，用 `open` 控制显示。
+管理弹窗和原设置面板同时挂载，关闭回调不传型号，只触发新的 `GET /settings`，取代弹窗打开期间尚未完成的读取。
+关闭时仍有下载等操作，子插件在结束时用 `onSettled` 通知型号行再次刷新。
+刷新失败可原位重试，版本冲突时保留草稿并要求重载。
+只有用户在菜单中选定就绪型号才提交本地模型选择。
+服务不可用时沿用万物或插件页的安装与启用入口。
+
 `preferences` 有 `mode`（`raw`、`manual`、`auto`）、`target`（`apple`、`provider`、`local`）、`provider`、`model`、
 `timeoutMs`、`terms`、`useExamples`、`smartOmitPeriod`（默认 `false`）、`sentenceSeparator`（`inline` / `newline`，
 默认 `inline`）、`chunkModel`（默认 `false`）与可选的 `pipeline`（`@miorin/text-morphisms` `PipelineSpec` v1，

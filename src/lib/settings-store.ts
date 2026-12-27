@@ -16,6 +16,7 @@ interface ReadyView {
   /** The draft on its way to the Host. */
   readonly saving?: Preferences
   readonly notice?: 'conflict' | 'saveFailed'
+  readonly modelRefresh?: 'loading' | 'failed'
 }
 
 export type SettingsView = { readonly kind: 'loading' | 'unavailable' } | ReadyView
@@ -86,9 +87,15 @@ export function createSettingsStore() {
     if (view.kind !== 'ready' || view.saving || view.notice) return
     if (reading && !supersede) return
     read(saved => {
-      if (!saved || view.kind !== 'ready' || view.saving || view.notice) return
-      if (view.draft === view.saved.preferences) set(ready(saved))
-      else if (saved.revision === view.saved.revision) set({ ...view, saved })
+      if (view.kind !== 'ready' || view.saving || view.notice) return
+      if (!saved) {
+        if (view.modelRefresh === 'loading') set({ ...view, modelRefresh: 'failed' })
+        return
+      }
+      if (view.modelRefresh && saved.revision !== view.saved.revision) {
+        set({ ...view, notice: 'conflict', modelRefresh: undefined })
+      } else if (view.draft === view.saved.preferences) set(ready(saved))
+      else if (saved.revision === view.saved.revision) set({ ...view, saved, modelRefresh: undefined })
     })
   }
 
@@ -100,6 +107,7 @@ export function createSettingsStore() {
     if (!valid(draft)) return
     const consent = needsConsent(saved.preferences, draft)
     if (consent && consented !== draft) return
+    cancelRead()
     set({ ...view, saving: draft })
     request(new AbortController().signal, { preferences: draft, revision: saved.revision,
       ...(consent && { consent: 'transcript', termsConsent: draft.terms, examplesConsent: draft.useExamples }) }).then(next => {
@@ -139,13 +147,18 @@ export function createSettingsStore() {
     },
     reload,
     refresh,
+    refreshModels() {
+      if (view.kind !== 'ready' || view.saving || view.notice === 'conflict') return
+      set({ ...view, notice: undefined, modelRefresh: 'loading' })
+      refresh(true)
+    },
     edit(patch: Partial<Preferences>) {
       if (view.kind !== 'ready' || view.notice === 'conflict') return
-      cancelRead()
-      const { saved, draft, saving } = view
+      const { saved, draft, saving, modelRefresh } = view
+      if (modelRefresh !== 'loading') cancelRead()
       const next = { ...draft, ...patch }
       const keepsReferences = usesModel(next) && sameModelTarget(draft, next)
-      set({ kind: 'ready', saved, saving, draft: keepsReferences ? next : { ...next, terms: false, useExamples: false } })
+      set({ kind: 'ready', saved, saving, modelRefresh, draft: keepsReferences ? next : { ...next, terms: false, useExamples: false } })
       flush()
     },
     /** Agree to what the current draft sends out. A later edit needs its own agreement. */
