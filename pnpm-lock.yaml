@@ -56,6 +56,9 @@ importers:
       '@miorin/cs-ai-acronyms':
         specifier: 0.1.0
         version: 0.1.0
+      '@miorin/dsh-client-micro-ui':
+        specifier: link:../../packages/dsh-client-micro-ui
+        version: link:../../packages/dsh-client-micro-ui
       '@miorin/dsh-http-bridge':
         specifier: 0.1.0
         version: 0.1.0
