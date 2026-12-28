@@ -91,13 +91,17 @@
     "@miorin/cs-ai-acronyms": "0.1.0",
     "@miorin/dsh-http-bridge": "0.1.0",
     "@miorin/dsh-plugin-knobs-ui": "link:../../packages/dsh-plugin-knobs-ui",
-    "@miorin/dsh-plugin-test-kit": "0.1.1",
+    "@miorin/dsh-plugin-test-kit": "link:../../packages/dsh-plugin-test-kit",
     "@miorin/dsh-voice-dictation": "0.2.2",
     "@miorin/text-morphisms": "0.1.0",
+    "@types/jsdom": "21.1.7",
     "@types/node": "22.20.5",
     "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",
+    "jsdom": "26.1.0",
     "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "5.7.3"
   },
   "publishConfig": {

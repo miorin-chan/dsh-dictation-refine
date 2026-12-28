@@ -206,7 +206,10 @@ test('one real glossary and refinement host share only scoped matches, selected 
   // surrounding draft would have selected the dynamic example by itself.
   Object.defineProperty(globalThis, 'document', { configurable: true, value: { baseURI: 'https://local/' } })
   t.after(() => Reflect.deleteProperty(globalThis, 'document'))
-  t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => routes.get(new URL(url).pathname).fetch(new Request(url, init)))
+  t.mock.method(globalThis, 'fetch', (url: string | URL, init?: RequestInit) => {
+    const resolved = new URL(String(url), 'https://local/')
+    return routes.get(resolved.pathname).fetch(new Request(resolved, init))
+  })
   const draft = { draft: mixed + '先别提交', draftRev: 1, phase: 'plain' as const, occurrences: [] }
   const controller = createPassage('session-a', {
     captureInsertion() { throw new Error('not recording') },
