@@ -60,11 +60,11 @@ importers:
         specifier: 0.1.0
         version: 0.1.0
       '@miorin/dsh-plugin-knobs-ui':
-        specifier: link:../../packages/dsh-plugin-knobs-ui
-        version: link:../../packages/dsh-plugin-knobs-ui
+        specifier: 0.1.5
+        version: 0.1.5(react@19.3.1)
       '@miorin/dsh-plugin-test-kit':
-        specifier: link:../../packages/dsh-plugin-test-kit
-        version: link:../../packages/dsh-plugin-test-kit
+        specifier: 0.1.2
+        version: 0.1.2(jsdom@26.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@miorin/dsh-voice-dictation':
         specifier: 0.2.2
         version: 0.2.2
@@ -888,6 +888,27 @@ packages:
   '@miorin/dsh-http-bridge@0.1.0':
     resolution: {integrity: sha512-02V5r4sP9oNd2WmQR5/uyxKd7ELdz9Uxl+L5OWKJ/TNdgC2UanCP/M84tb4YtSypHdslyPAENYVCMyljLRbv0g==}
     engines: {node: ^22.18.0 || >=24.11.0}
+
+  '@miorin/dsh-plugin-knobs-ui@0.1.5':
+    resolution: {integrity: sha512-/h3vWgZW3jdyhzcYzHjdqTVIvyd3QjiqQWOWGBSkN9ULxh9r7V1FhqweyOxdJQQ+0fMR8WMPT8dHagSZjgKCCQ==}
+    engines: {node: ^22.18.0 || >=24.11.0}
+    peerDependencies:
+      react: ^18.3.0 || ^19.0.0
+
+  '@miorin/dsh-plugin-test-kit@0.1.2':
+    resolution: {integrity: sha512-g9KBVjw54ppF9/PXczx5VCHbjtqmPsdOHKbuaClNubcSYQAZtoBrxRnfE8j/XLAdg/dH5QFCXvFHc/NWdCEzkA==}
+    engines: {node: ^22.18.0 || >=24.11.0}
+    peerDependencies:
+      jsdom: ^25.0.0 || ^26.0.0
+      react: ^18.3.0 || ^19.0.0
+      react-dom: ^18.3.0 || ^19.0.0
+    peerDependenciesMeta:
+      jsdom:
+        optional: true
+      react:
+        optional: true
+      react-dom:
+        optional: true
 
   '@miorin/dsh-voice-dictation@0.2.2':
     resolution: {integrity: sha512-fPPGyttPJ17p943SAx/Kk9Nv1oeYGGFBcE6jDfqa8cYpaiSVzp43D9Tgi/onLeacmP3QqTqRXDMz4TgweVXxmg==}
@@ -1987,6 +2008,16 @@ snapshots:
   '@miorin/cs-ai-acronyms@0.1.0': {}
 
   '@miorin/dsh-http-bridge@0.1.0': {}
+
+  '@miorin/dsh-plugin-knobs-ui@0.1.5(react@19.3.1)':
+    dependencies:
+      react: 19.3.1
+
+  '@miorin/dsh-plugin-test-kit@0.1.2(jsdom@26.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    optionalDependencies:
+      jsdom: 26.1.0
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
 
   '@miorin/dsh-voice-dictation@0.2.2': {}
 
