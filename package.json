@@ -52,6 +52,13 @@
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
+    "build": {
+      "bundledLib": [
+        "pipeline.ts",
+        "references.ts"
+      ],
+      "externalRelativeLib": true
+    },
     "client": {
       "platform": "web",
       "immediately": true,
