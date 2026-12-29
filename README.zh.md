@@ -47,7 +47,17 @@ ACP 会话和边记部提供同样的按钮和对照。
 成语、概数与钟点时刻，规则见 `@miorin/text-morphisms/DESIGN.md`），再由模型润色。
 可调序、停用、移除和重新添加步骤。
 如需让小模型按短句和改口句分块处理长段，可在「模型润色」中开启「按短句分段处理」，各块共享同一次等待上限。
-只保留本地步骤时无需模型。工作区词表中的完整短语会保留原样，未安装「草稿术语校对」时缩写合并使用公共缩写库。
+只保留缩写和数字规则时无需模型。工作区词表中的完整短语会保留原样，未安装「草稿术语校对」时缩写合并使用公共缩写库。
+
+**试用 Light Whisper ITN r2** 时，在手动或自动模式下打开 **管理模型**，从 `llama.cpp` 列表下载。
+要保留当前主模型，在「改写步骤」点 **添加步骤**，选中已就绪的型号，按需移到「模型润色」之前或之后。
+要用它做主模型，在「处理方」选「本地模型」，再选型号。
+Light Whisper 使用作者原始提示，只接收本步正文。
+若希望由它单独处理数字，可关闭独立的「中文数字转写」步骤。
+
+每个本地型号只能启用一次。额外模型按顺序接收上一步的结果，不附加个人术语或例句。
+切换型号需要加载权重，所有模型和分块共享最长等待时间。
+失败或超时会保留整段原文。后一步可能改错前一步的结果，建议先手动对照，核对数值、单位和原意。
 
 - **Apple 端侧**在运行 DSH 后台的 Mac 上处理，需要 macOS 26 或更新版本、Swift 和可用的系统语言模型。
   语音识别的联网设置独立生效。
@@ -63,7 +73,7 @@ ACP 会话和边记部提供同样的按钮和对照。
   在 Apple Silicon 上，「管理模型」还提供可选 **MLX** 引擎（按需通过受管 `uv` + `mlx-lm` 准备），
   用于兼容 Safetensors / MLX 格式权重。
   空闲卸载默认 3 分钟（可在弹窗设为 1 分钟 / 3 分钟 / 15 分钟 / 常驻），
-  自动模式选用本地模型时会在开始录音阶段于后台单飞唤醒已就绪模型。
+  自动模式开始录音时会在后台预热按顺序遇到的第一个本地模型。
   点 **返回选择型号** 后，草稿会保留，列表会刷新。
   选定型号后生效。点 **取消** 可放弃未保存的改动。
   更换型号时也可从这里进入管理，改选前仍使用原设置。
@@ -74,13 +84,14 @@ ACP 会话和边记部提供同样的按钮和对照。
   | --- | --- | ---: | --- | --- |
   | [Diction Labs Raccoon 0.6B v1.2](https://huggingface.co/DictionLabs/Raccoon-0.6B) | `llama.cpp` | 444.4 MB | 日常听写，清理停顿词，保留明确改口后的说法 | [CC BY-NC 4.0，仅限非商用](https://huggingface.co/DictionLabs/Raccoon-0.6B#license) |
   | [Dictation Polish 0.6B v8b](https://huggingface.co/liangyue36/qwen3-0.6b-dictation-polish-GGUF) | `llama.cpp` | 639.4 MB | 尽量保留强调，有时会留下无意的重复 | Apache-2.0 |
+  | [Light Whisper ITN r2](https://huggingface.co/yipengsun/light-whisper-itn) | `llama.cpp` | 639.4 MB | 整理中文口述中的数字、时间和金额 | Apache-2.0 |
   | [AgenticASR Refiner 1B](https://huggingface.co/MigoXV/AgenticASR-Refiner-GGUF) | `llama.cpp` | 688.1 MB | 更积极地清理重复，有时会删掉强调或遗漏细节 | Apache-2.0 |
   | [AgenticASR Refiner 1B (MLX)](https://huggingface.co/Andrew0425/AgenticASR-Refiner) | `MLX`（Apple Silicon） | 685.7 MB | 官方 `mlx-int4` Safetensors 权重，用于 MLX 引擎验收 | Apache-2.0 |
 
 此前选过旧版「本地指令模型」下架的 Qwen2.5 或旧目录中的权重时，需要重新下载并选用上述型号；原文件不会自动删除或重定向。
 - **DSH 模型**使用 DSH 已登记的列表，由你选择服务商和模型并确认发送范围。
   选择只保存在口述润色里，不切换会话模型。每次润色或重试都可能联网、计费。
-  服务商收到当前听写段或选区在模型步骤开始时的文字，可能已经合并缩写。
+  服务商收到当前听写段或选区在主模型步骤开始时的文字，可能已经过缩写合并或本地模型改写。
   加载模型列表也可能联网。
 - **参考个人术语**默认关闭。
   开启后，模型可参考在「草稿术语校对」中启用的项目词库（`.dsh/glossary-extract/plan.json`）里命中的规则；

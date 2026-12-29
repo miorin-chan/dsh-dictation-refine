@@ -6,20 +6,23 @@ import { defineZodLikeSchema } from '@miorin/dsh-plugin-knobs-ui/host'
 import { parseIdleTimeoutMs } from '@miorin/local-model-cache'
 import { isAbsolute, join } from 'node:path'
 import { createAppleBridge, isMacHost } from '../lib/apple.js'
+import { LIGHT_WHISPER_PROMPT } from '../lib/local-edit.js'
 import { DEFAULT_LOCAL_IDLE_MS, openLocal, type LocalConfig, type LocalRuntimePreferences } from '../lib/local-models.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
-import { defaults, needsConsent, readChoice, readPlan, type Choice, type Settings } from '../lib/preferences.js'
+import { acceptsReferences, defaults, needsConsent, readChoice, readPlan, type Choice, type Settings } from '../lib/preferences.js'
 import { buildInstructions, frameTranscript, isFidelityPreserved, polish, polishExample, unwrapTranscript } from '../lib/polish.js'
 import { echoedReferences, lookupGlossary, noReferences, referenceAllowedTargets, referenceEntryKeys, referencePrefixes } from '../lib/references.js'
 import { advisory, summarize, type Advisory } from '../lib/advisory.js'
 import {
+  LIGHT_WHISPER_ID,
   SPACED_ACRONYMS_ID,
+  activeLocalModels,
   alignPolishedPunctuation,
   attachAdvisoriesToPatches,
   createDictationRegistry,
   diffToPatches,
   executionPlan,
-  usesModel,
+  usesPrimaryModel,
   runPipeline,
   wrapModelMorphism,
 } from '../lib/pipeline.js'
@@ -73,14 +76,14 @@ export async function apply(ctx: Context, config: Config = {}) {
     const value = choices.get('automatic')
     if (value === undefined) return { revision: 0, preferences: defaults }
     const saved = readChoice(value)
-    if (!macHost && usesModel(saved.preferences) && saved.preferences.target === 'apple') {
+    if (!macHost && usesPrimaryModel(saved.preferences) && saved.preferences.target === 'apple') {
       saved.preferences = { ...saved.preferences, mode: 'raw', target: 'provider', terms: false, useExamples: false }
     }
     return saved
   }
 
   const initial = plan().preferences
-  if (macHost && usesModel(initial) && initial.target === 'apple') apple.warm()
+  if (macHost && usesPrimaryModel(initial) && initial.target === 'apple') apple.warm()
 
   async function settings(request: Request): Promise<Settings> {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)])
@@ -96,10 +99,10 @@ export async function apply(ctx: Context, config: Config = {}) {
     if (update) {
       const next = update.preferences
       const { preferences: prev, revision } = plan()
-      const nextLlm = usesModel(next)
-      const prevLlm = usesModel(prev)
+      const nextLlm = usesPrimaryModel(next)
+      const prevLlm = usesPrimaryModel(prev)
       if (changing || revision !== update.revision) throw new Conflict()
-      if (nextLlm && next.target === 'local' && !localModels.some(item => item.id === next.model)) throw new Invalid()
+      if (activeLocalModels(next).some(id => !localModels.some(item => item.id === id))) throw new Invalid()
       if (nextLlm && next.target === 'apple' && !status.available && (!prevLlm || prev.target !== 'apple'
         || next.mode === 'auto' && prev.mode !== 'auto')) throw new Invalid()
       if (needsConsent(prev, next)) {
@@ -139,7 +142,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     const signal = AbortSignal.any([lifetime.signal, request.signal])
     const spec = executionPlan(prefs)
     const merge = spec.nodes.some(node => node.enabled && node.morphismId === SPACED_ACRONYMS_ID)
-    const scopedModel = usesModel(prefs)
+    const scopedModel = acceptsReferences(prefs)
     const withReferences = scopedModel && prefs.terms
     const withExamples = scopedModel && prefs.useExamples
     const { acronyms, references, examples } = await lookupGlossary(ctx, {
@@ -156,7 +159,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     const allHints: Advisory[] = []
     let deadlineMs: number | undefined
 
-    const modelRun = wrapModelMorphism(async (stepText, allowOmitPeriod, stepSignal) => {
+    const modelRun = (extraLocalId?: string) => wrapModelMorphism(async (stepText, allowOmitPeriod, stepSignal) => {
       if (stepSignal?.aborted) {
         llmStatus = 'cancelled'
         throw new Error('cancelled')
@@ -169,14 +172,17 @@ export async function apply(ctx: Context, config: Config = {}) {
       }
       const callSignal = stepSignal instanceof AbortSignal ? AbortSignal.any([signal, stepSignal]) : signal
       const stepResult = await polish(stepText, { timeoutMs: remainingMs }, async (text, stop) => {
-        const { prefixes } = referencePrefixes(text, withReferences ? references : undefined, withExamples ? examples : undefined)
+        const localId = extraLocalId ?? (prefs.target === 'local' ? prefs.model : undefined)
+        const prefixes = extraLocalId ? [] : referencePrefixes(text, withReferences ? references : undefined,
+          withExamples ? examples : undefined).prefixes
         stop.throwIfAborted()
-        const prompt = buildInstructions(text, isSelection)
-        const output = prefs.target === 'apple'
-          ? await apple.polish(text, prompt, stop, prefixes)
-          : prefs.target === 'local'
-            ? await local.edit(prefs.model, text, prompt, prefixes, stop,
-                { framedText: frameTranscript(text).prompt, example: polishExample(text) })
+        const itn = localId === LIGHT_WHISPER_ID
+        const prompt = itn ? LIGHT_WHISPER_PROMPT : buildInstructions(text, isSelection)
+        const output = localId !== undefined
+          ? await local.edit(localId, text, prompt, prefixes, stop,
+              itn ? undefined : { framedText: frameTranscript(text).prompt, example: polishExample(text) })
+          : prefs.target === 'apple'
+            ? await apple.polish(text, prompt, stop, prefixes)
             : await polishProvider(ctx, prefs.provider, prefs.model, text, prompt, stop, prefixes)
         stop.throwIfAborted()
         if (!output || typeof output.text !== 'string' || !Number.isInteger(output.prefixCount)
@@ -277,9 +283,8 @@ export async function apply(ctx: Context, config: Config = {}) {
       const input = body.value
       if (input.action === 'wake') {
         const current = plan().preferences
-        if (current.mode === 'auto' && usesModel(current) && current.target === 'local' && current.model) {
-          void local.wake(current.model).catch(() => {})
-        }
+        const [first] = activeLocalModels(current)
+        if (current.mode === 'auto' && first) void local.wake(first).catch(() => {})
         return jsonResponse({ ok: true })
       }
       if (input.action === 'engine') {

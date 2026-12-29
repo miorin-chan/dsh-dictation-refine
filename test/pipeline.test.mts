@@ -6,9 +6,11 @@ import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import { createPassageRefinement } from '@miorin/dsh-voice-dictation/refinement'
 import * as plugin from '../index.js'
 import { LocalInstructModels } from '../lib/local-models.js'
+import { LIGHT_WHISPER_PROMPT } from '../lib/local-edit.js'
 import { frameTranscript } from '../lib/polish.js'
-import { defaults, needsConsent, valid, type Preferences } from '../lib/preferences.js'
-import { CHINESE_NUMERALS_ID, DEFAULT_PIPELINE, LLM_POLISH_ID, SPACED_ACRONYMS_ID, modelIndex } from '../lib/pipeline.js'
+import { defaults, disclosures, displayNames, needsConsent, valid, type Preferences } from '../lib/preferences.js'
+import { CHINESE_NUMERALS_ID, DEFAULT_PIPELINE, LIGHT_WHISPER_ID, LLM_POLISH_ID, SPACED_ACRONYMS_ID,
+  createDictationRegistry, primaryModelIndex } from '../lib/pipeline.js'
 
 function extractTranscript(message: string): string {
   const match = /<transcript>\n([\s\S]*?)\n<\/transcript>/.exec(message)
@@ -31,6 +33,30 @@ const emptyActivePipeline = {
   ],
 }
 
+const itn = { id: 'itn', morphismId: `local-${LIGHT_WHISPER_ID}`, enabled: true, config: {} }
+
+test('local steps never grant provider consent or access to personal references', () => {
+  const local: Preferences = { ...defaults, mode: 'manual', target: 'provider', provider: 'mock', model: 'm1',
+    pipeline: { version: 1, nodes: [itn] } }
+  assert.ok(valid(local))
+  assert.ok(!needsConsent(defaults, local))
+  assert.ok(!valid({ ...local, terms: true }))
+  const mixed: Preferences = { ...local, pipeline: { version: 1, nodes: [itn, DEFAULT_PIPELINE.nodes[2]] } }
+  assert.ok(needsConsent(local, mixed))
+  assert.deepEqual(disclosures(mixed).details, ['beforeModel'])
+  const view = displayNames(mixed, createDictationRegistry(), 'Apple')
+  assert.equal(view.model, 'Light Whisper ITN r2 → mock / m1')
+  assert.equal(view.stepTitle(itn.morphismId), 'Light Whisper ITN r2')
+  assert.equal(view.stepTitle(LLM_POLISH_ID), 'mock / m1')
+  const standalone = { ...defaults, mode: 'manual', target: 'local', model: LIGHT_WHISPER_ID }
+  assert.ok(valid(standalone))
+  assert.ok(!valid({ ...standalone, useExamples: true }))
+  assert.ok(!valid({ ...standalone, pipeline: mixed.pipeline }))
+  for (const other of [{ ...itn, id: 'again', enabled: false }, { ...itn, id: 'unknown', morphismId: 'local-unknown' }]) {
+    assert.ok(!valid({ ...local, pipeline: { version: 1, nodes: [itn, other] } }))
+  }
+})
+
 test('preferences validation and consent rules support pure-local deterministic pipelines without model consent', () => {
   const localOnly: Preferences = { ...defaults, mode: 'auto', pipeline: localOnlyPipeline }
   assert.equal(valid(localOnly), true)
@@ -51,9 +77,9 @@ test('preferences validation and consent rules support pure-local deterministic 
   assert.equal(needsConsent(localOnly, withLlm), true)
   // Reordering or editing spaced-acronyms while keeping the same consented provider does NOT re-prompt consent.
   assert.equal(needsConsent(withLlm, { ...withLlm, pipeline: { version: 1, nodes: [...DEFAULT_PIPELINE.nodes].reverse() } }), false)
-  assert.equal(modelIndex(withLlm), 2)
-  assert.equal(modelIndex(localOnly), -1)
-  assert.equal(modelIndex({ pipeline: { version: 1, nodes: [{ ...DEFAULT_PIPELINE.nodes[0], enabled: false }, { ...DEFAULT_PIPELINE.nodes[1], enabled: false }, DEFAULT_PIPELINE.nodes[2]] } }), 0)
+  assert.equal(primaryModelIndex(withLlm), 2)
+  assert.equal(primaryModelIndex(localOnly), -1)
+  assert.equal(primaryModelIndex({ pipeline: { version: 1, nodes: [{ ...DEFAULT_PIPELINE.nodes[0], enabled: false }, { ...DEFAULT_PIPELINE.nodes[1], enabled: false }, DEFAULT_PIPELINE.nodes[2]] } }), 0)
   for (const change of [{ provider: 'p2' }, { model: 'm2' }, { terms: true }, { useExamples: true }]) {
     assert.equal(needsConsent(withLlm, { ...withLlm, ...change }), true)
   }
@@ -304,6 +330,65 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   assert.equal(reads.length, calls.length)
   assert.deepEqual(searches, Array(calls.length).fill(request.text))
   assert.equal(llmInputs.length, providerCalls)
+
+  // The same ITN can be selected on its own or run before a distinct local model.
+  const chain = { ...preferences, target: 'local', provider: '', model: 'private',
+    pipeline: { version: 1, nodes: [itn, model] }, useExamples: true }
+  await api('settings', { revision, preferences: chain }, 400)
+  readyStub.mock.mockImplementation(async () => [{ id: 'private', name: 'Private' }, { id: LIGHT_WHISPER_ID, name: 'Light Whisper ITN r2' }])
+  const text = '那个，明天七点四十五分开会。'
+  const formatted = '那个，明天7:45开会。'
+  const inputs: string[] = []
+  let fail = false
+  let expire: (() => void) | undefined
+  editStub.mock.mockImplementation(async (id, input, prompt, prefixes, _signal, envelope) => {
+    inputs.push(input)
+    if (id === LIGHT_WHISPER_ID) {
+      assert.equal(prompt, LIGHT_WHISPER_PROMPT)
+      assert.deepEqual(prefixes, [])
+      assert.equal(envelope, undefined)
+      expire?.()
+      return { text: formatted, prefixCount: 0 }
+    }
+    assert.equal(id, 'private')
+    assert.ok(prefixes.length)
+    if (fail) throw new Error('unavailable')
+    return { text: input.replace('那个，', ''), prefixCount: 1 }
+  })
+  await api('settings', { revision, preferences: { ...chain, pipeline: modelOnly, model: LIGHT_WHISPER_ID, useExamples: false } })
+  const single = await api('polish', { ...request, revision: ++revision, text, selection: true })
+  assert.equal(single.text, formatted)
+  assert.equal(single.exampleCount, 0)
+  await api('settings', { revision, preferences: chain })
+  const joined = await api('polish', { ...request, revision: ++revision, text })
+  assert.equal(joined.text, '明天7:45开会。')
+  assert.equal(joined.exampleCount, 1)
+  assert.deepEqual(inputs, [text, text, formatted])
+  assert.deepEqual(joined.trace.steps.map(step => step.morphismId), [itn.morphismId, LLM_POLISH_ID])
+  assert.ok(joined.trace.steps[0].patches.some(patch => patch.meta?.advisories?.length))
+  fail = true
+  assert.deepEqual(await api('polish', { ...request, revision, text }), { status: 'failed', text, items: [], ...zero })
+  let elapsed = 0
+  const expired = t.mock.method(Date, 'now', () => elapsed)
+  expire = () => { elapsed += preferences.timeoutMs }
+  inputs.length = 0
+  assert.deepEqual(await api('polish', { ...request, revision, text }), { status: 'timeout', text, items: [], ...zero })
+  assert.deepEqual(inputs, [text])
+  expired.mock.restore()
+  expire = undefined
+  assert.equal(llmInputs.length, providerCalls)
+
+  // A stored provider choice alone cannot dispatch. After consent it gets the preceding local output once.
+  const offline = { ...preferences, pipeline: { version: 1, nodes: [itn, { ...model, enabled: false }] } }
+  await api('settings', { revision, preferences: offline })
+  assert.equal((await api('polish', { ...request, revision: ++revision, text })).text, formatted)
+  assert.equal(llmInputs.length, providerCalls)
+  const mixed = { ...preferences, pipeline: chain.pipeline }
+  await api('settings', { revision, preferences: mixed }, 400)
+  await api('settings', { revision, preferences: mixed, consent: 'transcript' })
+  respond = async input => input.replace('那个，', '')
+  assert.equal((await api('polish', { ...request, revision: ++revision, text })).text, '明天7:45开会。')
+  assert.deepEqual(llmInputs.slice(providerCalls).map(extractTranscript), [formatted])
   listStub.mock.restore()
   readyStub.mock.restore()
   editStub.mock.restore()

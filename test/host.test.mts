@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import os from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
@@ -307,6 +309,8 @@ test('macOS hosts expose fine-grained appleReason on /settings when Apple is una
 
 test('trigger and glossary consent are enforced before dispatch, independently of speech', async t => {
   t.mock.method(os, 'platform', () => 'linux')
+  const dataRoot = await mkdtemp(join(os.tmpdir(), 'dictation-consent-'))
+  t.after(() => rm(dataRoot, { recursive: true, force: true }))
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   const routes = new Map<string, ConnectionFetchRoute>()
@@ -342,7 +346,7 @@ test('trigger and glossary consent are enforced before dispatch, independently o
       yield { type: 'finish', reason: { kind: 'stop' } }
     } }),
   })
-  const mounted = await ctx.plugin(plugin)
+  const mounted = await ctx.plugin(plugin, { dataRoot })
   async function api(path: string, body?: unknown, status = 200) {
     const route = routes.get(`/api/dictation-refine/${path}`)!
     const response = await route.fetch(new Request(`http://localhost${route.path}`, body && {
@@ -530,4 +534,13 @@ test('wake endpoint triggers local prewarm only for auto local mode', async t =>
   saved = { format: 2, revision: 3, preferences: { ...defaults, mode: 'auto', target: 'local', provider: '', model: 'raccoon-0.6b-v1.2' } }
   assert.equal((await wake()).status, 200)
   assert.deepEqual(woken, ['raccoon-0.6b-v1.2'])
+
+  const nodes = [
+    { id: 'itn', morphismId: 'local-light-whisper-itn-r2', enabled: true, config: {} },
+    { id: 'llm', morphismId: 'llm-polish', enabled: true, config: {} },
+  ]
+  saved = { format: 2, revision: 4, preferences: { ...defaults, mode: 'auto', target: 'local',
+    model: 'raccoon-0.6b-v1.2', pipeline: { version: 1, nodes } } }
+  assert.equal((await wake()).status, 200)
+  assert.deepEqual(woken, ['raccoon-0.6b-v1.2', 'light-whisper-itn-r2'])
 })

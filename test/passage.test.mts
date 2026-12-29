@@ -86,7 +86,7 @@ test('original mode runs stage 1 post-processing locally and never asks a model'
 test('native review uses the registry title and can undo an acronym without reverting another edit', async t => {
   const f = recorder(t, 'manual')
   const input = f.native.value.text = '检查 A P I 和 I o T，先别提交，先别提交。'
-  const registry = createDictationRegistry(text => ({ patches: diffToPatches(text, text.replace('先别提交。', '先提交。')) }))
+  const registry = createDictationRegistry(() => text => ({ patches: diffToPatches(text, text.replace('先别提交。', '先提交。')) }))
   const trace = await runPipeline(input, DEFAULT_PIPELINE, registry, { resolveRef: () => resolveDefaultAcronyms() })
   f.calls.respond = async () => Response.json({ status: 'polished', text: trace.output, trace })
   await f.dictate()

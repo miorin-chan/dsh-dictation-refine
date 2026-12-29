@@ -7,14 +7,16 @@ import { MorphismsPrimitivesProvider, PipelineEditor, type MorphismsPrimitives }
 import { parseNumberInput } from '@miorin/text-morphisms/core'
 import { createLocalModelsDialog } from './local-models.js'
 import {
+  activeLocalModels,
   createDictationRegistry,
   hasActiveRewrite,
-  usesModel,
+  primaryModelIndex,
+  usesPrimaryModel,
   resolvePipeline,
 } from '../lib/pipeline.js'
 import { pipelineMessages } from './pipeline-messages.js'
 import {
-  defaults, disclosures, needsConsent, resolveLocalTargetView, valid,
+  acceptsReferences, defaults, disclosures, duplicateLocal, needsConsent, resolveLocalTargetView, valid,
   type Choice, type Preferences, type Settings,
 } from '../lib/preferences.js'
 import { createSettingsStore, isChoices, type SettingsStore, type SettingsView } from '../lib/settings-store.js'
@@ -149,8 +151,8 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
       </Button>} />
   }
 
-  function LocalModelRow({ t, store, view }: {
-    t: Props['t']; store: SettingsStore; view: Extract<SettingsView, { kind: 'ready' }>
+  function LocalModelRow({ t, store, view, primary }: {
+    t: Props['t']; store: SettingsStore; view: Extract<SettingsView, { kind: 'ready' }>; primary?: boolean
   }) {
     const [managing, setManaging] = useState(false)
     const select = useRef<HTMLButtonElement>(null)
@@ -158,7 +160,7 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
     const retry = useRef<HTMLButtonElement>(null)
     const returning = useRef(false)
     const { saved, draft, modelRefresh } = view
-    const local = resolveLocalTargetView(saved, draft.model)
+    const local = resolveLocalTargetView(saved, primary ? draft.model : '')
     const locked = view.notice === 'conflict'
     const refresh = () => {
       returning.current = true
@@ -176,18 +178,19 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
     }, [managing, modelRefresh])
 
     const failure = locked ? 'conflict' : modelRefresh === 'failed' ? 'modelsFailed' : undefined
-    const pending = !draft.model && !locked
+    const pending = primary && !draft.model && !locked
+    const label = t(primary ? 'localModel' : 'local')
     return <>
-      <KnobRow title={t('localModel')} wrap="wide" role="group" aria-label={t('localModel')}
+      <KnobRow title={label} wrap="wide" role="group" aria-label={label}
         description={modelRefresh === 'loading' ? t('modelsLoading')
-          : failure || local.kind !== 'needsDownload' ? undefined : t('localNeedsDownload')}
+          : !primary ? t('extraLocalHint') : failure || local.kind !== 'needsDownload' ? undefined : t('localNeedsDownload')}
         feedback={failure ? { tone: 'alert', text: <span className="dr-status">{t(failure)}
           <Button ref={retry} size="sm" variant="outline" onClick={locked ? store.reload : refresh}>{t('retry')}</Button></span> }
           : local.kind === 'unsupported' ? { tone: 'alert', text: t('localUnsupported') }
           : local.missingSelection ? { tone: 'alert', text: t('missingModel') }
           : pending ? { text: t('localPending') } : undefined}
         control={<>
-          {local.kind === 'select' && <Select buttonRef={select} label={t('localModel')} value={draft.model} items={local.models}
+          {primary && local.kind === 'select' && <Select buttonRef={select} label={label} value={draft.model} items={local.models}
             placeholder={t('choose')} disabled={locked || !!modelRefresh} onChange={model => store.edit({ model,
               timeoutMs: saved.preferences.target !== 'local' && draft.timeoutMs === defaults.timeoutMs ? 15000 : draft.timeoutMs })} />}
           {local.kind !== 'unsupported' && <Button ref={trigger} size="sm" variant="outline" disabled={locked || !!view.saving}
@@ -262,7 +265,7 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
     useEffect(() => externalStore ? undefined : defaultStore.open(), [externalStore, defaultStore])
 
     const shown = view.kind === 'ready' ? view.draft : undefined
-    const usesLlm = Boolean(shown && usesModel(shown))
+    const usesLlm = Boolean(shown && usesPrimaryModel(shown))
     const usingDSH = usesLlm && shown?.target === 'provider'
     const provider = view.kind === 'ready' && usingDSH && view.saved.providers.some(p => p.id === view.draft.provider)
       ? view.draft.provider : ''
@@ -280,7 +283,12 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
     const locked = notice === 'conflict'
     const hasPass = hasActiveRewrite(draft)
     const local = usesLlm && draft.target === 'local'
-    const localMissing = draft.target === 'local' && resolveLocalTargetView(saved, draft.model).missingSelection
+    const spec = resolvePipeline(draft)
+    const ready = new Set(saved.localModels.map(item => item.id))
+    const hasModel = usesLlm || activeLocalModels(draft).length > 0
+    const repeated = duplicateLocal(draft)
+    const restoringPrimary = draft.mode === 'raw' && primaryModelIndex(draft) >= 0
+    const localMissing = restoringPrimary && draft.target === 'local' && resolveLocalTargetView(saved, draft.model).missingSelection
     const validModel = Boolean(catalog?.models.some(item => item.id === draft.model))
     const issue = !saved.providers.length ? 'needsProvider' : failed ? 'modelsFailed' : !provider ? draft.provider ? 'missingProvider' : undefined
       : !catalog ? 'modelsLoading' : !catalog.models.length ? 'noModels' : draft.model && !validModel ? 'missingModel' : undefined
@@ -289,7 +297,8 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
     const sent = disclosures(draft)
     const cancel = <Button size="sm" variant="outline" onClick={store.discard}>{t('cancel')}</Button>
     const status = (text: string, action?: typeof cancel) => action ? <span className="dr-status"><span>{text}</span>{action}</span> : text
-    const feedback = notice && !(local && locked) ? { tone: 'alert' as const, text: status(t(notice), locked ? reload : undefined) }
+    const conflictInLocalRow = locked && draft.mode !== 'raw' && (local || saved.localSupported)
+    const feedback = notice && !conflictInLocalRow ? { tone: 'alert' as const, text: status(t(notice), locked ? reload : undefined) }
       : hasPass && unsent ? { text: status(t('pending'), cancel) }
         : !connected ? { text: t('offline') } : undefined
 
@@ -318,23 +327,26 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
           control={<SegmentedControl id={id} className="dr-mode" label={t('title')} disabled={locked} value={draft.mode}
             options={(['raw', 'manual', 'auto'] as const).map(value => ({ value, label: t(value) }))}
             onChange={mode => edit(mode === 'raw' ? { ...original, mode }
-              : localMissing && draft.mode === 'raw' ? { mode, model: '' }
-              : draft.target === 'apple' && !saved.appleAvailable && draft.mode === 'raw'
+              : localMissing ? { mode, model: '' }
+              : restoringPrimary && draft.target === 'apple' && !saved.appleAvailable
                 ? { mode, target: 'provider' } : { mode })} />} />
       </KnobsPanel>
       {draft.mode !== 'raw' && <KnobsPanel scope={scope} heading={t('pipeline')} keepHeadingInAggregate
         feedback={!hasPass ? { tone: 'alert', text: status(t('noActivePass'), cancel) }
-          : !usesLlm ? { tone: 'status', text: t('localOnlyHint') } : undefined}>
+          : repeated ? { tone: 'alert', text: status(t('duplicateLocal'), cancel) }
+          : !hasModel ? { tone: 'status', text: t('localOnlyHint') } : undefined}>
         <KnobItem>
           <p className="dr-note">{t('pipelineHint')}</p>
+          {local && <p className="dr-note">{t('extraLocalHint')}</p>}
           <MorphismsPrimitivesProvider primitives={pipelinePrimitives}>
-            <PipelineEditor spec={resolvePipeline(draft)} registry={createDictationRegistry(undefined, t)} readOnly={locked}
+            <PipelineEditor spec={spec} registry={createDictationRegistry(undefined, t, { spec, ready, primary: local ? draft.model : undefined })} readOnly={locked}
               messages={pipelineMessages(language)} onChange={pipeline => edit({ pipeline })} />
           </MorphismsPrimitivesProvider>
         </KnobItem>
+        {!local && saved.localSupported && <LocalModelRow t={t} view={view} store={store} />}
       </KnobsPanel>}
-      {usesLlm && <KnobsPanel scope={scope} heading={t('llmPolish')} keepHeadingInAggregate>
-        <KnobRow title={t('runsOn')} wrap="wide" description={t(local ? 'localHint' : usingDSH ? 'privacy' : appleHintKey(saved))}
+      {hasModel && <KnobsPanel scope={scope} heading={t('llmPolish')} keepHeadingInAggregate>
+        {usesLlm && <KnobRow title={t('runsOn')} wrap="wide" description={t(local ? 'localHint' : usingDSH ? 'privacy' : appleHintKey(saved))}
           control={<SegmentedControl<Preferences['target']> id={`${id}-target`} className="dr-mode" label={t('runsOn')} disabled={locked} value={draft.target}
             options={[...(saved.macHost ? [{ value: 'apple' as const, label: t('apple'), disabled: !saved.appleAvailable && draft.target !== 'apple',
               title: saved.appleAvailable ? undefined : t(appleHintKey(saved)) }] : []),
@@ -342,8 +354,8 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
               { value: 'provider', label: t('provider') }]} onChange={target => {
                 edit({ target, ...((local || target === 'local') && { provider: '', model: '' }) })
                 if (target === 'local') store.refresh()
-              }} />} />
-        {local && <LocalModelRow t={t} view={view} store={store} />}
+              }} />} />}
+        {local && <LocalModelRow t={t} view={view} store={store} primary />}
         {usingDSH && <KnobRow title={t('service')} wrap="wide"
           control={<Select label={t('service')} value={draft.provider} placeholder={t('choose')} items={saved.providers}
             disabled={locked} onChange={provider => edit({ provider, model: '' })} />} />}
@@ -351,7 +363,7 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
           control={<><Select label={t('model')} value={draft.model} placeholder={t('choose')} items={catalog?.models ?? []}
             disabled={locked || !catalog} onChange={model => edit({ model })} />
             {(failed || catalog?.models.length === 0) && <Button size="sm" variant="outline" disabled={locked} onClick={retry}>{t('retry')}</Button>}</>} />}
-        {referenceOptions.map(({ field, label, hint }) => (
+        {acceptsReferences(draft) && referenceOptions.map(({ field, label, hint }) => (
           <KnobRow key={field} title={t(label)} description={t(hint)} descriptionId={`${id}-${label}`}
             onTitleClick={locked ? undefined : () => edit({ [field]: !draft[field] })}
             control={<Switch label={t(label)} describedBy={`${id}-${label}`} checked={draft[field]} disabled={locked}

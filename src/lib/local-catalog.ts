@@ -1,6 +1,6 @@
 import { defineModel, type Model } from '@miorin/local-model-cache'
 
-export type Profile = 'raccoon' | 'dictationPolish' | 'agenticAsr'
+export type Profile = 'raccoon' | 'dictationPolish' | 'agenticAsr' | 'lightWhisper'
 export type LocalEngineId = 'gguf' | 'mlx'
 export type LocalAccelerator = 'metal' | 'vulkan' | 'cpu'
 export type LocalRuntimeState =
@@ -78,6 +78,12 @@ export const ggufModels: readonly LocalInstructModel[] = [
     'MigoXV/AgenticASR-Refiner-GGUF', '2680cd2ec627e7ae61d9288b5d6f314cb6af2e6a',
     'AgenticASR-Refiner-Q4_K_M.gguf', 688_065_792,
     '1dcbbbfde39742b213101c0d5fe645bfda18e5c9b693409205c481efbb487758',
+  ),
+  single(
+    'light-whisper-itn-r2', 'Light Whisper ITN r2', 'lightWhisper',
+    'yipengsun/light-whisper-itn', '6321f14ff95f4b0bc9f1e4c45e5f67117b72dc38',
+    'qwen3-itn-r2-q8_0.gguf', 639_446_720,
+    '3ad44828e9a9b5b8245639f62ec233a32c27cae19e5b3bc9c41170733d3d35bd',
   ),
 ]
 

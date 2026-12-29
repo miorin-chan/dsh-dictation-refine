@@ -37,6 +37,7 @@ await runDisposableWebProfile({
   const dialog = `document.querySelector('[role=dialog]')`
   const click = async (finder: string) => {
     await page.waitFor(`Boolean(${finder})`, 8000)
+    await page.eval(`(${finder}).scrollIntoView({ block: 'nearest', behavior: 'instant' })`)
     const hit = await page.click(finder)
     assert.equal(typeof hit, 'object', `${hit}: ${finder}`)
     await sleep(400)
@@ -86,6 +87,19 @@ await runDisposableWebProfile({
     assert.equal(await posts(), startPosts)
     await click(byText('同意并启用', '[role=dialog] button'))
     assert.equal((await saved()).mode, 'manual')
+
+    // Local model management must not replace the selected provider.
+    const manage = byText('管理模型', '.dr-settings button')
+    if (await page.eval(`Boolean(${manage})`)) {
+      const before = await saved()
+      await click(manage)
+      const itn = '[data-dr-local-model="light-whisper-itn-r2"]'
+      await page.waitFor(`Boolean(document.querySelector('${itn}'))`)
+      assert.match(String(await page.eval(`document.querySelector('${itn}').textContent`)), /Light Whisper ITN r2.*639\.4 MB/)
+      await shot('local-models')
+      await click(byText('返回选择型号', '[role=dialog] button'))
+      assert.deepEqual(await saved(), before)
+    }
 
     // Toggling model chunking, typed wait field, and moving a pure rewrite step.
     const chunkModel = `document.querySelector('.dr-settings [role=switch][aria-label="按短句分段处理"]')`

@@ -251,7 +251,10 @@ test('settings panel handles provider/model selection, terms & examples toggles,
   }
   assert.match(container.textContent ?? '', /noActivePass/)
   assert.ok(!tablistOf(container, 'runsOn'))
-  clickButton(h.act, findButtonByText(container, 'cancel'))
+  await h.actAsync(async () => {
+    clickButton(h.act, findButtonByText(container, 'cancel'))
+    await flush()
+  })
   assert.ok(tablistOf(container, 'runsOn'))
 })
 
@@ -327,6 +330,7 @@ test('settings panel reflects Apple Intelligence availability and built-in local
     models: [
       { id: 'raccoon-0.6b-v1.2', name: 'Raccoon 0.6B v1.2', engine: 'gguf', profile: 'raccoon', bytes: 444_414_912, phase: 'missing', received: 0, removable: false, warm: false },
       { id: 'dictation-polish-0.6b-v8b', name: 'Dictation Polish 0.6B v8b', engine: 'gguf', profile: 'dictationPolish', bytes: 639_446_880, phase: 'missing', received: 0, removable: false, warm: false },
+      { id: 'light-whisper-itn-r2', name: 'Light Whisper ITN r2', engine: 'gguf', profile: 'lightWhisper', bytes: 639_446_720, phase: 'missing', received: 0, removable: false, warm: false },
     ],
   }
   const settingsReply: Settings = {
@@ -374,6 +378,7 @@ test('settings panel reflects Apple Intelligence availability and built-in local
   assert.match(dialog.textContent ?? '', /nonCommercial/)
   assert.match(dialog.textContent ?? '', /CC BY-NC 4\.0/)
   assert.match(dialog.textContent ?? '', /Dictation Polish 0\.6B v8b/)
+  assert.match(dialog.textContent ?? '', /Light Whisper ITN r2.*lightWhisper/)
   assert.ok(!tablistOf(dialog, 'localEngine'))
   assert.ok(tablistOf(dialog, 'localIdleUnload'))
   await h.actAsync(async () => {
@@ -400,6 +405,47 @@ test('settings panel reflects Apple Intelligence availability and built-in local
   assert.match(readyRow.textContent ?? '', /First/)
   assert.doesNotMatch(readyPage.textContent ?? '', /localPending/)
   assert.ok(!findButtonByText(readyRow, 'cancel'))
+})
+
+test('adding a ready ITN step keeps the selected model and shares its wait controls', async t => {
+  const h = setupPanel(t)
+  const primary = 'dictation-polish-0.6b-v8b'
+  const settings: Settings = {
+    revision: 1, macHost: false, appleAvailable: false, providers: [], localSupported: true,
+    preferences: { ...defaults, mode: 'manual', target: 'local', model: primary, terms: true },
+    localModels: [{ id: primary, name: 'Dictation Polish 0.6B v8b' }, { id: 'light-whisper-itn-r2', name: 'Light Whisper ITN r2' }],
+  }
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      settings.preferences = JSON.parse(String(init.body)).preferences
+      settings.revision++
+    }
+    return Response.json(settings)
+  })
+  const store = createSettingsStore()
+  h.trackCleanup(store.open())
+  await flush()
+  const page = h.mount('page', store)
+  clickButton(h.act, page.querySelector('.tm-pipeline-add button'))
+  const options = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+  assert.deepEqual(options.map(option => option.textContent), ['Light Whisper ITN r2'])
+  await h.actAsync(async () => {
+    options[0].click()
+    await flush()
+  })
+  assert.equal(settings.preferences.model, primary)
+  assert.equal(settings.preferences.terms, true)
+  assert.equal(settings.preferences.pipeline?.nodes.at(-1)?.morphismId, 'local-light-whisper-itn-r2')
+  assert.ok(!page.querySelector('.tm-pipeline-add'))
+  await h.actAsync(async () => {
+    clickButton(h.act, page.querySelector('[data-morphism-id="llm-polish"] [role="switch"]'))
+    await flush()
+  })
+  assert.equal(settings.preferences.model, primary)
+  assert.equal(settings.preferences.terms, false)
+  assert.ok(!tablistOf(page, 'runsOn'))
+  assert.ok(!findSwitchByLabel(page, 'terms'))
+  assert.ok(page.querySelector('input[type="number"]'))
 })
 
 test('settings panel surfaces save failures and locks controls on 409 conflicts until reload', async t => {

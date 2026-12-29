@@ -1,9 +1,8 @@
 import { fetchBridge } from '@miorin/dsh-http-bridge/client'
 import {
-  isAppleReason, isPlan, needsConsent, sameModelTarget, valid,
+  acceptsReferences, isAppleReason, isPlan, needsConsent, sameModelTarget, valid,
   type Choice, type Preferences, type Settings,
 } from './preferences.js'
-import { usesModel } from './pipeline.js'
 
 const CHANNEL = 'dsh-dictation-refine'
 
@@ -157,7 +156,7 @@ export function createSettingsStore() {
       const { saved, draft, saving, modelRefresh } = view
       if (modelRefresh !== 'loading') cancelRead()
       const next = { ...draft, ...patch }
-      const keepsReferences = usesModel(next) && sameModelTarget(draft, next)
+      const keepsReferences = acceptsReferences(next) && sameModelTarget(draft, next)
       set({ kind: 'ready', saved, saving, modelRefresh, draft: keepsReferences ? next : { ...next, terms: false, useExamples: false } })
       flush()
     },

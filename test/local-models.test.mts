@@ -18,7 +18,7 @@ import {
 import { allLocalModels, ggufModels, mlxModels, models, type LocalInstructModel } from '../lib/local-catalog.js'
 import { Inference, nativeBinding, resolveLlamaTarget } from '../lib/local-inference.js'
 import { LocalInstructModels } from '../lib/local-models.js'
-import { LOCAL_MODEL_NAMES } from '../lib/preferences.js'
+import { LOCAL_MODEL_NAMES } from '../lib/pipeline.js'
 import * as plugin from '../index.js'
 
 const [{ id, bytes }, second] = models
@@ -102,7 +102,7 @@ test('resolveLlamaTarget picks Metal on Apple Silicon, prefers Vulkan on Linux/W
   assert.equal(resolveLlamaTarget({ platform: 'freebsd', arch: 'x64' }, { resolve: available([]) }), undefined)
 })
 
-test('the dual-engine download list pins three GGUFs plus AgenticASR MLX, matches display names, and rejects retired IDs', async () => {
+test('the dual-engine download list pins GGUFs plus AgenticASR MLX, matches display names, and rejects retired IDs', async () => {
   const cache: ModelCache = {
     root: '/fake',
     inspect: async model => ({ state: 'missing', directory: `/fake/${model.id}`, readOnly: false, storedBytes: 0, totalBytes: 0 }),
@@ -117,6 +117,7 @@ test('the dual-engine download list pins three GGUFs plus AgenticASR MLX, matche
     ['raccoon-0.6b-v1.2', 'raccoon', 'Raccoon 0.6B v1.2', 444414912],
     ['dictation-polish-0.6b-v8b', 'dictationPolish', 'Dictation Polish 0.6B v8b', 639446880],
     ['agenticasr-refiner-1b', 'agenticAsr', 'AgenticASR Refiner 1B', 688065792],
+    ['light-whisper-itn-r2', 'lightWhisper', 'Light Whisper ITN r2', 639446720],
   ])
   assert.deepEqual(
     LOCAL_MODEL_NAMES,

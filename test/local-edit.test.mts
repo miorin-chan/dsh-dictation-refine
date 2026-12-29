@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { edit, outputBudgetFor, validEnvelope, type EditBackend } from '../lib/local-edit.js'
+import { edit, LIGHT_WHISPER_PROMPT, outputBudgetFor, validEnvelope, type EditBackend } from '../lib/local-edit.js'
 
 const request = { profile: 'dictationPolish' as const, text: ' 开会\n', instructions: '整理', prefixes: ['A\n', 'A B\n', 'A B C\n'] }
 const chatOptions = { enable_thinking: false, tool_choice: 'none' }
@@ -170,6 +170,14 @@ test('the final user turn contains only the transcript, with separate optional e
   await edit(makeContext([20]), { ...request, profile: 'raccoon', prefixes: [], envelope })
   assert.deepEqual(seen.at(-1), [
     { role: 'system', content: request.instructions },
+    { role: 'user', content: request.text },
+  ])
+
+  // Light Whisper only accepts its own system prompt and the unchanged transcript, even with ample room.
+  const itn = await edit(makeContext([20, 40, 60]), { ...request, profile: 'lightWhisper', envelope })
+  assert.deepEqual(itn, { text: '开会', prefixCount: 0 })
+  assert.deepEqual(seen.at(-1), [
+    { role: 'system', content: LIGHT_WHISPER_PROMPT },
     { role: 'user', content: request.text },
   ])
 

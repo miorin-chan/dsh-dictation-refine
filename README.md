@@ -64,6 +64,20 @@ from polishing one short sentence or self-correction chunk at a time within the 
 Local deterministic steps need no model.
 They respect phrases in your workspace glossary; acronym merging uses the public list when Draft Glossary is absent.
 
+To try **Light Whisper ITN r2**, open **Manage models** in Manual or Automatic mode and download it under `llama.cpp`.
+To keep your primary model, choose **Add step** under **Rewrite steps** and move the ready model
+before or after **Model polish**.
+To use it as the primary model, select **Local** under **Runs on** and choose the model.
+Light Whisper uses the author's original prompt and only the text at that step.
+Turn off **Chinese numerals** if you want to leave number formatting to Light Whisper alone.
+
+Each local model can be active once.
+Additional models take the preceding output without personal terms or examples.
+Switching models takes time to load weights. All models and chunks share one wait limit.
+Failure or timeout restores the entire original passage.
+A later step can introduce errors.
+Try Manual mode first and check the meaning, numbers and units in the comparison.
+
 - **Apple** processes text on the Mac running the DSH host.
   It requires macOS 26 or newer, Swift and an available system language model.
   Speech recognition has separate network settings.
@@ -80,7 +94,7 @@ They respect phrases in your workspace glossary; acronym merging uses the public
   On Apple Silicon, **Manage models** also offers an optional **MLX** engine (prepared
   on demand via managed `uv` + `mlx-lm`) for Safetensors / MLX weights.
   Idle workers unload after 3 minutes by default (configurable as 1m / 3m / 15m / Keep),
-  and Automatic local mode wakes a ready model in the background when recording starts.
+  and Automatic mode wakes the first active local model in the background when recording starts.
   **Back to model selection** refreshes the list and keeps your draft.
   Choose a model to save your changes or click **Cancel** to discard them.
   To switch models, use the same controls.
@@ -92,6 +106,7 @@ They respect phrases in your workspace glossary; acronym merging uses the public
   | --- | --- | ---: | --- | --- |
   | [Diction Labs Raccoon 0.6B v1.2](https://huggingface.co/DictionLabs/Raccoon-0.6B) | `llama.cpp` | 444.4 MB | Everyday dictation, filler cleanup, keeping self-corrections | [CC BY-NC 4.0, non-commercial](https://huggingface.co/DictionLabs/Raccoon-0.6B#license) |
   | [Dictation Polish 0.6B v8b](https://huggingface.co/liangyue36/qwen3-0.6b-dictation-polish-GGUF) | `llama.cpp` | 639.4 MB | Preserving emphasis, occasionally leaving unintended repeats | Apache-2.0 |
+  | [Light Whisper ITN r2](https://huggingface.co/yipengsun/light-whisper-itn) | `llama.cpp` | 639.4 MB | Formatting numbers, times and monetary amounts in Chinese dictation | Apache-2.0 |
   | [AgenticASR Refiner 1B](https://huggingface.co/MigoXV/AgenticASR-Refiner-GGUF) | `llama.cpp` | 688.1 MB | More aggressive repeat cleanup; may drop emphasis or details | Apache-2.0 |
   | [AgenticASR Refiner 1B (MLX)](https://huggingface.co/Andrew0425/AgenticASR-Refiner) | `MLX` (Apple Silicon) | 685.7 MB | Same family in official `mlx-int4` Safetensors format | Apache-2.0 |
 
@@ -100,7 +115,7 @@ download and select one of the models above; old files are left untouched and ne
 - **DSH** asks you to choose a registered provider and model and confirm when to send text.
   Refinement saves its own choice without changing the conversation model.
   Each attempt or retry sends the current passage or selection as it reaches the model and may incur charges.
-  Earlier steps may already have merged acronyms.
+  Earlier steps may already have merged acronyms or rewritten text with a local model.
   Loading model lists may also use the network.
 - **Personal terms** are off by default. When enabled, the model can use matching rules
   from project glossaries enabled in Draft Glossary (`.dsh/glossary-extract/plan.json`),

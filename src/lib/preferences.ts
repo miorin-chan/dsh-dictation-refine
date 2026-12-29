@@ -1,9 +1,13 @@
 import {
+  activeLocalModels,
   hasActiveRewrite,
+  LIGHT_WHISPER_ID,
+  LLM_POLISH_ID,
+  LOCAL_MODEL_NAMES,
   migrateLegacyPipeline,
-  modelIndex,
+  primaryModelIndex,
   resolvePipeline,
-  usesModel,
+  usesPrimaryModel,
   isValidPipelineSpec,
   type MorphismRegistry,
   type PipelineSpec,
@@ -37,13 +41,6 @@ export type AppleReason = (typeof APPLE_REASONS)[number]
 
 export function isAppleReason(value: unknown): value is AppleReason {
   return typeof value === 'string' && (APPLE_REASONS as readonly string[]).includes(value)
-}
-
-export const LOCAL_MODEL_NAMES: Readonly<Record<string, string>> = {
-  'raccoon-0.6b-v1.2': 'Raccoon 0.6B v1.2',
-  'dictation-polish-0.6b-v8b': 'Dictation Polish 0.6B v8b',
-  'agenticasr-refiner-1b': 'AgenticASR Refiner 1B',
-  'agenticasr-refiner-1b-mlx': 'AgenticASR Refiner 1B (MLX)',
 }
 
 export interface Plan { preferences: Preferences; revision: number }
@@ -101,11 +98,21 @@ export function displayNames(prefs: Preferences, registry: MorphismRegistry, app
     : `${prefs.provider} / ${prefs.model}`
   const stepTitle = (id: string) => {
     const def = registry.get(id)
-    return def?.execution === 'model' ? name : def?.label ?? id
+    return id === LLM_POLISH_ID ? name : def?.label ?? id
   }
-  const model = usesModel(prefs) ? name : resolvePipeline(prefs).nodes.filter(node => node.enabled)
-    .map(node => stepTitle(node.morphismId)).join(' → ')
+  const enabled = resolvePipeline(prefs).nodes.filter(node => node.enabled)
+  const models = enabled.filter(node => registry.get(node.morphismId)?.execution === 'model')
+  const model = (models.length ? models : enabled).map(node => stepTitle(node.morphismId)).join(' → ')
   return { model, stepTitle }
+}
+
+export function acceptsReferences(prefs: Preferences): boolean {
+  return usesPrimaryModel(prefs) && !(prefs.target === 'local' && prefs.model === LIGHT_WHISPER_ID)
+}
+
+export function duplicateLocal(prefs: Preferences): boolean {
+  const ids = activeLocalModels(prefs)
+  return new Set(ids).size !== ids.length
 }
 
 export function validTimeout(value: unknown): value is number {
@@ -127,7 +134,7 @@ export function valid(value: unknown): value is Preferences {
   } = value as Partial<Preferences>
   if (hasPipeline && !isValidPipelineSpec(pipeline)) return false
   const prefs = value as Preferences
-  const usesLlm = usesModel(prefs)
+  const usesLlm = usesPrimaryModel(prefs)
   return (mode === 'raw' || mode === 'manual' || mode === 'auto') && identifier(provider) && identifier(model)
     && (mode === 'raw' || hasActiveRewrite(prefs))
     && (target === 'apple' || (target === 'local' && !provider && (!usesLlm || !!model))
@@ -136,7 +143,7 @@ export function valid(value: unknown): value is Preferences {
     && typeof smartOmitPeriod === 'boolean'
     && (sentenceSeparator === 'inline' || sentenceSeparator === 'newline')
     && typeof chunkModel === 'boolean'
-    && (usesLlm || (!terms && !useExamples))
+    && !duplicateLocal(prefs) && (acceptsReferences(prefs) || (!terms && !useExamples))
 }
 
 export function isPlan(value: unknown): value is Plan {
@@ -166,7 +173,7 @@ export function sameModelTarget(a: Preferences, b: Preferences) {
 }
 
 export function needsConsent(saved: Preferences, next: Preferences) {
-  return usesModel(next) && next.target === 'provider' && (!usesModel(saved) || !sameModelTarget(saved, next)
+  return usesPrimaryModel(next) && next.target === 'provider' && (!usesPrimaryModel(saved) || !sameModelTarget(saved, next)
     || (next.mode === 'auto' && saved.mode !== 'auto')
     || (next.terms && !saved.terms) || (next.useExamples && !saved.useExamples))
 }
@@ -176,7 +183,7 @@ export function disclosures(prefs: Preferences) {
   return {
     statement: prefs.mode === 'auto' ? 'consent' : 'manualConsent',
     details: [
-      modelIndex(prefs) > 0 ? 'beforeModel' : 'modelFirst',
+      primaryModelIndex(prefs) > 0 ? 'beforeModel' : 'modelFirst',
       ...(prefs.terms ? ['termsHint'] as const : []),
       ...(prefs.useExamples ? ['examplesHint'] as const : []),
     ],

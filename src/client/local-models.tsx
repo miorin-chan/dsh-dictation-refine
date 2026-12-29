@@ -60,7 +60,8 @@ function isCatalog(data: unknown): data is LocalCatalogSnapshot {
       typeof entry?.id === 'string' && !!entry.id
       && typeof entry.name === 'string' && !!entry.name
       && isEngineId(entry.engine)
-      && (entry.profile === 'raccoon' || entry.profile === 'dictationPolish' || entry.profile === 'agenticAsr')
+      && (entry.profile === 'raccoon' || entry.profile === 'dictationPolish' || entry.profile === 'agenticAsr'
+        || entry.profile === 'lightWhisper')
       && Number.isSafeInteger(entry.bytes) && entry.bytes > 0
       && Number.isSafeInteger(entry.received) && entry.received >= 0
       && typeof entry.warm === 'boolean' && typeof entry.removable === 'boolean'

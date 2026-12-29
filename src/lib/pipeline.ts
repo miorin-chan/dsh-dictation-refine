@@ -39,6 +39,17 @@ export {
 }
 
 export const LLM_POLISH_ID = 'llm-polish'
+export const LIGHT_WHISPER_ID = 'light-whisper-itn-r2'
+
+// Shared with the client without importing the host's download/cache code.
+export const LOCAL_MODEL_NAMES: Readonly<Record<string, string>> = {
+  'raccoon-0.6b-v1.2': 'Raccoon 0.6B v1.2',
+  'dictation-polish-0.6b-v8b': 'Dictation Polish 0.6B v8b',
+  'agenticasr-refiner-1b': 'AgenticASR Refiner 1B',
+  'agenticasr-refiner-1b-mlx': 'AgenticASR Refiner 1B (MLX)',
+  [LIGHT_WHISPER_ID]: 'Light Whisper ITN r2',
+}
+const localSteps = new Map(Object.keys(LOCAL_MODEL_NAMES).map(id => [`local-${id}`, id]))
 
 export const DEFAULT_PIPELINE: PipelineSpec = {
   version: 1,
@@ -53,6 +64,7 @@ export type PipelineLabel =
   | 'acronyms' | 'acronymsDesc'
   | 'numerals' | 'numeralsDesc'
   | 'llmPolish' | 'llmPolishDesc'
+  | 'lightWhisper' | 'missingModel'
 
 function canOmitChunkPeriod(text: string, spans: readonly TextSpan[], target: TextSpan): boolean {
   const prevBreak = Math.max(text.lastIndexOf('\n', target.start - 1), text.lastIndexOf('\r', target.start - 1))
@@ -97,8 +109,9 @@ export function wrapModelMorphism(
 }
 
 export function createDictationRegistry(
-  llmRun?: TextMorphism<Record<string, unknown>>,
+  bindModel?: (localId?: string) => TextMorphism<Record<string, unknown>>,
   t?: (key: PipelineLabel) => string,
+  editor?: { ready: ReadonlySet<string>; spec: PipelineSpec; primary?: string },
 ): MorphismRegistry {
   const baseAcronyms = createSpacedAcronymsDefinition()
   const acronymsDef = {
@@ -118,18 +131,30 @@ export function createDictationRegistry(
     label: t?.('numerals') ?? baseNumerals.label,
     description: t?.('numeralsDesc') ?? baseNumerals.description,
   }
+  const unbound = () => { throw new Error('Model executor not bound') }
   const llmDef: MorphismDefinition<Record<string, unknown>> = {
     id: LLM_POLISH_ID,
     label: t?.('llmPolish') ?? 'Model polish',
-    description: t?.('llmPolishDesc'),
+    description: t?.(editor?.primary === LIGHT_WHISPER_ID ? 'lightWhisper' : 'llmPolishDesc'),
     role: 'rewrite',
     execution: 'model',
     maxInstances: 1,
     schema: { fields: [] },
     defaultConfig: {},
-    run: llmRun ?? (() => { throw new Error('Model executor not bound') }),
+    run: bindModel?.() ?? unbound,
   }
-  return createMorphismRegistry([acronymsDef, numeralsDef, llmDef])
+  const definitions = [acronymsDef, numeralsDef, llmDef]
+  for (const [id, model] of localSteps) {
+    const missing = editor && !editor.ready.has(model)
+    // Always keep a saved step editable, even after its weights were removed.
+    if (editor && (missing || editor.primary === model) && !editor.spec.nodes.some(node => node.morphismId === id)) continue
+    definitions.push({
+      ...llmDef, id, label: LOCAL_MODEL_NAMES[model],
+      description: missing ? t?.('missingModel') : model === LIGHT_WHISPER_ID ? t?.('lightWhisper') : undefined,
+      run: bindModel?.(model) ?? unbound,
+    })
+  }
+  return createMorphismRegistry(definitions)
 }
 
 const registry = createDictationRegistry()
@@ -140,7 +165,6 @@ export function isValidPipelineSpec(value: unknown): value is PipelineSpec {
   if (!validateRegisteredPipeline(value, registry).ok) return false
   const spec = value as PipelineSpec
   return Object.keys(spec).length === 2 && spec.nodes.every(node => Object.keys(node).every(key => nodeFields.has(key)))
-    && spec.nodes.filter(isModel).length <= 1
 }
 
 const LEGACY_SENTENCE_CHUNKS_ID = 'sentence-chunks'
@@ -215,8 +239,8 @@ function isModel(node: PipelineSpec['nodes'][number]) {
   return registry.get(node.morphismId)?.execution === 'model'
 }
 
-export function modelIndex(prefs: Plan): number {
-  return resolvePipeline(prefs).nodes.filter(node => node.enabled).findIndex(isModel)
+export function primaryModelIndex(prefs: Plan): number {
+  return resolvePipeline(prefs).nodes.filter(node => node.enabled).findIndex(node => node.morphismId === LLM_POLISH_ID)
 }
 
 export function hasActiveRewrite(prefs: Plan): boolean {
@@ -225,8 +249,19 @@ export function hasActiveRewrite(prefs: Plan): boolean {
   )
 }
 
-export function usesModel(prefs: Plan & { mode: string }): boolean {
-  return prefs.mode !== 'raw' && modelIndex(prefs) >= 0
+export function usesPrimaryModel(prefs: Plan & { mode: string }): boolean {
+  return prefs.mode !== 'raw' && primaryModelIndex(prefs) >= 0
+}
+
+export function activeLocalModels(prefs: Plan & { mode: string; target: string; model: string }): string[] {
+  if (prefs.mode === 'raw') return []
+  const ids: string[] = []
+  for (const node of resolvePipeline(prefs).nodes) {
+    if (!node.enabled) continue
+    const id = node.morphismId === LLM_POLISH_ID && prefs.target === 'local' ? prefs.model : localSteps.get(node.morphismId)
+    if (id) ids.push(id)
+  }
+  return ids
 }
 
 export function executionPlan(prefs: Plan): PipelineSpec {

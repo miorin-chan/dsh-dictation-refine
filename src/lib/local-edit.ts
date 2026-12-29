@@ -14,6 +14,11 @@ export type WorkerRequest = EditRequest & { readonly profile: Profile }
 export interface Answer { text: string; prefixCount: number }
 
 export const contextSize = 4096
+// yipengsun/light-whisper-itn r2, system_prompt.txt (Apache-2.0). Keep in sync with the pinned GGUF.
+export const LIGHT_WHISPER_PROMPT = '你是轻语的中文听写整理器。把口语数字写成书面形式：数量、日期、金额、编号用阿拉伯数字；' +
+  '时刻写成24小时制（晚上9点半→21:30）；毫升写成ml，升写成L；乘以写成×，除以写成÷，平方写成²；' +
+  '车型和型号用拉丁字符（宝马叉六→宝马X6、奥迪Q五→奥迪Q5）。成语、惯用语、量词前的汉字数字保持原样，' +
+  '已经写好的数字不要改动，其余字符逐字保留。只输出整理后的整句。'
 const outputSize = 2048
 const chatOptions = { enable_thinking: false, tool_choice: 'none' } as const
 const acknowledgement = 'OK'
@@ -97,17 +102,20 @@ export function validEnvelope(envelope: unknown, instructions: string): envelope
 }
 
 async function select(backend: EditBackend, { text, instructions, prefixes, envelope, profile }: WorkerRequest) {
-  const system = profile === 'agenticAsr'
+  const system = profile === 'lightWhisper' ? LIGHT_WHISPER_PROMPT : profile === 'agenticAsr'
     ? instructions + '\n如有易错专名，在正文末尾用 <KEY>[名称一、名称二] 列出，否则省略。'
     : instructions
   if (!validInput(text, system)) throw new Error('Invalid input')
   const budget = outputBudgetFor(text, profile)
   // These dictation models transcribe framing instructions and reference headers
   // if they share the final turn. Keep that turn exclusively for the speaker.
-  const example = profile === 'raccoon' ? undefined : envelope?.example
   let history: Messages = [{ role: 'system', content: system }]
   const transcript = { role: 'user', content: text } as const
+  if (profile === 'lightWhisper') {
+    return { messages: [...history, transcript], prefixCount: 0, tokenCount: undefined, budget }
+  }
 
+  const example = profile === 'raccoon' ? undefined : envelope?.example
   let base: number | undefined
   if (example && validInput(text + example.prompt + example.response, system)) {
     const turns: Messages = [...history, { role: 'user', content: example.prompt }, { role: 'assistant', content: example.response }]

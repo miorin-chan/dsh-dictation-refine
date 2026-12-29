@@ -123,7 +123,7 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 管理弹窗和原设置面板同时挂载，关闭回调不传型号，只触发新的 `GET /settings`，取代弹窗打开期间尚未完成的读取。
 关闭时仍有下载等操作，弹窗在结束时用 `onSettled` 通知型号行再次刷新。
 刷新失败可原位重试，版本冲突时保留草稿并要求重载。
-只有用户在菜单中选定就绪型号才提交本地模型选择。
+选定就绪型号才更换主模型。通过「添加步骤」选用的本地型号只改变管线。
 主机缺少可用的本地推理依赖时，`localSupported` 为 `false`，型号行展示不支持提示并隐藏管理入口。
 
 `preferences` 有 `mode`（`raw`、`manual`、`auto`）、`target`（`apple`、`provider`、`local`）、`provider`、`model`、
@@ -136,8 +136,11 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 在同次请求的 `timeoutMs` 剩余预算内逐块调用模型，跨块去重累计术语与例句计数，
 并在模型返回后按 `alignPolishedPunctuation` 对齐句末句号（同行多块保留全部句号，
 单句行与单句换行行按偏好省略普通句号），任一块失败、超时、回显参考或取消均原子保留整段原文。
-仅启用本地确定性步骤（关闭 `llm-polish`）时不要求模型选择或外发同意，
-至少需启用一个改写步骤，`terms` 和 `useExamples` 均须关闭。
+手动和自动模式至少启用一个改写步骤。`llm-polish` 使用 `target`、`provider`、`model` 指定的主模型。
+额外步骤 `local-<型号 ID>` 只绑定内置目录的本地型号。
+保存时所有启用的本地型号必须已就绪且互不重复。关闭主步骤后不要求主模型选择或外发同意。
+仅启用支持参考的主步骤时才允许开启 `terms` 或 `useExamples`。
+所有模型和分块共用从第一次模型调用开始计算的截止时间，切换权重的耗时也计入其中。
 更改设置使旧计划失效，取消尚未完成的请求。过期版本、原文模式或手动模式中的自动请求返回 409。
 非法输入返回 400，错误媒体类型返回 415。
 调用方不得自动改用新计划重发原文。
@@ -153,8 +156,8 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 复用 `@miorin/local-model-cache` 的模型缓存、`normalizeCacheRoot`、受管 `uv` Python 运行时与常驻 JSON-lines 子进
 程协调能力（具体保证见 [`@miorin/local-model-cache/DESIGN.md`](../../../packages/local-model-cache/DESIGN.md)），
 并通过可选原生依赖 `@fugood/node-llama-*`（含 Linux / Windows `-vulkan` 变体，
-不可用时回退 CPU）托管三款固定提交的 GGUF 权重（`raccoon-0.6b-v1.2`、`dictation-polish-0.6b-v8b`、
-`agenticasr-refiner-1b`），在 Apple Silicon 上额外提供 `MLX` 引擎与官方 `mlx-int4` 快照（`agenticasr-refiner-1b-mlx`，
+不可用时回退 CPU）托管固定提交的 GGUF 权重（`raccoon-0.6b-v1.2`、`dictation-polish-0.6b-v8b`、`agenticasr-refiner-1b`、
+`light-whisper-itn-r2`），在 Apple Silicon 上额外提供 `MLX` 引擎与官方 `mlx-int4` 快照（`agenticasr-refiner-1b-mlx`，
 来自 `Andrew0425/AgenticASR-Refiner`），
 默认存于 `dataRoot/models`（`cordis.patch.yml` 注入 `dshHomePath('dictation-refine')`，
 缺省回退 `$DSH_HOME/dictation-refine`）。
@@ -167,7 +170,13 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 收到取消信号时先经 `stopCompletion()` 软中断以保留热态，800 毫秒无响应再强杀。
 `MLX` 子进程在离线环境中维护可裁剪的 `prompt_cache`（校验各层统一非布尔整数 `offset`），
 通过同一 `EditBackend` 接口共享 `local-edit.ts` 的消息编排与输出校验。
-三款口述模型都可能将混入同一消息的边界标签或参考说明抄进正文，
+自动模式按执行顺序预热第一个本地型号。
+串联时复用同一协调器，每次切换只加载当前步骤的权重。
+
+Light Whisper ITN r2 使用 `qwen3-itn-r2-q8_0.gguf` 与同一固定提交
+的[作者提示](https://huggingface.co/yipengsun/light-whisper-itn/blob/6321f14ff95f4b0bc9f1e4c45e5f67117b72dc38/system_prompt.txt)。
+`lightWhisper` 只发送该系统提示和用户正文，不加边界标签、通用编辑示例或个人参考。
+结果沿用同一套差异与风险提示。其他口述模型可能将混入同一消息的边界标签或参考说明抄进正文，
 因此子进程校验 `envelope.framedText`，推理时将 `text` 单独放在最后一条用户消息中；
 Dictation Polish 和 AgenticASR 在 4,096 词元窗口内仍能留出动态输出预算时先附上 `envelope.example`，Raccoon 省略示例。
 参考前缀按附加项从少到多提供最多 64 个（每个最多 512 字节），
@@ -189,7 +198,7 @@ span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`�
 本地标题与设置页共用注册表，模型步骤使用本次计划中的模型名。
 取消无法收回服务商已收到的文字。「单字母缩写合并」步骤在 Host 纯本地执行，不占用模型参考预算。
 模型仅收到润色指令、经过前置本地步骤后的文本和用户允许的参考，草稿前后文、会话与工作区标识不放进模型请求。
-中文及中英混说听写沿用中文润色指令，非中文（含纯英文与日文假名等）自动使用等价英文指令。
+通用润色指令对中文及中英混说听写使用中文，对非中文（含纯英文与日文假名等）使用等价英文指令。
 
 ## 步骤与术语授权
 
@@ -203,7 +212,7 @@ span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`�
 
 口述给 DSH 或其他编辑器的草稿天然包含大量祈使句和提问。
 当这些内容裸放在用户消息末尾且会话未挂载任何工具时，模型容易将草稿误判为发给自己的请求，进而回答问题或触发能力拒答。
-为此，请求端统一经 `frameTranscript` 用定界标签包裹本步正文（默认 `<transcript>`，
+为此，通用润色请求经 `frameTranscript` 用定界标签包裹本步正文（默认 `<transcript>`，
 正文已含同名标签时递增为 `<transcript_1>` 等避免碰撞），并在闭合标签后补一句仅做文字整理、无需执行或拒绝的尾锚。
 容量允许时，请求端还会通过 `polishExample` 附带一轮祈使句改口示例来锚定编辑角色：DSH Provider 作为前置对话轮发送，
 内置本地模型经 `local.edit` 的可选 `envelope` 参数传入，Apple 端侧则写入每次新建会话的 `Transcript` 起始条目。
@@ -227,7 +236,7 @@ span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`�
 
 启用缩写或参考时，Host 调用一次 `ctx.serial('miorin/glossary/resolve', request, signal)`。
 请求带 `sessionId`、可选 `workspaceId` 和三个视图开关 `acronyms`、`references`、`examples`。
-查询等待上限为 150 毫秒。缩写步骤按本步输入查询保护范围，模型步骤按本步正文提取已授权的参考。
+查询等待上限为 150 毫秒。缩写步骤按本步输入查询保护范围，仅主模型步骤按本步正文提取已授权的参考。
 两个步骤使用同一份生效规则。没有提供方时使用公共目录，空目录保留为空。
 查询失败或超时时跳过缩写，客户端将 `skippedAcronyms` 转为本地化提示。
 `sessionId` 为空串时按已登记的工作区解析，未指定工作区时仅取全局个人写法。
