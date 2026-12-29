@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { edit, outputBudgetFor, validEnvelope, type EditBackend } from '../lib/local-edit.js'
 
 const request = { profile: 'dictationPolish' as const, text: ' 开会\n', instructions: '整理', prefixes: ['A\n', 'A B\n', 'A B C\n'] }
@@ -102,8 +104,8 @@ test('discard partial or interrupted output, clear dirty KV cache, and preserve 
   await edit(clean.context, request)
   assert.equal(clean.cleared(), 0)
 
-  for (const result of [{ stopped_limited: true }, { interrupted: true }, { truncated: true },
-    { context_full: true }, { stopped_eos: false }, { text: ' ' }]) {
+  for (const result of [{ stopped_limited: true }, { stopped_limit: true }, { stopped_limit: true, stopped_eos: true },
+    { interrupted: true }, { truncated: true }, { context_full: true }, { stopped_eos: false }, { text: ' ' }]) {
     const { context, calls, cleared } = fixture([10, 20], result)
     await assert.rejects(edit(context, request), /Incomplete local edit/)
     assert.deepEqual(calls, [request.text])
@@ -250,4 +252,55 @@ test('reject leaked markup, incomplete entity lists and out-of-profile annotatio
     await assert.rejects(edit(context, { ...request, profile, prefixes: [] }), /Incomplete local edit/)
     assert.deepEqual(calls, [request.text])
   }
+})
+
+test('mlx-worker normalizes BatchEncoding/UserDict token ids and checks uniform cache offsets', () => {
+  const workerPath = fileURLToPath(new URL('../native/mlx-worker.py', import.meta.url))
+  const script = `
+import ast, json, sys
+from collections import UserDict
+from collections.abc import Mapping
+from types import SimpleNamespace
+
+source = open(sys.argv[1], encoding='utf-8').read()
+tree = ast.parse(source)
+wanted = {'normalize_token_ids', 'cache_offset'}
+nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in wanted]
+ns = {'Mapping': Mapping}
+exec(compile(ast.Module(body=nodes, type_ignores=[]), sys.argv[1], 'exec'), ns)
+norm = ns['normalize_token_ids']
+offset = ns['cache_offset']
+
+class FakeTensor:
+    def __init__(self, data):
+        self._data = data
+    def tolist(self):
+        return self._data
+
+class AttrWrap:
+    def __init__(self, ids):
+        self.input_ids = FakeTensor(ids)
+
+assert norm(UserDict({'input_ids': [101, 102], 'attention_mask': [1, 1]})) == [101, 102]
+assert norm({'input_ids': [11, 12]}) == [11, 12]
+assert norm([[21, 22]]) == [21, 22]
+assert norm(FakeTensor([[31, 32]])) == [31, 32]
+assert norm(AttrWrap([[41, 42]])) == [41, 42]
+assert offset([]) is None
+assert offset([SimpleNamespace(offset=12), SimpleNamespace(offset=12)]) == 12
+assert offset([SimpleNamespace(offset=12), SimpleNamespace(offset=10)]) is None
+assert offset([SimpleNamespace(offset=-1)]) is None
+assert offset([SimpleNamespace(offset=True)]) is None
+assert offset([SimpleNamespace(offset='12')]) is None
+# Ensure protocol send() never executes inside redirect_stdout(sys.stderr).
+for node in ast.walk(tree):
+    if isinstance(node, ast.With):
+        if any('redirect_stdout' in ast.unparse(item.context_expr) for item in node.items):
+            for child in ast.walk(ast.Module(body=node.body, type_ignores=[])):
+                if isinstance(child, ast.Call) and isinstance(child.func, ast.Name) and child.func.id == 'send':
+                    raise AssertionError('send() called inside redirect_stdout block')
+print(json.dumps({'ok': True}))
+`
+  const out = execFileSync('python3', ['-c', script, workerPath], { encoding: 'utf8' })
+  assert.deepEqual(JSON.parse(out), { ok: true })
 })

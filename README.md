@@ -74,9 +74,8 @@ They respect phrases in your workspace glossary; acronym merging uses the public
   by size and SHA-256 with resumable support before they become selectable.
   Files live under `$DSH_HOME/dictation-refine/models/` (injected via `dataRoot` in `cordis.patch.yml`,
   with a `DSH_HOME` fallback) and are shared by profiles under the same home directory.
-  Apple Silicon Macs enable Metal GPU offload by default (falling back to CPU
-  when unavailable), while Windows and Linux prefer Vulkan GPU builds with CPU fallback;
-  the `llama.cpp` worker uses draftless n-gram speculative decoding, prefix KV cache reuse,
+  Apple Silicon Macs enable Metal GPU offload by default (falling back to CPU when unavailable), while Windows
+  and Linux prefer Vulkan GPU builds with CPU fallback; the `llama.cpp` worker uses prefix KV cache reuse,
   dynamic output budgets, and soft cancellation to keep warm weights alive.
   On Apple Silicon, **Manage models** also offers an optional **MLX** engine (prepared
   on demand via managed `uv` + `mlx-lm`) for Safetensors / MLX weights.

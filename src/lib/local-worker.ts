@@ -25,14 +25,7 @@ function createContext(bindingPath: string, layers: number) {
     stopCompletion?(): void
     releaseSync?(): void
   } & Parameters<typeof edit>[0] }
-  try {
-    return new LlamaContext(
-      { ...base, n_gpu_layers: layers, spec_type: 'ngram-simple', spec_draft_n_max: 16, spec_draft_n_min: 1 },
-      () => {},
-    )
-  } catch {
-    return new LlamaContext({ ...base, n_gpu_layers: layers }, () => {})
-  }
+  return new LlamaContext({ ...base, n_gpu_layers: layers }, () => {})
 }
 
 let context: ReturnType<typeof createContext>

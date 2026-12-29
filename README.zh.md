@@ -58,8 +58,8 @@ ACP 会话和边记部提供同样的按钮和对照。
   权重存放在 `$DSH_HOME/dictation-refine/models/`（由 `cordis.patch.yml` 注入 `dataRoot`，
   保留 `DSH_HOME` 回退），同一主目录下的配置档共用文件。
   Apple Silicon Mac 默认开启 Metal GPU 加速（不可用时自动回退 CPU），
-  Windows 和 Linux 优先选用 Vulkan GPU 变体并保留 CPU 回退；`llama.cpp` 子进程启用免草稿 N-gram 投机解码、
-  前缀 KV Cache 复用、动态输出预算与软取消保热态。
+  Windows 和 Linux 优先选用 Vulkan GPU 变体并保留 CPU 回退；`llama.cpp` 子进程启用前缀 KV Cache 复用、
+  动态输出预算与软取消保热态。
   在 Apple Silicon 上，「管理模型」还提供可选 **MLX** 引擎（按需通过受管 `uv` + `mlx-lm` 准备），
   用于兼容 Safetensors / MLX 格式权重。
   空闲卸载默认 3 分钟（可在弹窗设为 1 分钟 / 3 分钟 / 15 分钟 / 常驻），

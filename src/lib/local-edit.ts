@@ -22,7 +22,8 @@ const protocolTag = /<\/?(?:KEY|think|glossary|br)\s*\/?>/iu
 export interface CompletionResult {
   text: string
   stopped_eos: boolean
-  stopped_limited: boolean
+  stopped_limited?: boolean
+  stopped_limit?: boolean
   context_full: boolean
   interrupted: boolean
   truncated: boolean
@@ -144,7 +145,7 @@ export async function edit(target: NativeContext | EditBackend, request: WorkerR
   const result = await backend.completeChat(messages, maxTokens)
   const suffix = request.profile === 'agenticAsr' && /<KEY>\s*\[[^\[\]\r\n]*\]\s*$/u.exec(result.text)
   const text = suffix ? result.text.slice(0, suffix.index).trimEnd() : result.text
-  if (result.stopped_limited || result.truncated || result.context_full || result.interrupted
+  if (result.stopped_limited || result.stopped_limit || result.truncated || result.context_full || result.interrupted
     || !result.stopped_eos || !text.trim() || protocolTag.test(text)) throw new Error('Incomplete local edit')
   if (prefixCount && text.trim() === acknowledgement) return { text: request.text, prefixCount }
   return { text, prefixCount }

@@ -162,11 +162,10 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 `local.edit(id, text, instructions, prefixes, signal, envelope)` 在隔离的子进程中经 `createWorkerCoordinator`
 串行执行推理（所有引擎合计至多一个常驻进程，空闲时长默认 180 秒并随配置档 `local_runtime` 键持久化；
 关闭 `captureStderr` 以免原生日志将提示词泄漏到 Host 日志）。
-`llama.cpp` 子进程默认开启 `spec_type: 'ngram-simple'`（`spec_draft_n_max: 16`、
-`spec_draft_n_min: 1`）免草稿投机解码、正常 `stopped_eos` 完成后保留 KV Cache 以复用系统指令/示例/参考前缀，
+`llama.cpp` 子进程在正常 `stopped_eos` 完成后保留 KV Cache 以复用系统指令/示例/参考前缀，
 并按 `outputBudgetFor` 根据输入 UTF-8 字节数动态收缩 `n_predict`（96–2,048）；
 收到取消信号时先经 `stopCompletion()` 软中断以保留热态，800 毫秒无响应再强杀。
-`MLX` 子进程在离线环境中维护可裁剪的 `prompt_cache`，
+`MLX` 子进程在离线环境中维护可裁剪的 `prompt_cache`（校验各层统一非布尔整数 `offset`），
 通过同一 `EditBackend` 接口共享 `local-edit.ts` 的消息编排与输出校验。
 三款口述模型都可能将混入同一消息的边界标签或参考说明抄进正文，
 因此子进程校验 `envelope.framedText`，推理时将 `text` 单独放在最后一条用户消息中；
@@ -340,3 +339,42 @@ ACP 仓库的 `fixtures/check-composer.mts` 在浏览器中验证它的两处输
   直接在输入框按 Escape 和点击「保留原文」都应插入完整原文。
 - 在桌面原文模式下停止录音，直接插入转写，模型请求数为零。
   手动模式下录音时改写草稿，丢弃待插入结果保留手改，再次触发冲突并选择插入后可以润色和撤销。
+
+## 双引擎真实权重基准与实机验收 · 2026-12-29
+
+在 Apple M5 Pro（48 GiB 统一内存）隔离缓存目录下，完成全部四款固定提交权重的下载与 SHA-256 校验、
+受管 `uv` Python 3.12 与 `mlx-lm==0.32.2` 环境安装（`7.0 s`，`489.0 MiB`）、24 句双语口述语料（改口、赘词、
+原样保留、术语前缀与长句）基准及 Cordis Host 全链路验收。
+
+- **冷启动与内存占用**（`/usr/bin/time -l`，3 次暖页缓存中位数）：
+  - `local-worker.js`（`@fugood/node-llama-darwin-arm64` 1.8.0，Metal，6 线程）：
+    就绪 `199–269 ms`（首次 Metal 编译 `5.6 s`），`phys_footprint` 空闲/24 句峰值：
+    `raccoon-0.6b-v1.2` `630.6 / 638.1 MiB`，`dictation-polish-0.6b-v8b` `628.4 / 638.8 MiB`，
+    `agenticasr-refiner-1b` `264.5 / 274.6 MiB`。
+  - `native/mlx-worker.py`（`agenticasr-refiner-1b-mlx`，离线 `mlx-int4`）：就绪 `987.2 ms`，
+    `phys_footprint` 空闲/24 句峰值 `958.4 / 1579.8 MiB`，24 句总耗时 `1938.9 ms`（快于同系列 GGUF 的 `2080.8 ms`）。
+- **前缀 KV Cache 复用收益**（2 轮 × 24 句 = 48 次测量）：
+  - `@fugood/node-llama` 1.8.0 在连续同语种无前缀请求上将 `prompt_n` 分别从 `163.2→23.2`（`-85.8%`）、
+    `278.2→23.2`（`-91.7%`）、`282.5→21.5`（`-92.4%`），稳态耗时下降 `14.1%` / `20.5%` / `25.2%`，
+    全量 `p50` 下降 `9.1%` / `11.2%` / `18.0%`。
+    量化模型在 Metal 贪心解码下存在极少量边界浮点抖动（`kv_off` 与 `kv_on` 差异 `0–3/24`，
+    同配置 `spec_off` 与 `spec_ngram` 复测差异亦为 `0–2/24`）。
+  - `native/mlx-worker.py`（修复 `transformers==5.24.1` 的 `BatchEncoding` 非 `dict` 解包与 `count`
+    响应误入 `redirect_stdout(sys.stderr)` 死锁后）`kv_on` 与 `kv_off` 24/24 完全一致，
+    `p50` `75.0→65.4 ms`（`-12.8%`），`mean` `88.4→72.0 ms`（`-18.5%`），稳态均值 `84.0→59.7 ms`（`-28.9%`），
+    术语切换均值 `89.9→69.7 ms`（`-22.5%`），`fidelityPass` 24/24、`<KEY>` 分离 `8/24`、
+    目标命中 `19/24`（高于同系列 GGUF `17/24`）。
+- **为何不在 `local-worker.ts` 传入 `spec_type: 'ngram-simple'`**：实机 `2×2` 消融与 `index.node` 反汇
+  编证实 `@fugood/node-llama` 1.8.0 的 `rnllama` `shouldUseMTP()` 仅放行 `draft-mtp` 与 `draft-simple`，
+  会静默忽略 `ngram-simple`；因此 `local-worker.ts` 已移除无效参数分支。
+  作为上游硬件参照，
+  本机 `llama-server`（build 13368）开启 `--spec-type ngram-simple --spec-draft-n-max 16` 时 12 组全部 `24/24` 无损，
+  叠加在 KV 复用之上将 `p95` 再降 `14.5%–20.9%`，89 字长句 `S11` 加速 `1.84×–2.29×`（`170.3→77.8 ms`、
+  `192.2→84.0 ms`、`161.9→88.2 ms`）。
+- **Cordis Host 全链路实机验收**：`/settings` 列出全部 4 款就绪模型；
+  `/local-models` 双引擎切换、`storedBytes` 校验及 `wake()` 非阻塞预热（`0.76 ms` 返回，
+  `913.3 ms` 完成 MLX 就绪）通过；`agenticasr-refiner-1b-mlx` 5 条 `/polish` 实测（否定改口、
+  三步缩写/数字管线、英文重复、字面 `<KEY>[GitHub]` 直通与术语解析）全部通过；
+  切换至 `raccoon-0.6b-v1.2` 自动驱逐 MLX 进程（`276.9 ms`）并在 MLX 页报告跨引擎 `activeModel`；
+  中途取消（`36.8 ms` 返回 `cancelled`、随后请求正常恢复；
+  该次因取消时请求仍在途 `warmAfterCancel` 为 `false`）与 `idleTimeoutMs: 250` 空闲自动卸载均通过。
