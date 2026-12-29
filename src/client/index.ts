@@ -23,7 +23,7 @@ declare module '@deepseek-ai/cordis' {
 
 const NS = 'dsh-dictation-refine'
 const name = 'plugins.bundle.config'
-export const inject = ['locale', 'slots', 'sessions', 'conversation', 'uiConversation']
+export const inject = ['locale', 'slots']
 
 export function apply(ctx: Context) {
   let ui: UI | undefined

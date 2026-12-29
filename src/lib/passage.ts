@@ -14,7 +14,6 @@ import {
 } from '@miorin/dsh-voice-dictation/refinement'
 import { displayNames, isPlan, type Plan } from './preferences.js'
 import { createDictationRegistry, type PipelineLabel } from './pipeline.js'
-import type { Capture } from './capture.js'
 
 export type NativeDraft = Pick<InputState, 'draft' | 'draftRev' | 'phase' | 'occurrences'>
 type NativeEditor = Pick<InputActions, 'insertText' | 'captureInsertion'>
@@ -149,10 +148,7 @@ export function createPassage(
   native: Transcribe,
   t: Translate,
   getWorkspaceId?: () => string | undefined,
-  capture?: Capture,
 ) {
-  let staged: ReturnType<Capture['prepare']> | undefined
-  let switching = false
   let latestDraft: NativeDraft | undefined
   let isLocked = false
   let mayQuote = true
@@ -181,9 +177,7 @@ export function createPassage(
         const draft = readDraft()
         if (range.revision === undefined || draft?.revision !== range.revision) return { kind: 'failed' }
         const span = { start: range.start, end: range.end, draftRev: range.revision }
-        capture?.replace(span, text, switching ? 'toggle' : 'polish')
         const ok = actions.insertText(text, span)
-        if (!ok) capture?.resetDraft()
         if (ok && lastNativeDictation && range.revision === lastNativeDictation.draftRev) {
           if (range.end <= lastNativeDictation.end) {
             const tailOmitted = range.end === lastNativeDictation.end
@@ -211,7 +205,6 @@ export function createPassage(
 
   function clear() {
     generation++
-    staged = undefined
     latestDraft = undefined
     suspendedSpan = undefined
     lastNativeDictation = undefined
@@ -232,7 +225,6 @@ export function createPassage(
     inflight?.abort()
     inflight = undefined
     try { suspendedSpan = actions.captureInsertion() } catch { suspendedSpan = undefined }
-    staged = capture?.prepare()
     refinement.suspend()
     endPolishing()
   }
@@ -258,8 +250,6 @@ export function createPassage(
 
   async function transcribe(request: unknown, signal: AbortSignal) {
     inflight?.abort()
-    const record = staged ?? capture?.prepare()
-    staged = undefined
     const run = generation
     const workspaceId = getWorkspaceId?.()
     const planAbort = inflight = new AbortController()
@@ -306,15 +296,8 @@ export function createPassage(
     const rawLast = formatted.sentences.at(-1)
     const stage1HadPeriod = Boolean(rawLast && isOmittablePeriod(rawLast.body, rawLast.terminal))
     const plan = loaded && loaded.preferences.mode !== 'raw' ? loaded : undefined
-    function track(text: string, polished: boolean) {
-      const span = suspendedSpan
-      if (record && span && transcript.ok && workspaceId === getWorkspaceId?.()) {
-        record(span, text, original, polished)
-      }
-    }
     if (!plan) {
       const payload = joinPrefix ? `${joinPrefix}${original}` : original
-      track(payload, false)
       const tailOmitted = formatted.omittedTailPeriod
       clear()
       if (currentSpan) {
@@ -341,7 +324,6 @@ export function createPassage(
     const tailOmitted = deliveryText === original
       ? formatted.omittedTailPeriod
       : resolveOmittedTailPeriod(deliveryText, formatted.omittedTailPeriod, stage1HadPeriod, postOpts.smartOmitPeriod === true)
-    track(payload, prepared.outcome?.status === 'polished' && prepared.showing === 'refined')
     suspendedSpan = undefined
     const continueAt = !start || (start.draftRev === span.draftRev && start.start === span.start && start.end === span.end)
       ? { start: span.start, end: span.end, revision: span.draftRev, ...(joinPrefix ? { joinPrefix } : {}) } : undefined
@@ -351,13 +333,8 @@ export function createPassage(
     return payload !== rawText ? { ...transcript, value: { ...transcript.value, text: payload } } : transcript
   }
 
-  function toggleEdit(index?: number) {
-    switching = true
-    try { refinement.toggle(index) } finally { switching = false }
-  }
-
   return {
-    transcribe, apply: refinement.apply, toggleEdit, review: refinement.review,
+    transcribe, apply: refinement.apply, toggleEdit: refinement.toggle, review: refinement.review,
     select, sync, suspend, clear, read: () => view,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
   }

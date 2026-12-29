@@ -80,22 +80,21 @@ It respects phrases in your workspace glossary and uses the public list when Dra
   Each attempt or retry sends the current passage or selection as it reaches the model and may incur charges.
   Earlier steps may already have merged acronyms.
   Loading model lists may also use the network.
-- **Personal terms** are off by default. When enabled, the model can use personal rules
-  that match the transcript and the global and workspace words you select in Draft Glossary.
-  Selected words may accompany every dictation, even when unmentioned.
+- **Personal terms** are off by default. When enabled, the model can use matching rules
+  from project glossaries enabled in Draft Glossary (`.dsh/glossary-extract/plan.json`),
+  plus the current workspace's `selected` words when that workspace is enabled.
+  Selected words may accompany every dictation in that workspace, even when unmentioned.
   Check names before sending. The full transcript takes priority when space is tight.
   Refinement also works without Draft Glossary.
-- **Use examples** is off by default. Manage sentences in **Draft glossary** under **Examples**.
-  Each request may include up to two pinned sentences and three chosen locally for the current passage or selection.
-  The model receives complete sentences, including any you add later.
+- **Use examples** is off by default.
+  Enable project folders containing `.dsh/glossary-extract/plan.json` in **Draft glossary**.
+  Each request may include up to two pinned sentences from the active workspace (when enabled)
+  and three dynamic sentences chosen locally across enabled glossaries for the current passage or selection.
+  The model receives complete sentences, including any updates made to `plan.json` on disk.
   Turning off the model step clears this setting.
 
 Settings apply across the current profile. Changing the destination, switching to automatic sending
 or enabling either reference option requires a new confirmation for a DSH provider.
-To collect examples from sent dictation, open **Draft glossary**, select a workspace and open **Examples**.
-Collection starts off. It keeps short sentences from the native composer with markers for later edits and restorations.
-Unsent drafts, selection-only rewrites and uncertain matches are skipped.
-The glossary stores candidates separately from model references.
 
 ## If the button disappears
 

@@ -86,6 +86,7 @@ function mount(ui?: Record<string, unknown>) {
 test('a missing recorder leaves settings available and all eight locales release on disposal', () => {
   const { bundle, ctx, dispose } = mount()
   assert.equal(bundle.id, manifest.name)
+  assert.deepEqual(bundle.plugin.inject, ['locale', 'slots'])
   assert.equal(ctx.slots.size, 1)
   assert.equal(ctx.slots.require('plugins.bundle.config').options.key, manifest.name)
   const labels = ctx.locale.getNamespace(ns)!
