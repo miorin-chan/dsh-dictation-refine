@@ -111,12 +111,12 @@ test('anything newly sent out waits for consent to exactly that draft', async t 
   assert.equal(server.writes.length, 2)
 
   // Without the model nothing leaves the Host, so references are cleared and no consent is asked.
-  const [acronyms, model] = DEFAULT_PIPELINE.nodes
-  store.edit({ pipeline: { version: 1, nodes: [acronyms, { ...model, enabled: false }] } })
+  const [acronyms, numerals, model] = DEFAULT_PIPELINE.nodes
+  store.edit({ pipeline: { version: 1, nodes: [acronyms, numerals, { ...model, enabled: false }] } })
   await settle()
   assert.equal(server.writes[2].consent, undefined)
   assert.equal(server.writes[2].preferences.useExamples, false)
-  store.edit({ pipeline: { version: 1, nodes: [model, acronyms] } })
+  store.edit({ pipeline: { version: 1, nodes: [model, acronyms, numerals] } })
   await settle()
   assert.equal(server.writes.length, 3)
   assert.deepEqual(disclosures(ready().draft), { statement: 'consent', details: ['modelFirst'] })

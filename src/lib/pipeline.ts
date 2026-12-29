@@ -1,7 +1,9 @@
 import { summarize, type Advisory } from './advisory.js'
 import {
+  CHINESE_NUMERALS_ID,
   SPACED_ACRONYMS_ID,
   chunkMorphism,
+  createChineseNumeralsDefinition,
   createMorphismRegistry,
   createSpacedAcronymsDefinition,
   diffToPatches,
@@ -26,6 +28,7 @@ import {
 } from '@miorin/dsh-voice-dictation'
 
 export {
+  CHINESE_NUMERALS_ID,
   SPACED_ACRONYMS_ID,
   alignPolishedPunctuation,
   diffToPatches,
@@ -41,12 +44,14 @@ export const DEFAULT_PIPELINE: PipelineSpec = {
   version: 1,
   nodes: [
     { id: 'acronyms', morphismId: SPACED_ACRONYMS_ID, enabled: true, config: {} },
+    { id: 'numerals', morphismId: CHINESE_NUMERALS_ID, enabled: true, config: {} },
     { id: 'llm', morphismId: LLM_POLISH_ID, enabled: true, config: {} },
   ],
 }
 
 export type PipelineLabel =
   | 'acronyms' | 'acronymsDesc'
+  | 'numerals' | 'numeralsDesc'
   | 'llmPolish' | 'llmPolishDesc'
 
 function canOmitChunkPeriod(text: string, spans: readonly TextSpan[], target: TextSpan): boolean {
@@ -104,6 +109,15 @@ export function createDictationRegistry(
     label: t?.('acronyms') ?? baseAcronyms.label,
     description: t?.('acronymsDesc') ?? baseAcronyms.description,
   }
+  const baseNumerals = createChineseNumeralsDefinition()
+  const numeralsDef = {
+    ...baseNumerals,
+    maxInstances: 1,
+    schema: { fields: [] },
+    defaultConfig: {},
+    label: t?.('numerals') ?? baseNumerals.label,
+    description: t?.('numeralsDesc') ?? baseNumerals.description,
+  }
   const llmDef: MorphismDefinition<Record<string, unknown>> = {
     id: LLM_POLISH_ID,
     label: t?.('llmPolish') ?? 'Model polish',
@@ -115,7 +129,7 @@ export function createDictationRegistry(
     defaultConfig: {},
     run: llmRun ?? (() => { throw new Error('Model executor not bound') }),
   }
-  return createMorphismRegistry([acronymsDef, llmDef])
+  return createMorphismRegistry([acronymsDef, numeralsDef, llmDef])
 }
 
 const registry = createDictationRegistry()

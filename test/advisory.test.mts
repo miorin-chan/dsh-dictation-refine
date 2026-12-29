@@ -47,6 +47,7 @@ test('notices both added and removed negations, quantities and dates', () => {
     ['周三再说', '周五再说'], ['改到明天', '改到后天'], ['下午三点半', '下午三点'], ['需要两份', '需要三份'],
     ['2026-12-19', '2026-12-18'], ['下周一', '本周一'], ['See you Friday', 'See you Monday'],
     ['3 am', '3 pm'], ['温度 -10 度', '温度 10 度'], ['一百元', '101 元'], ['一百二', '102'], ['保留零三', '保留 3'],
+    ['预算是九万元', '预算是 9000 元'], ['耗时三点五秒', '耗时 35 秒'], ['费率千分之十', '费率 10%'],
   ]) {
     assert.deepEqual(advisory(before, after), [{ before, after }], before)
     assert.deepEqual(advisory(after, before), [{ before: after, after: before }], after)
@@ -63,6 +64,8 @@ test('leaves ordinary cleanup, repeated emphasis and retained negations alone', 
     ['你别，别，别跑啊', '你别跑啊'], ['今天，今天，今天下午改', '今天下午改'], ['不不不要删除', '不要删除'],
     ['2026-12-19', '2026/12/19'], ['I am ready', 'Ready!'], ['一百元', '100 元'], ['第十二版', '第 12 版'],
     ['二〇二六年十二月十九日', '2026年12月19日'], ['两千零三十份', '2030 份'], ['二百零五个', '205 个'],
+    ['预算是九万元', '预算是 90000 元'], ['耗时三点五秒', '耗时 3.5 秒'],
+    ['阈值百分之零点零五', '阈值 0.05%'], ['费率千分之十', '费率 10‰'],
     ['Don’t submit.', 'Do not submit!'], ['This is notepad, notable and none.', 'This is fine.'],
     ['今天使用 Qwen3，版本 1.2。', '今天使用Qwen 3 版本1.2！'], ['', ''], ['。', '先别改。'],
   ]) assert.deepEqual(advisory(before, after), [], before)

@@ -56,12 +56,13 @@ on every line when split to new lines, while multiple sentences on one line keep
 question marks, exclamation marks, ellipses, quotes, decimals and versions stay intact.
 
 Dictation and selections share an ordered list of rewrite steps.
-By default, acronym merging runs before the model.
+By default, acronym merging and Chinese numeral conversion (preserving single characters, idioms, approximations,
+and clock times; see `@miorin/text-morphisms/DESIGN.md`) run locally before the model.
 You can reorder, disable, remove or restore steps.
 Enable **Process short chunks** under **Model polish** when smaller models benefit
 from polishing one short sentence or self-correction chunk at a time within the same wait limit.
-Acronym merging alone needs no model.
-It respects phrases in your workspace glossary and uses the public list when Draft Glossary is absent.
+Local deterministic steps need no model.
+They respect phrases in your workspace glossary; acronym merging uses the public list when Draft Glossary is absent.
 
 - **Apple** processes text on the Mac running the DSH host.
   It requires macOS 26 or newer, Swift and an available system language model.

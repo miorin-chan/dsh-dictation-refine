@@ -8,7 +8,7 @@ import * as plugin from '../index.js'
 import { LocalInstructModels } from '../lib/local-models.js'
 import { frameTranscript } from '../lib/polish.js'
 import { defaults, needsConsent, valid, type Preferences } from '../lib/preferences.js'
-import { DEFAULT_PIPELINE, LLM_POLISH_ID, SPACED_ACRONYMS_ID, modelIndex } from '../lib/pipeline.js'
+import { CHINESE_NUMERALS_ID, DEFAULT_PIPELINE, LLM_POLISH_ID, SPACED_ACRONYMS_ID, modelIndex } from '../lib/pipeline.js'
 
 function extractTranscript(message: string): string {
   const match = /<transcript>\n([\s\S]*?)\n<\/transcript>/.exec(message)
@@ -51,9 +51,9 @@ test('preferences validation and consent rules support pure-local deterministic 
   assert.equal(needsConsent(localOnly, withLlm), true)
   // Reordering or editing spaced-acronyms while keeping the same consented provider does NOT re-prompt consent.
   assert.equal(needsConsent(withLlm, { ...withLlm, pipeline: { version: 1, nodes: [...DEFAULT_PIPELINE.nodes].reverse() } }), false)
-  assert.equal(modelIndex(withLlm), 1)
+  assert.equal(modelIndex(withLlm), 2)
   assert.equal(modelIndex(localOnly), -1)
-  assert.equal(modelIndex({ pipeline: { version: 1, nodes: [{ ...DEFAULT_PIPELINE.nodes[0], enabled: false }, DEFAULT_PIPELINE.nodes[1]] } }), 0)
+  assert.equal(modelIndex({ pipeline: { version: 1, nodes: [{ ...DEFAULT_PIPELINE.nodes[0], enabled: false }, { ...DEFAULT_PIPELINE.nodes[1], enabled: false }, DEFAULT_PIPELINE.nodes[2]] } }), 0)
   for (const change of [{ provider: 'p2' }, { model: 'm2' }, { terms: true }, { useExamples: true }]) {
     assert.equal(needsConsent(withLlm, { ...withLlm, ...change }), true)
   }
@@ -163,24 +163,47 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   assert.equal(llmInputs[0], frameTranscript('打开 API 设置，别发。').prompt)
   assert.equal(fullRes.text, '打开接口配置，发。')
   assert.equal(fullRes.items.length, 1)
-  assert.equal(fullRes.trace.steps.length, 2)
+  assert.equal(fullRes.trace.steps.length, 3)
   assert.equal(fullRes.trace.steps[0].after, '打开 API 设置，别发。')
-  assert.equal(fullRes.trace.steps[1].after, '打开接口配置，发。')
-  assert.ok(fullRes.trace.steps[1].patches.some((p: { meta?: { advisories?: unknown[] } }) => p.meta?.advisories?.length))
+  assert.equal(fullRes.trace.steps[1].morphismId, CHINESE_NUMERALS_ID)
+  assert.equal(fullRes.trace.steps[1].after, '打开 API 设置，别发。')
+  assert.equal(fullRes.trace.steps[2].after, '打开接口配置，发。')
+  assert.ok(fullRes.trace.steps[2].patches.some((p: { meta?: { advisories?: unknown[] } }) => p.meta?.advisories?.length))
+
+  // Default 3-step pipeline converts Chinese numerals before llm-polish: filler cleanup preserves 90000 with zero warnings,
+  // and self-corrections arrive pre-converted as Arabic digits so the model never performs arithmetic.
+  respond = async text => text.replace('呃，', '')
+  const numRes = await api('polish', {
+    revision: 2, trigger: 'manual', sessionId: 's1', text: '呃，预算是九万。',
+  })
+  assert.equal(numRes.status, 'polished')
+  assert.equal(numRes.text, '预算是90000。')
+  assert.equal(numRes.trace.steps[1].after, '呃，预算是90000。')
+  assert.equal(llmInputs.at(-1), frameTranscript('呃，预算是90000。').prompt)
+  assert.equal(numRes.trace.steps[2].patches.some((p: { meta?: { advisories?: unknown[] } }) => p.meta?.advisories?.length), false)
+  assert.deepEqual(numRes.items, [])
+  respond = async text => text.replace('预算是90000，不对，是9000。', '预算是9000。')
+  const repairRes = await api('polish', {
+    revision: 2, trigger: 'manual', sessionId: 's1', text: '预算是九万，不对，是九千。',
+  })
+  assert.equal(repairRes.text, '预算是9000。')
+  assert.equal(llmInputs.at(-1), frameTranscript('预算是90000，不对，是9000。').prompt)
+  assert.ok(repairRes.trace.steps[2].patches.some((p: { meta?: { advisories?: unknown[] } }) => p.meta?.advisories?.length))
+  respond = async text => text.replace(' API 设置', '接口配置').replace('别发', '发')
 
   const preferences = { ...defaults, mode: 'manual', provider: 'mock', model: 'm1', timeoutMs: 500 }
-  const [local, model] = DEFAULT_PIPELINE.nodes
-  for (const node of [local, model, { ...model, enabled: false }, { ...model, morphismId: 'unknown' },
+  const [local, numerals, model] = DEFAULT_PIPELINE.nodes
+  for (const node of [local, numerals, model, { ...model, enabled: false }, { ...model, morphismId: 'unknown' },
     { ...model, timeoutMs: 400 }, { ...model, onError: 'continue' }, { ...local, execution: 'model' }]) {
-    const nodes = [local, model, { ...node, id: 'other' }]
+    const nodes = [local, numerals, model, { ...node, id: 'other' }]
     await api('settings', { revision: 2, preferences: { ...preferences, pipeline: { version: 1, nodes } } }, 400)
   }
   for (const override of [{ timeoutMs: 100 }, { onError: 'continue' }, { execution: 'model' }, { config: { hidden: 1 } }]) {
-    const nodes = [local, { ...model, ...override }]
+    const nodes = [local, numerals, { ...model, ...override }]
     await api('settings', { revision: 2, preferences: { ...preferences, pipeline: { version: 1, nodes } } }, 400)
   }
   assert.equal((await api('plan')).revision, 2)
-  assert.equal(llmInputs.length, 1)
+  assert.equal(llmInputs.length, 3)
 
   const searches: string[] = []
   const sample = '打开 API。'
@@ -371,8 +394,8 @@ test('chunkModel and smartOmitPeriod run bounded model chunks with shared timeou
   assert.equal(result.termCount, 2)
   assert.equal(result.exampleCount, 1)
   assert.deepEqual(result.items, [{ before: '先别发', after: '先发' }])
-  assert.equal(result.trace.steps.length, 2)
-  assert.equal(result.trace.steps[1].morphismId, LLM_POLISH_ID)
+  assert.equal(result.trace.steps.length, 3)
+  assert.equal(result.trace.steps[2].morphismId, LLM_POLISH_ID)
 
   // Verify @miorin/dsh-voice-dictation accepts the trace without falling back.
   let draft = input

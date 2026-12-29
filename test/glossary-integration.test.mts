@@ -233,7 +233,10 @@ test('plan-based glossary and refinement host share global active rules, priorit
     return routes.get(resolved.pathname).fetch(new Request(resolved, init))
   })
   settings.preferences.terms = false
-  settings.preferences.pipeline = { version: 1, nodes: [DEFAULT_PIPELINE.nodes[1]] }
+  settings.preferences.pipeline = {
+    version: 1,
+    nodes: [DEFAULT_PIPELINE.nodes.find(node => node.morphismId === 'llm-polish')!],
+  }
   const draft = { draft: '把截图发到当前绘画里。先别提交', draftRev: 1, phase: 'plain' as const, occurrences: [] }
   const controller = createPassage('session-a', {
     captureInsertion() { throw new Error('not recording') },

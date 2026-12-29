@@ -59,6 +59,7 @@
     },
     "build": {
       "bundledLib": [
+        "advisory.ts",
         "pipeline.ts",
         "references.ts",
         "local-catalog.ts",
@@ -117,7 +118,7 @@
     "@miorin/dsh-plugin-test-kit": "0.1.2",
     "@miorin/dsh-voice-dictation": "0.2.2",
     "@miorin/local-model-cache": "0.1.0",
-    "@miorin/text-morphisms": "0.1.0",
+    "@miorin/text-morphisms": "link:../../packages/text-morphisms",
     "@types/jsdom": "21.1.7",
     "@types/node": "22.20.5",
     "@types/react": "19.3.3",

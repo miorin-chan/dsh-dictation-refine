@@ -101,7 +101,7 @@ await runDisposableWebProfile({
     await click(labelled('更多操作: 模型润色'))
     await shot('more-menu')
     await click(byText('上移', '[role=menuitem]'))
-    assert.deepEqual(await steps(), ['llm-polish', 'spaced-acronyms'])
+    assert.deepEqual(await steps(), ['spaced-acronyms', 'llm-polish', 'chinese-numerals'])
 
     // Sending more, or sending by itself, asks again. Cancelling returns to what was saved.
     const terms = `document.querySelector('.dr-settings [role=switch][aria-label="参考个人术语"]')`

@@ -1,5 +1,7 @@
 // These are hints for the writer, never a verdict on the edited text. Keep
 // offsets into the two originals so each hint can quote the actual wording.
+import { normalizeChineseNumeral } from '@miorin/text-morphisms/core'
+
 interface Token {
   index: number
   key: string
@@ -12,23 +14,11 @@ const words = new RegExp([
   /识别|辨别|鉴别|判别|甄别|特别|类别|级别|差别|性别|告别|离别|(?<!工作|分|社)区别|(?<!部)分别|个别|别人|别的|别名/,
   /未来|无论|不过|不管|千问|禁止|没有/,
   /(?<date>(?:上上?|下下?|本|这)?个?(?:周|星期|礼拜)[一二三四五六日天末]|今天|昨天|明天|前天|后天|今晚|明晚|上午|下午|中午|晚上|(?<=点)半)/,
-  /(?<number>[零〇一二两三四五六七八九十百千万亿]+|(?:(?<![0-9０-９])[-−])?[0-9０-９]+(?:[.．:：][0-9０-９]+)*[%％]?)/,
+  /(?<number>(?:百分之|千分之)[零〇一二两三四五六七八九十百千万亿]+(?:点[零〇一二三四五六七八九]+)*|[零〇一二两三四五六七八九十百千万亿]+(?:点[零〇一二三四五六七八九]+)+|[零〇一二两三四五六七八九十百千万亿]+|(?:(?<![0-9０-９])[-−])?[0-9０-９]+(?:[.．:：][0-9０-９]+)*[%％‰]?)/,
   /[a-z]+(?:['’][a-z]+)?|\p{L}/u,
 ].map(pattern => pattern.source).join('|'), 'giu')
 const negative = /^(?:别|不|没|没有|未|无|勿|禁止|no|not|never|without|cannot|[a-z]+n['’]t)$/u
 const date = /^(?:today|tomorrow|yesterday|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|june|july|august|september|october|november|december)$/u
-const digit = '零一二三四五六七八九'
-// Normalize only unambiguous readings. Leave colloquial forms such as 一百二 for review.
-function numberKey(key: string): string {
-  const value = key.replaceAll('〇', '零').replaceAll('两', '二')
-  if (/^[零一二三四五六七八九]+$/u.test(value)) return [...value].map(ch => digit.indexOf(ch)).join('')
-  const normalized = value.replace(/^十/u, '一十').replace(/[零一二三四五六七八九]/gu, ch => String(digit.indexOf(ch)))
-  const match = /^(?:([1-9])千)?(?:0?([1-9])百)?(?:0?([1-9])十)?(0?[1-9])?$/u.exec(normalized)
-  if (!match || !/[千百十]/u.test(normalized)) return key
-  const [, thousands, hundreds, tens, ones] = match
-  if (ones?.length === 1 && !tens || thousands && !hundreds && tens && !normalized.includes('千0')) return key
-  return String(Number(thousands ?? 0) * 1000 + Number(hundreds ?? 0) * 100 + Number(tens ?? 0) * 10 + Number(ones ?? 0))
-}
 const english = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
   'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty']
 
@@ -44,7 +34,7 @@ function tokenize(text: string): Token[] {
     const watch = negated || !!match.groups?.date || date.test(key) || time || value >= 0 || !!match.groups?.number && count
     if (negated) key = '−'
     else if (match.groups?.date) key = key.replace(/个?(?:周|星期|礼拜)/u, '周').replace('周天', '周日')
-    else if (count && match.groups?.number && !/^[\d−-]/u.test(key)) key = numberKey(key)
+    else if (count && match.groups?.number && !/^[\d−-]/u.test(key)) key = normalizeChineseNumeral(key) ?? key
     else if (value >= 0) key = String(value)
     return { index, start, end, key, watch }
   })

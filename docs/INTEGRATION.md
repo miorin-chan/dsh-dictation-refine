@@ -129,7 +129,7 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 `preferences` 有 `mode`（`raw`、`manual`、`auto`）、`target`（`apple`、`provider`、`local`）、`provider`、`model`、
 `timeoutMs`、`terms`、`useExamples`、`smartOmitPeriod`（默认 `false`）、`sentenceSeparator`（`inline` / `newline`，
 默认 `inline`）、`chunkModel`（默认 `false`）与可选的 `pipeline`（`@miorin/text-morphisms` `PipelineSpec` v1，
-缺省等价于 `[spaced-acronyms（开）→ llm-polish（开）]`）。
+缺省等价于 `[spaced-acronyms（开）→ chinese-numerals（开）→ llm-polish（开）]`）。
 语音输入后处理在客户端 `passage.ts` 及 `miorin/dictation-refine/post-process` 事件中读取，
 即使 `mode === 'raw'` 也对语音转写生效，选区润色则传 `selection: true` 跳过后处理。
 开启 `chunkModel` 后，Host 的 `wrapModelMorphism` 通过 `chunkMorphism` 与 `groupSpansForModel`
@@ -171,7 +171,8 @@ Raccoon 省略示例。
 span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`、`timeout`、`cancelled` 返回原文。
 `items` 展示至多三条去重后的 `{ before, after }`。
 `termCount` 和 `exampleCount` 分别统计所选前缀中的术语和例句。
-`advisory` 分别保留发生变化的输入与输出词元坐标。
+`advisory` 复用 `@miorin/text-morphisms/core` 的 `normalizeChineseNumeral` 识别 `万/亿`、
+小数、百分数与千分数，并分别保留发生变化的输入与输出词元坐标。
 `attachAdvisoriesToPatches` 按补丁累加长度差定位输出区间，以两侧对应的 UTF-16 半开区间挂接提示。
 插入看输出，删除看输入。摘要去重和数量限制不影响各处提示。
 听写和选区通过 `stepTitle` 解析步骤来源。
@@ -211,8 +212,8 @@ span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`�
 从而放行合法的大幅改口删减，同时拦截无关拒答、抢答解释与异常无根膨胀。
 其二，拒答、AI 声明与助手套话检查均以原文为对照，且仅在原文不含第一人称能力词根时拦截直接拒答开头，
 以免误伤说话人自己口述「呃，我没法做这件事 → 我没办法做这件事」。
-其三，一旦判定角色脱离，模型回调直接返回本步输入原文，让模型算子产出空补丁，
-从而保留前置的 `spaced-acronyms` 合并以及 `chunkModel` 模式下其他正常分块的润色结果。
+其三，一旦判定角色脱离，模型回调直接返回本步输入原文，让模型算子产出空补丁，从而保留前置的 `spaced-acronyms` 合并、
+`chinese-numerals` 转写以及 `chunkModel` 模式下其他正常分块的润色结果。
 
 启用缩写或参考时，Host 调用一次 `ctx.serial('miorin/glossary/resolve', request, signal)`。
 请求带 `sessionId`、可选 `workspaceId` 和三个视图开关 `acronyms`、`references`、`examples`。

@@ -75,8 +75,8 @@ importers:
         specifier: 0.1.0
         version: 0.1.0
       '@miorin/text-morphisms':
-        specifier: 0.1.0
-        version: 0.1.0(react@19.3.1)
+        specifier: link:../../packages/text-morphisms
+        version: link:../../packages/text-morphisms
       '@types/jsdom':
         specifier: 21.1.7
         version: 21.1.7
@@ -981,15 +981,6 @@ packages:
   '@miorin/local-model-cache@0.1.0':
     resolution: {integrity: sha512-PlY0dOceO+TlRr332ngcMIKBKfBmt8/iaHk+KaU3OmjVxKN+pHsr5+Kou+eMwa1f5ScgklVGxiIjG5NH5kRrOg==}
     engines: {node: '>=22.18.0'}
-
-  '@miorin/text-morphisms@0.1.0':
-    resolution: {integrity: sha512-j1XLO/jzn08A2Duxqc5npLBWylhanma/fa4+gZwd37xWo9jjQUgIzTNdSYuevJyeDk+K0UrDXzSWg7vzGUEKzw==}
-    engines: {node: '>=22.18.0'}
-    peerDependencies:
-      react: ^18.3.0 || ^19.0.0
-    peerDependenciesMeta:
-      react:
-        optional: true
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
@@ -2112,10 +2103,6 @@ snapshots:
   '@miorin/dsh-voice-dictation@0.2.2': {}
 
   '@miorin/local-model-cache@0.1.0': {}
-
-  '@miorin/text-morphisms@0.1.0(react@19.3.1)':
-    optionalDependencies:
-      react: 19.3.1
 
   '@standard-schema/spec@1.1.0': {}
 
