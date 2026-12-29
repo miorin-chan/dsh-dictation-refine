@@ -33,6 +33,8 @@
     "lib/references.js",
     "lib/polish.js",
     "native/apple-helper.swift",
+    "native/mlx-worker.py",
+    "requirements-mlx.txt",
     "cordis.patch.yml",
     "atlas/settings.json",
     "locale/*.json",
@@ -63,6 +65,7 @@
         "pipeline.ts",
         "references.ts",
         "local-catalog.ts",
+        "local-inference.ts",
         "local-models.ts"
       ],
       "externalRelativeLib": true
@@ -91,9 +94,13 @@
     "@fugood/node-llama-darwin-arm64": "1.8.0",
     "@fugood/node-llama-darwin-x64": "1.8.0",
     "@fugood/node-llama-linux-arm64": "1.8.0",
+    "@fugood/node-llama-linux-arm64-vulkan": "1.8.0",
     "@fugood/node-llama-linux-x64": "1.8.0",
+    "@fugood/node-llama-linux-x64-vulkan": "1.8.0",
     "@fugood/node-llama-win32-arm64": "1.8.0",
-    "@fugood/node-llama-win32-x64": "1.8.0"
+    "@fugood/node-llama-win32-arm64-vulkan": "1.8.0",
+    "@fugood/node-llama-win32-x64": "1.8.0",
+    "@fugood/node-llama-win32-x64-vulkan": "1.8.0"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.3.0",
@@ -117,7 +124,7 @@
     "@miorin/dsh-plugin-knobs-ui": "0.1.5",
     "@miorin/dsh-plugin-test-kit": "0.1.2",
     "@miorin/dsh-voice-dictation": "0.2.2",
-    "@miorin/local-model-cache": "0.1.0",
+    "@miorin/local-model-cache": "link:../../packages/local-model-cache",
     "@miorin/text-morphisms": "link:../../packages/text-morphisms",
     "@types/jsdom": "21.1.7",
     "@types/node": "22.20.5",

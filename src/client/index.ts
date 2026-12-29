@@ -4,6 +4,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { VoicePostProcessPlan, VoiceRefinementPlan } from '@miorin/dsh-voice-dictation'
+import { fetchBridge } from '@miorin/dsh-http-bridge/client'
 import { LABELS } from './labels.js'
 import { createSettings, type UI } from './settings.js'
 import { registerVoice } from './voice.js'
@@ -29,7 +30,15 @@ export function apply(ctx: Context) {
   ctx.effect(() => () => lifetime.abort())
   ctx.on('miorin/dictation-refine/plan', (sessionId, signal, workspaceId) => {
     const tr = ctx.locale.bind(NS)
-    return forEditor(sessionId, AbortSignal.any([signal, lifetime.signal]), tr, workspaceId)
+    return forEditor(sessionId, AbortSignal.any([signal, lifetime.signal]), tr, workspaceId, () => {
+      try {
+        void fetchBridge(new URL('api/dictation-refine/local-models', document.baseURI), {
+          method: 'POST',
+          json: { action: 'wake' },
+          signal: AbortSignal.timeout(3000),
+        }).catch(() => {})
+      } catch { /* best-effort prewarm */ }
+    })
   })
   ctx.on('miorin/dictation-refine/post-process', signal =>
     postProcessForEditor(AbortSignal.any([signal, lifetime.signal])))

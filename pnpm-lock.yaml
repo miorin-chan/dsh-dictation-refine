@@ -72,8 +72,8 @@ importers:
         specifier: 0.2.2
         version: 0.2.2
       '@miorin/local-model-cache':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: link:../../packages/local-model-cache
+        version: link:../../packages/local-model-cache
       '@miorin/text-morphisms':
         specifier: link:../../packages/text-morphisms
         version: link:../../packages/text-morphisms
@@ -114,13 +114,25 @@ importers:
       '@fugood/node-llama-linux-arm64':
         specifier: 1.8.0
         version: 1.8.0
+      '@fugood/node-llama-linux-arm64-vulkan':
+        specifier: 1.8.0
+        version: 1.8.0
       '@fugood/node-llama-linux-x64':
+        specifier: 1.8.0
+        version: 1.8.0
+      '@fugood/node-llama-linux-x64-vulkan':
         specifier: 1.8.0
         version: 1.8.0
       '@fugood/node-llama-win32-arm64':
         specifier: 1.8.0
         version: 1.8.0
+      '@fugood/node-llama-win32-arm64-vulkan':
+        specifier: 1.8.0
+        version: 1.8.0
       '@fugood/node-llama-win32-x64':
+        specifier: 1.8.0
+        version: 1.8.0
+      '@fugood/node-llama-win32-x64-vulkan':
         specifier: 1.8.0
         version: 1.8.0
 
@@ -912,9 +924,19 @@ packages:
     cpu: [x64]
     os: [darwin]
 
+  '@fugood/node-llama-linux-arm64-vulkan@1.8.0':
+    resolution: {integrity: sha512-paz2uUEsDR8EQkNu2d09JSj/AMxnCNgI2FmkIJb7EpEGEt/pvVxrK8mwNXZwj03MMAP2JXZi/8/kav9V8vnOqA==}
+    cpu: [arm64]
+    os: [linux]
+
   '@fugood/node-llama-linux-arm64@1.8.0':
     resolution: {integrity: sha512-RgR5K514V1hHb/PJPic84wrJfdsF3yaJuWehJKmBRXIWTkdrZCNgIRAbSuoO7735g4ve9S/5Kqth/HQy0WUPeg==}
     cpu: [arm64]
+    os: [linux]
+
+  '@fugood/node-llama-linux-x64-vulkan@1.8.0':
+    resolution: {integrity: sha512-A3AoaaVzjYD9csxDrYrWBhrMeiwlwHtVzsaxB8rQMvlpJSijK7oEqMRy9YtRyp1pN0wYfnAEfdeZg4decHn88A==}
+    cpu: [x64]
     os: [linux]
 
   '@fugood/node-llama-linux-x64@1.8.0':
@@ -922,9 +944,19 @@ packages:
     cpu: [x64]
     os: [linux]
 
+  '@fugood/node-llama-win32-arm64-vulkan@1.8.0':
+    resolution: {integrity: sha512-UFwJz0gDo8kI998MfLF0BK6Xx7Y8/u12hsQCrEHsp8FJSwUeVyQ6yLNLBjVGYaAHCivv30TZGOutE6SRr4dq4Q==}
+    cpu: [arm64]
+    os: [win32]
+
   '@fugood/node-llama-win32-arm64@1.8.0':
     resolution: {integrity: sha512-QVN4GCsfkunKo9kA8BYd+pG951D8EgHavJmHA+MuqLZ7B8vuUgg4Dv46ju1yD2piXQaswcSLVdwum1TDF1D7Bg==}
     cpu: [arm64]
+    os: [win32]
+
+  '@fugood/node-llama-win32-x64-vulkan@1.8.0':
+    resolution: {integrity: sha512-5gvgJTY3KRlA8Fqw5Gb5A5ap9b9YVnAGGDm5r8Yj/J/r4TKdGgwDTHLKuf1U8gHMZcbsxbN3llOD1f99tIkPhA==}
+    cpu: [x64]
     os: [win32]
 
   '@fugood/node-llama-win32-x64@1.8.0':
@@ -977,10 +1009,6 @@ packages:
   '@miorin/dsh-voice-dictation@0.2.2':
     resolution: {integrity: sha512-fPPGyttPJ17p943SAx/Kk9Nv1oeYGGFBcE6jDfqa8cYpaiSVzp43D9Tgi/onLeacmP3QqTqRXDMz4TgweVXxmg==}
     engines: {node: ^22.18.0 || >=24.11.0}
-
-  '@miorin/local-model-cache@0.1.0':
-    resolution: {integrity: sha512-PlY0dOceO+TlRr332ngcMIKBKfBmt8/iaHk+KaU3OmjVxKN+pHsr5+Kou+eMwa1f5ScgklVGxiIjG5NH5kRrOg==}
-    engines: {node: '>=22.18.0'}
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
@@ -2066,13 +2094,25 @@ snapshots:
   '@fugood/node-llama-darwin-x64@1.8.0':
     optional: true
 
+  '@fugood/node-llama-linux-arm64-vulkan@1.8.0':
+    optional: true
+
   '@fugood/node-llama-linux-arm64@1.8.0':
+    optional: true
+
+  '@fugood/node-llama-linux-x64-vulkan@1.8.0':
     optional: true
 
   '@fugood/node-llama-linux-x64@1.8.0':
     optional: true
 
+  '@fugood/node-llama-win32-arm64-vulkan@1.8.0':
+    optional: true
+
   '@fugood/node-llama-win32-arm64@1.8.0':
+    optional: true
+
+  '@fugood/node-llama-win32-x64-vulkan@1.8.0':
     optional: true
 
   '@fugood/node-llama-win32-x64@1.8.0':
@@ -2101,8 +2141,6 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
 
   '@miorin/dsh-voice-dictation@0.2.2': {}
-
-  '@miorin/local-model-cache@0.1.0': {}
 
   '@standard-schema/spec@1.1.0': {}
 

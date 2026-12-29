@@ -7,9 +7,16 @@ import { basename, dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
-import { createModelCache, defineModel, huggingFace, type ModelCache } from '@miorin/local-model-cache'
-import { models, type LocalInstructModel } from '../lib/local-catalog.js'
-import { Inference, nativeBinding } from '../lib/local-inference.js'
+import {
+  createModelCache,
+  defineModel,
+  huggingFace,
+  type ManagedPythonRuntime,
+  type ModelCache,
+  type PythonRuntimeStatus,
+} from '@miorin/local-model-cache'
+import { allLocalModels, ggufModels, mlxModels, models, type LocalInstructModel } from '../lib/local-catalog.js'
+import { Inference, nativeBinding, resolveLlamaTarget } from '../lib/local-inference.js'
 import { LocalInstructModels } from '../lib/local-models.js'
 import { LOCAL_MODEL_NAMES } from '../lib/preferences.js'
 import * as plugin from '../index.js'
@@ -31,7 +38,7 @@ function tempDir(t: TestContext) {
 function fixtureSpec(name: string, data: Buffer): LocalInstructModel {
   const file = `${name}.gguf`
   return {
-    id: name, name: name.toUpperCase(), bytes: data.length, file, profile: 'dictationPolish',
+    id: name, name: name.toUpperCase(), engine: 'gguf', bytes: data.length, file, profile: 'dictationPolish',
     model: defineModel({
       id: name,
       source: { type: 'huggingface', repo: 'org/models', revision: 'a'.repeat(40) },
@@ -40,7 +47,62 @@ function fixtureSpec(name: string, data: Buffer): LocalInstructModel {
   }
 }
 
-test('the download list pins the three dictation GGUFs, matches client display names, and rejects retired IDs', async () => {
+function fakePythonRuntime(initial: PythonRuntimeStatus = 'required'): ManagedPythonRuntime & { installs: number } {
+  let status = initial
+  return {
+    target: undefined,
+    runtimeDirectory: '/fake/mlx-runtime',
+    pythonPath: '/fake/mlx-runtime/venv/bin/python',
+    managed: true,
+    installs: 0,
+    get status() { return status },
+    async check() {
+      if (status === 'ready') return true
+      status = 'required'
+      return false
+    },
+    async install() {
+      this.installs += 1
+      status = 'ready'
+    },
+    reset() { status = 'unchecked' },
+  }
+}
+
+test('resolveLlamaTarget picks Metal on Apple Silicon, prefers Vulkan on Linux/Windows, and falls back to CPU', () => {
+  const available = (specs: readonly string[]) => (spec: string) => {
+    if (specs.includes(spec)) return `/pkg/${spec}/index.node`
+    throw new Error('missing')
+  }
+
+  assert.deepEqual(
+    resolveLlamaTarget({ platform: 'darwin', arch: 'arm64' }, { resolve: available(['@fugood/node-llama-darwin-arm64']) }),
+    { binding: '/pkg/@fugood/node-llama-darwin-arm64/index.node', accelerator: 'metal', cpuOnly: false },
+  )
+  assert.deepEqual(
+    resolveLlamaTarget({ platform: 'darwin', arch: 'arm64' }, { cpuOnly: true, resolve: available(['@fugood/node-llama-darwin-arm64']) }),
+    { binding: '/pkg/@fugood/node-llama-darwin-arm64/index.node', accelerator: 'cpu', cpuOnly: true },
+  )
+  assert.deepEqual(
+    resolveLlamaTarget({ platform: 'darwin', arch: 'x64' }, { resolve: available(['@fugood/node-llama-darwin-x64']) }),
+    { binding: '/pkg/@fugood/node-llama-darwin-x64/index.node', accelerator: 'cpu', cpuOnly: true },
+  )
+  for (const [platform, arch] of [['linux', 'x64'], ['linux', 'arm64'], ['win32', 'x64'], ['win32', 'arm64']] as const) {
+    const base = `@fugood/node-llama-${platform}-${arch}`
+    const vulkan = `${base}-vulkan`
+    assert.deepEqual(
+      resolveLlamaTarget({ platform, arch }, { resolve: available([base, vulkan]) }),
+      { binding: `/pkg/${vulkan}/index.node`, cpuBinding: `/pkg/${base}/index.node`, accelerator: 'vulkan', cpuOnly: false },
+    )
+    assert.deepEqual(
+      resolveLlamaTarget({ platform, arch }, { resolve: available([base]) }),
+      { binding: `/pkg/${base}/index.node`, accelerator: 'cpu', cpuOnly: true },
+    )
+  }
+  assert.equal(resolveLlamaTarget({ platform: 'freebsd', arch: 'x64' }, { resolve: available([]) }), undefined)
+})
+
+test('the dual-engine download list pins three GGUFs plus AgenticASR MLX, matches display names, and rejects retired IDs', async () => {
   const cache: ModelCache = {
     root: '/fake',
     inspect: async model => ({ state: 'missing', directory: `/fake/${model.id}`, readOnly: false, storedBytes: 0, totalBytes: 0 }),
@@ -50,6 +112,7 @@ test('the download list pins the three dictation GGUFs, matches client display n
   }
   const local = new LocalInstructModels(cache)
   const catalog = await local.list()
+  assert.deepEqual(catalog.engines, ['gguf'])
   assert.deepEqual(catalog.models.map(m => [m.id, m.profile, m.name, m.bytes]), [
     ['raccoon-0.6b-v1.2', 'raccoon', 'Raccoon 0.6B v1.2', 444414912],
     ['dictation-polish-0.6b-v8b', 'dictationPolish', 'Dictation Polish 0.6B v8b', 639446880],
@@ -57,10 +120,11 @@ test('the download list pins the three dictation GGUFs, matches client display n
   ])
   assert.deepEqual(
     LOCAL_MODEL_NAMES,
-    Object.fromEntries(models.map(m => [m.id, m.name])),
+    Object.fromEntries(allLocalModels.map(m => [m.id, m.name])),
   )
-  for (const spec of models) {
+  for (const spec of ggufModels) {
     assert.equal(spec.id, spec.model.id)
+    assert.equal(spec.engine, 'gguf')
     assert.equal(spec.model.source?.type, 'huggingface')
     assert.match(spec.model.source?.revision ?? '', /^[0-9a-f]{40}$/)
     assert.equal(spec.model.files.length, 1)
@@ -70,11 +134,85 @@ test('the download list pins the three dictation GGUFs, matches client display n
     assert.equal(file.bytes, spec.bytes)
     assert.match(file.sha256, /^[0-9a-f]{64}$/)
   }
+  assert.equal(mlxModels.length, 1)
+  const [mlxSpec] = mlxModels
+  assert.equal(mlxSpec.id, 'agenticasr-refiner-1b-mlx')
+  assert.equal(mlxSpec.bytes, 685_656_195)
+  assert.equal(mlxSpec.model.source?.type, 'huggingface')
+  assert.match(mlxSpec.model.source?.revision ?? '', /^[0-9a-f]{40}$/)
+  assert.equal(mlxSpec.model.files.length, 7)
+  for (const file of mlxSpec.model.files) {
+    assert.ok('remotePath' in file && file.remotePath?.startsWith('mlx-int4/'))
+    assert.match(file.sha256, /^[0-9a-f]{64}$/)
+  }
   for (const old of ['qwen2.5-0.5b-instruct', 'qwen2.5-1.5b-instruct']) {
     await assert.rejects(local.manage({ id: old, action: 'download' }, signal), /Unknown local model/)
     await assert.rejects(local.run(old, { text: '开会', instructions: '整理', prefixes: [] }, signal), /Local model unavailable/)
   }
   await local.close()
+})
+
+test('dual-engine management switches engines, prepares MLX runtime, persists idle unload, and guards wake', async t => {
+  const mlxSpec = mlxModels[0]
+  const installed = new Set<string>([mlxSpec.id])
+  const persisted: Array<{ engine: string; idleTimeoutMs: number }> = []
+  const mlxRuntime = fakePythonRuntime('required')
+  const fakeCache: ModelCache = {
+    root: '/fake',
+    inspect: async model => installed.has(model.id)
+      ? { state: 'ready', directory: `/fake/${model.id}`, readOnly: false, storedBytes: model.files.reduce((s, f) => s + f.bytes, 0), totalBytes: model.files.reduce((s, f) => s + f.bytes, 0) }
+      : { state: 'missing', directory: `/fake/${model.id}`, readOnly: false, storedBytes: 0, totalBytes: model.files.reduce((s, f) => s + f.bytes, 0) },
+    resolve: async model => `/fake/${model.id}`,
+    download: async model => { installed.add(model.id); return `/fake/${model.id}` },
+    remove: async () => 0,
+  }
+  const runCalls: string[] = []
+  t.mock.method(Inference.prototype, 'run', async (target: { engine: string }) => {
+    runCalls.push(target.engine)
+    return { text: '', prefixCount: 0 }
+  })
+  const local = new LocalInstructModels(fakeCache, allLocalModels, {
+    engines: ['gguf', 'mlx'],
+    mlxRuntime,
+    onPersist: state => { persisted.push(state) },
+  })
+  t.after(() => local.close())
+
+  // Files on disk without an initialized MLX runtime stay unprepared and cannot be woken.
+  assert.deepEqual(await local.readyModels(), [])
+  assert.equal(await local.wake(mlxSpec.id), false)
+  assert.equal(await local.wake(id), false)
+  assert.equal(mlxRuntime.installs, 0)
+  assert.equal(runCalls.length, 0)
+
+  const switched = await local.manage({ action: 'engine', engine: 'mlx' }, signal)
+  assert.equal(switched.engine, 'mlx')
+  assert.deepEqual(switched.engines, ['gguf', 'mlx'])
+  assert.equal(switched.models.length, 1)
+  assert.equal(switched.models[0].phase, 'unprepared')
+  assert.equal(switched.models[0].removable, true)
+  assert.equal(persisted.at(-1)?.engine, 'mlx')
+
+  // Prepare installs the Python runtime and transitions the existing snapshot to ready.
+  await local.manage({ action: 'prepare', id: mlxSpec.id }, signal)
+  while (local.entries.find(e => e.id === mlxSpec.id)?.phase === 'preparing') {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  assert.equal(mlxRuntime.installs, 1)
+  const prepared = await local.list()
+  assert.equal(prepared.runtime, 'ready')
+  assert.equal(prepared.models[0].phase, 'ready')
+  assert.deepEqual(await local.readyModels(), [{ id: mlxSpec.id, name: mlxSpec.name }])
+
+  // Now wake succeeds for the ready MLX model without downloading anything.
+  assert.equal(await local.wake(mlxSpec.id), true)
+  assert.deepEqual(runCalls, ['mlx'])
+
+  // Idle timeout validates and persists cleanly.
+  await assert.rejects(local.manage({ action: 'idle', idleTimeoutMs: -1 }, signal), /integer/)
+  const afterIdle = await local.manage({ action: 'idle', idleTimeoutMs: 60_000 }, signal)
+  assert.equal(afterIdle.idleTimeoutMs, 60_000)
+  assert.deepEqual(persisted.at(-1), { engine: 'mlx', idleTimeoutMs: 60_000 })
 })
 
 test('built-in local-models route validates requests, honors dataRoot and DSH_HOME fallback, and cleans up on dispose', async t => {
@@ -105,6 +243,8 @@ test('built-in local-models route validates requests, honors dataRoot and DSH_HO
     body && { method: 'POST', headers: { 'Content-Type': type }, body: JSON.stringify(body) }))
   assert.equal((await call({}, 'text/plain')).status, 415)
   assert.equal((await call({ action: 'register', id })).status, 400)
+  assert.equal((await call({ action: 'engine', engine: 'onnx' })).status, 400)
+  assert.equal((await call({ action: 'idle', idleTimeoutMs: -5 })).status, 400)
   assert.equal((await call({ action: 'download', id: '../outside' })).status, 409)
   const catalog = await (await call()).json()
   assert.equal(catalog.supported, !!nativeBinding())
@@ -115,7 +255,9 @@ test('built-in local-models route validates requests, honors dataRoot and DSH_HO
 
   // Explicit relative dataRoot is rejected without falling back to DSH_HOME.
   const bad = await ctx.plugin(plugin, { dataRoot: 'relative/path' })
-  assert.deepEqual(await (await call()).json(), { supported: false, models: [] })
+  const badCatalog = await (await call()).json()
+  assert.equal(badCatalog.supported, false)
+  assert.deepEqual(badCatalog.models, [])
   await bad.dispose()
 
   // Omitted dataRoot falls back to DSH_HOME/dictation-refine.
@@ -182,8 +324,8 @@ test('real local-model-cache supports resumable download, verified execution, co
   const local = new LocalInstructModels(cache, [spec])
   t.after(() => local.close())
   const seenPaths: string[] = []
-  const inference = t.mock.method(Inference.prototype, 'run', async (path: string) => {
-    seenPaths.push(path)
+  const inference = t.mock.method(Inference.prototype, 'run', async (target: { engine: 'gguf'; path: string }) => {
+    seenPaths.push(target.path)
     return { text: '开会。', prefixCount: 0 }
   })
 
@@ -242,13 +384,13 @@ test('concurrent runs queue serially, queued aborts stay isolated, and removal w
       return bytes
     },
   }
-  const local = new LocalInstructModels(fakeCache)
+  const local = new LocalInstructModels(fakeCache, ggufModels)
   t.after(() => local.close())
   const pending = Promise.withResolvers<{ text: string; prefixCount: number }>()
   const calls: string[] = []
-  t.mock.method(Inference.prototype, 'run', async (path: string, req: { text: string } | null) => {
-    calls.push(`${path}:${req?.text ?? 'warm'}`)
-    return path.includes(id) && !req ? pending.promise : { text: req?.text ?? '', prefixCount: 0 }
+  t.mock.method(Inference.prototype, 'run', async (target: { engine: 'gguf'; path: string }, req: { text: string } | null) => {
+    calls.push(`${target.path}:${req?.text ?? 'warm'}`)
+    return target.path.includes(id) && !req ? pending.promise : { text: req?.text ?? '', prefixCount: 0 }
   })
   await local.list()
   const warming = local.manage({ action: 'warm', id }, signal)
@@ -269,10 +411,12 @@ test('concurrent runs queue serially, queued aborts stay isolated, and removal w
   await warming
   assert.deepEqual(await queuedEdit, { text: '开会', prefixCount: 0 })
   await queuedSwitch
+  const firstSpec = ggufModels[0]
+  const secondSpec = ggufModels[1]
   assert.deepEqual(calls, [
-    `${join(`/fake/${id}`, models[0].file)}:warm`,
-    `${join(`/fake/${id}`, models[0].file)}:开会`,
-    `${join(`/fake/${second.id}`, models[1].file)}:warm`,
+    `${join(`/fake/${id}`, firstSpec.engine === 'gguf' ? firstSpec.file : '')}:warm`,
+    `${join(`/fake/${id}`, firstSpec.engine === 'gguf' ? firstSpec.file : '')}:开会`,
+    `${join(`/fake/${second.id}`, secondSpec.engine === 'gguf' ? secondSpec.file : '')}:warm`,
   ])
 
   await assert.rejects(local.manage({ action: 'remove', id, confirmBytes: bytes - 1 }, signal))
@@ -294,7 +438,7 @@ test('disabling the plugin cancels a pending download and leaves existing models
     }),
     remove: async () => 0,
   }
-  const local = new LocalInstructModels(fakeCache)
+  const local = new LocalInstructModels(fakeCache, ggufModels)
   await local.list()
   await local.manage({ id, action: 'download' }, signal)
   await assert.rejects(local.manage({ id: second.id, action: 'download' }, signal))

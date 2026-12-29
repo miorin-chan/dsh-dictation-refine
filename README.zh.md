@@ -57,19 +57,25 @@ ACP 会话和边记部提供同样的按钮和对照。
   下载可取消并支持断点续传，停用插件会释放推理进程并保留文件。
   权重存放在 `$DSH_HOME/dictation-refine/models/`（由 `cordis.patch.yml` 注入 `dataRoot`，
   保留 `DSH_HOME` 回退），同一主目录下的配置档共用文件。
-  Apple Silicon Mac 默认开启 Metal GPU 加速（不可用时自动回退 CPU），Intel Mac、
-  Windows 和 Linux 使用 CPU 推理，空闲三分钟后自动释放内存。
+  Apple Silicon Mac 默认开启 Metal GPU 加速（不可用时自动回退 CPU），
+  Windows 和 Linux 优先选用 Vulkan GPU 变体并保留 CPU 回退；`llama.cpp` 子进程启用免草稿 N-gram 投机解码、
+  前缀 KV Cache 复用、动态输出预算与软取消保热态。
+  在 Apple Silicon 上，「管理模型」还提供可选 **MLX** 引擎（按需通过受管 `uv` + `mlx-lm` 准备），
+  用于兼容 Safetensors / MLX 格式权重。
+  空闲卸载默认 3 分钟（可在弹窗设为 1 分钟 / 3 分钟 / 15 分钟 / 常驻），
+  自动模式选用本地模型时会在开始录音阶段于后台单飞唤醒已就绪模型。
   点 **返回选择型号** 后，草稿会保留，列表会刷新。
   选定型号后生效。点 **取消** 可放弃未保存的改动。
   更换型号时也可从这里进入管理，改选前仍使用原设置。
   首次切入时若等待时间仍为默认的 3 秒，会调至 15 秒。
   请核对日期和否定词。下载和预热不会更改选择，也不会向 DSH 登记模型。
 
-  | 模型 | 下载量 | 适用场景 | 权重许可 |
-  | --- | ---: | --- | --- |
-  | [Diction Labs Raccoon 0.6B v1.2](https://huggingface.co/DictionLabs/Raccoon-0.6B) | 444.4 MB | 日常听写，清理停顿词，保留明确改口后的说法 | [CC BY-NC 4.0，仅限非商用](https://huggingface.co/DictionLabs/Raccoon-0.6B#license) |
-  | [Dictation Polish 0.6B v8b](https://huggingface.co/liangyue36/qwen3-0.6b-dictation-polish-GGUF) | 639.4 MB | 尽量保留强调，有时会留下无意的重复 | Apache-2.0 |
-  | [AgenticASR Refiner 1B](https://huggingface.co/MigoXV/AgenticASR-Refiner-GGUF) | 688.1 MB | 更积极地清理重复，有时会删掉强调或遗漏细节 | Apache-2.0 |
+  | 模型 | 引擎 | 下载量 | 适用场景 | 权重许可 |
+  | --- | --- | ---: | --- | --- |
+  | [Diction Labs Raccoon 0.6B v1.2](https://huggingface.co/DictionLabs/Raccoon-0.6B) | `llama.cpp` | 444.4 MB | 日常听写，清理停顿词，保留明确改口后的说法 | [CC BY-NC 4.0，仅限非商用](https://huggingface.co/DictionLabs/Raccoon-0.6B#license) |
+  | [Dictation Polish 0.6B v8b](https://huggingface.co/liangyue36/qwen3-0.6b-dictation-polish-GGUF) | `llama.cpp` | 639.4 MB | 尽量保留强调，有时会留下无意的重复 | Apache-2.0 |
+  | [AgenticASR Refiner 1B](https://huggingface.co/MigoXV/AgenticASR-Refiner-GGUF) | `llama.cpp` | 688.1 MB | 更积极地清理重复，有时会删掉强调或遗漏细节 | Apache-2.0 |
+  | [AgenticASR Refiner 1B (MLX)](https://huggingface.co/Andrew0425/AgenticASR-Refiner) | `MLX`（Apple Silicon） | 685.7 MB | 官方 `mlx-int4` Safetensors 权重，用于 MLX 引擎验收 | Apache-2.0 |
 
 此前选过旧版「本地指令模型」下架的 Qwen2.5 或旧目录中的权重时，需要重新下载并选用上述型号；原文件不会自动删除或重定向。
 - **DSH 模型**使用 DSH 已登记的列表，由你选择服务商和模型并确认发送范围。

@@ -3,9 +3,10 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type { DomainTableSpec } from '@deepseek-ai/dsh-storage-domain'
 import { jsonResponse, readJsonObjectBody, registerFetchRoute } from '@miorin/dsh-http-bridge/host'
 import { defineZodLikeSchema } from '@miorin/dsh-plugin-knobs-ui/host'
+import { parseIdleTimeoutMs } from '@miorin/local-model-cache'
 import { isAbsolute, join } from 'node:path'
 import { createAppleBridge, isMacHost } from '../lib/apple.js'
-import { openLocal } from '../lib/local-models.js'
+import { DEFAULT_LOCAL_IDLE_MS, openLocal, type LocalConfig, type LocalRuntimePreferences } from '../lib/local-models.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
 import { defaults, needsConsent, readChoice, readPlan, type Choice, type Settings } from '../lib/preferences.js'
 import { buildInstructions, frameTranscript, isFidelityPreserved, polish, polishExample, unwrapTranscript } from '../lib/polish.js'
@@ -26,11 +27,18 @@ import {
 export const name = 'dictation-refine'
 export const inject = ['storageDomain', 'connection']
 
-export interface Config {
-  dataRoot?: string
+export interface Config extends LocalConfig {}
+
+function isLocalRuntimeRecord(value: unknown): value is LocalRuntimePreferences & { kind: 'local-runtime' } {
+  if (!value || typeof value !== 'object') return false
+  const row = value as { kind?: unknown; engine?: unknown; idleTimeoutMs?: unknown }
+  if (row.kind !== 'local-runtime') return false
+  if (row.engine !== 'gguf' && row.engine !== 'mlx') return false
+  try { parseIdleTimeoutMs(row.idleTimeoutMs, 'Local idleTimeoutMs'); return true } catch { return false }
 }
 
 const valueSchema = defineZodLikeSchema<unknown, DomainTableSpec<string, unknown>['valueSchema']>(value => {
+  if (isLocalRuntimeRecord(value)) return value
   readChoice(value)
   return value
 })
@@ -47,7 +55,16 @@ export async function apply(ctx: Context, config: Config = {}) {
   const cacheDir = typeof config.dataRoot === 'string' && isAbsolute(config.dataRoot)
     ? join(config.dataRoot, 'apple-helper') : undefined
   const apple = createAppleBridge({ cacheDir })
-  const local = openLocal(ctx, config)
+  const savedRuntimeRaw = choices.get('local_runtime')
+  const savedRuntime = isLocalRuntimeRecord(savedRuntimeRaw)
+    ? { initialEngine: savedRuntimeRaw.engine, initialIdleTimeoutMs: savedRuntimeRaw.idleTimeoutMs }
+    : { initialIdleTimeoutMs: DEFAULT_LOCAL_IDLE_MS }
+  const local = openLocal(ctx, config, {
+    ...savedRuntime,
+    onPersist: async next => {
+      await choices.put('local_runtime', { kind: 'local-runtime', engine: next.engine, idleTimeoutMs: next.idleTimeoutMs })
+    },
+  })
   let changing = false
   let lifetime = new AbortController()
   ctx.effect(() => async () => { lifetime.abort(); await Promise.all([local.close(), apple.dispose(), domain.close()]) })
@@ -75,7 +92,7 @@ export async function apply(ctx: Context, config: Config = {}) {
       : { available: false }
     const localCatalog = await local.list()
     const localSupported = localCatalog.supported
-    const localModels = localCatalog.models.filter(m => m.phase === 'ready').map(({ id, name }) => ({ id, name }))
+    const localModels = await local.readyModels()
     if (update) {
       const next = update.preferences
       const { preferences: prev, revision } = plan()
@@ -245,7 +262,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     })
   }
 
-  const localActions = new Set(['warm', 'cancel', 'download', 'remove'])
+  const localActions = new Set(['warm', 'cancel', 'download', 'prepare', 'remove'])
   registerFetchRoute(ctx, {
     path: '/api/dictation-refine/local-models',
     methods: ['GET', 'POST'],
@@ -258,6 +275,24 @@ export async function apply(ctx: Context, config: Config = {}) {
       })
       if (!body.ok) return body.response
       const input = body.value
+      if (input.action === 'wake') {
+        const current = plan().preferences
+        if (current.mode === 'auto' && usesModel(current) && current.target === 'local' && current.model) {
+          void local.wake(current.model).catch(() => {})
+        }
+        return jsonResponse({ ok: true })
+      }
+      if (input.action === 'engine') {
+        if (input.engine !== 'gguf' && input.engine !== 'mlx') return new Response(null, { status: 400, headers })
+        try { return jsonResponse(await local.manage(input, signal)) }
+        catch { return new Response(null, { status: 409, headers }) }
+      }
+      if (input.action === 'idle') {
+        try { parseIdleTimeoutMs(input.idleTimeoutMs, 'Local idleTimeoutMs') }
+        catch { return new Response(null, { status: 400, headers }) }
+        try { return jsonResponse(await local.manage(input, signal)) }
+        catch { return new Response(null, { status: 409, headers }) }
+      }
       if (typeof input.id !== 'string' || typeof input.action !== 'string' || !localActions.has(input.action)) {
         return new Response(null, { status: 400, headers })
       }

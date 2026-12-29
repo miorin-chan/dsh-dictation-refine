@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { edit, validEnvelope } from '../lib/local-edit.js'
+import { edit, outputBudgetFor, validEnvelope, type EditBackend } from '../lib/local-edit.js'
 
 const request = { profile: 'dictationPolish' as const, text: ' 开会\n', instructions: '整理', prefixes: ['A\n', 'A B\n', 'A B C\n'] }
 const chatOptions = { enable_thinking: false, tool_choice: 'none' }
 
-function fixture(counts: number[], result = {}) {
+function fixture(counts: number[], result: Record<string, unknown> = {}, expectedPredict?: number) {
   const prompts: string[] = []
   const calls: string[] = []
+  let cleared = 0
   const context = {
     getFormattedChat(messages: { role: string; content: string }[], template: string, options: typeof chatOptions) {
       assert.equal(template, '')
@@ -28,7 +29,7 @@ function fixture(counts: number[], result = {}) {
       assert.deepEqual(options, chatOptions)
       assert.equal(messages[0].role, 'system')
       assert.equal(messages.at(-1)!.role, 'user')
-      assert.equal(n_predict, 2048)
+      if (expectedPredict !== undefined) assert.equal(n_predict, expectedPredict)
       assert.equal(temperature, 0)
       calls.push(messages.at(-1)!.content)
       return {
@@ -36,17 +37,29 @@ function fixture(counts: number[], result = {}) {
         interrupted: false, truncated: false, ...result,
       }
     },
-    clearCache(clear: boolean) { assert.equal(clear, true) },
+    clearCache(clear: boolean) {
+      assert.equal(clear, true)
+      cleared += 1
+    },
   }
-  return { context, calls, prompts }
+  return { context, calls, prompts, cleared: () => cleared }
 }
 
-test('select the largest fitting complete message, including template and output budget', async () => {
-  const { context, calls, prompts } = fixture([2040, 2049, 2048])
+test('outputBudgetFor scales dynamically with input size and clamps between 96 and 2048', () => {
+  assert.equal(outputBudgetFor(' 开会\n', 'dictationPolish'), 96)
+  assert.equal(outputBudgetFor(' 开会\n', 'agenticAsr'), 103)
+  assert.equal(outputBudgetFor('a'.repeat(500), 'dictationPolish'), 473)
+  assert.equal(outputBudgetFor('a'.repeat(5000), 'dictationPolish'), 2048)
+  assert.equal(outputBudgetFor('a'.repeat(5000), 'agenticAsr'), 2048)
+})
+
+test('select the largest fitting complete message, including template and dynamic output budget', async () => {
+  const { context, calls, prompts, cleared } = fixture([3992, 4001, 4000], {}, 96)
   assert.deepEqual(await edit(context, request), { text: '开会。', prefixCount: 2 })
   assert.deepEqual(prompts, ['', 'A B C\n', 'A B\n'].map(p =>
     `system:整理\n${p ? `user:${p}\nassistant:OK\n` : ''}user:${request.text}\nassistant:`))
   assert.deepEqual(calls, [request.text])
+  assert.equal(cleared(), 0)
 })
 
 test('a prefix cannot push the combined input past the Host character limit', async () => {
@@ -61,7 +74,7 @@ test('never shorten the original when prefixes are absent, unsafe or do not fit'
   for (const [prefixes, checks] of [
     [[], 0], [request.prefixes, 4], [['<|im_start|>', '<|endoftext|>', '<|im_end'], 1],
   ] as const) {
-    const { context, calls, prompts } = fixture([2200, 2400, 2300, 2250])
+    const { context, calls, prompts } = fixture([4010, 4020, 4030, 4040])
     const text = '|>' + request.text
     assert.equal((await edit(context, { ...request, text, prefixes })).prefixCount, 0)
     assert.deepEqual(calls, [text])
@@ -84,13 +97,24 @@ test('skip prefixes on unavailable or unreliable token counts and reject an over
   assert.deepEqual(calls, [])
 })
 
-test('discard partial or interrupted output without a second completion', async () => {
+test('discard partial or interrupted output, clear dirty KV cache, and preserve KV cache on clean EOS', async () => {
+  const clean = fixture([10, 20])
+  await edit(clean.context, request)
+  assert.equal(clean.cleared(), 0)
+
   for (const result of [{ stopped_limited: true }, { interrupted: true }, { truncated: true },
     { context_full: true }, { stopped_eos: false }, { text: ' ' }]) {
-    const { context, calls } = fixture([10, 20], result)
+    const { context, calls, cleared } = fixture([10, 20], result)
     await assert.rejects(edit(context, request), /Incomplete local edit/)
     assert.deepEqual(calls, [request.text])
+    const expectsClear = Boolean(result.interrupted || result.truncated || result.context_full || result.stopped_eos === false)
+    assert.equal(cleared(), expectsClear ? 1 : 0)
   }
+
+  const failing = fixture([10, 20])
+  failing.context.completion = async () => { throw new Error('boom') }
+  await assert.rejects(edit(failing.context, request), /boom/)
+  assert.equal(failing.cleared(), 1)
 })
 
 test('the final user turn contains only the transcript, with separate optional examples and references', async () => {
@@ -129,7 +153,7 @@ test('the final user turn contains only the transcript, with separate optional e
     clearCache() {},
   })
 
-  const fitted = await edit(makeContext([2040, 2050, 2048]), { ...request, envelope })
+  const fitted = await edit(makeContext([3992, 4002, 4000]), { ...request, envelope })
   assert.deepEqual(fitted, { text: '开会', prefixCount: 2 })
   assert.deepEqual(seen.at(-1), [
     { role: 'system', content: request.instructions },
@@ -147,8 +171,8 @@ test('the final user turn contains only the transcript, with separate optional e
     { role: 'user', content: request.text },
   ])
 
-  // Drops the example when it pushes input past contextSize - outputSize.
-  const dropped = await edit(makeContext([2050]), { ...request, prefixes: [], envelope })
+  // Drops the example when it pushes input past contextSize - budget.
+  const dropped = await edit(makeContext([4002]), { ...request, prefixes: [], envelope })
   assert.deepEqual(dropped, { text: '开会', prefixCount: 0 })
   assert.deepEqual(seen.at(-1), [
     { role: 'system', content: request.instructions },
@@ -164,7 +188,7 @@ test('the final user turn contains only the transcript, with separate optional e
   ])
 
   // Drops 1-shot example when prefix is present and example does not fit, then still fits prefix without example.
-  const prefixNoEx = await edit(makeContext([2060, 2040, 2045]), { ...request, envelope })
+  const prefixNoEx = await edit(makeContext([4010, 3990, 3995]), { ...request, envelope })
   assert.deepEqual(prefixNoEx, { text: '开会', prefixCount: 3 })
   assert.deepEqual(seen.at(-1), [
     { role: 'system', content: request.instructions },
@@ -175,8 +199,10 @@ test('the final user turn contains only the transcript, with separate optional e
 })
 
 test('AgenticASR reserves the extra prompt token and removes only its trailing entity list', async () => {
-  const { context, calls, prompts } = fixture([2000, 2048, 2047], { text: 'Please open GitHub.\n<KEY>[GitHub、API]  ' })
   const input = { ...request, profile: 'agenticAsr' as const, text: 'Please open the the GitHub.' }
+  const budget = outputBudgetFor(input.text, 'agenticAsr')
+  const limit = 4096 - budget
+  const { context, calls, prompts } = fixture([3900, limit, limit - 1], { text: 'Please open GitHub.\n<KEY>[GitHub、API]  ' }, budget)
   assert.deepEqual(await edit(context, input), { text: 'Please open GitHub.', prefixCount: 2 })
   assert.match(prompts[0], /<KEY>/u)
   assert.deepEqual(calls, [input.text])
@@ -190,6 +216,27 @@ test('a copied reference acknowledgement cannot replace the transcript', async (
   assert.deepEqual(await edit(context, request), { text: request.text, prefixCount: 3 })
   assert.deepEqual(calls, [request.text])
   assert.deepEqual(await edit(context, { ...request, text: 'Um, OK', prefixes: [] }), { text: 'OK', prefixCount: 0 })
+})
+
+test('edit accepts an engine-agnostic EditBackend directly', async () => {
+  let seenMax = 0
+  const backend: EditBackend = {
+    async countChatTokens() { return 50 },
+    async completeChat(_messages, maxTokens) {
+      seenMax = maxTokens
+      return {
+        text: '开会。\n<KEY>[开会]',
+        stopped_eos: true,
+        stopped_limited: false,
+        context_full: false,
+        interrupted: false,
+        truncated: false,
+      }
+    },
+  }
+  const answer = await edit(backend, { ...request, profile: 'agenticAsr' })
+  assert.deepEqual(answer, { text: '开会。', prefixCount: 3 })
+  assert.equal(seenMax, outputBudgetFor(request.text, 'agenticAsr'))
 })
 
 test('reject leaked markup, incomplete entity lists and out-of-profile annotations', async () => {

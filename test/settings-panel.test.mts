@@ -318,9 +318,15 @@ test('settings panel reflects Apple Intelligence availability and built-in local
   // 3. With localSupported: true and no downloaded models, shows download guidance and opens the built-in dialog.
   const catalogReply = {
     supported: true,
+    engine: 'gguf',
+    engines: ['gguf'],
+    accelerator: 'cpu',
+    runtime: 'ready',
+    idleTimeoutMs: 180_000,
+    storedBytes: 0,
     models: [
-      { id: 'raccoon-0.6b-v1.2', name: 'Raccoon 0.6B v1.2', profile: 'raccoon', bytes: 444_414_912, phase: 'missing', received: 0, removable: false, warm: false },
-      { id: 'dictation-polish-0.6b-v8b', name: 'Dictation Polish 0.6B v8b', profile: 'dictationPolish', bytes: 639_446_880, phase: 'missing', received: 0, removable: false, warm: false },
+      { id: 'raccoon-0.6b-v1.2', name: 'Raccoon 0.6B v1.2', engine: 'gguf', profile: 'raccoon', bytes: 444_414_912, phase: 'missing', received: 0, removable: false, warm: false },
+      { id: 'dictation-polish-0.6b-v8b', name: 'Dictation Polish 0.6B v8b', engine: 'gguf', profile: 'dictationPolish', bytes: 639_446_880, phase: 'missing', received: 0, removable: false, warm: false },
     ],
   }
   const settingsReply: Settings = {
@@ -368,6 +374,8 @@ test('settings panel reflects Apple Intelligence availability and built-in local
   assert.match(dialog.textContent ?? '', /nonCommercial/)
   assert.match(dialog.textContent ?? '', /CC BY-NC 4\.0/)
   assert.match(dialog.textContent ?? '', /Dictation Polish 0\.6B v8b/)
+  assert.ok(!tablistOf(dialog, 'localEngine'))
+  assert.ok(tablistOf(dialog, 'localIdleUnload'))
   await h.actAsync(async () => {
     clickButton(h.act, findButtonByText(dialog, 'backToSelection'))
     await flush()
@@ -447,4 +455,77 @@ test('settings panel surfaces save failures and locks controls on 409 conflicts 
   })
   assert.doesNotMatch(container.textContent ?? '', /conflict/)
   assert.equal(findSwitchByLabel(container, 'terms')?.disabled, false)
+})
+
+test('local models dialog displays engine switcher on multi-engine hosts and prepares MLX models', async t => {
+  const h = setupPanel(t)
+  const sent: Record<string, unknown>[] = []
+  let activeEngine: 'gguf' | 'mlx' = 'gguf'
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: RequestInit) => {
+    const pathname = new URL(String(url)).pathname
+    if (pathname === '/api/dictation-refine/local-models') {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>
+        sent.push(body)
+        if (body.action === 'engine' && (body.engine === 'gguf' || body.engine === 'mlx')) activeEngine = body.engine
+      }
+      return Response.json(activeEngine === 'gguf'
+        ? {
+            supported: true,
+            engine: 'gguf',
+            engines: ['gguf', 'mlx'],
+            accelerator: 'metal',
+            runtime: 'ready',
+            idleTimeoutMs: 180_000,
+            storedBytes: 0,
+            models: [
+              { id: 'raccoon-0.6b-v1.2', name: 'Raccoon 0.6B v1.2', engine: 'gguf', profile: 'raccoon', bytes: 444_414_912, phase: 'missing', received: 0, removable: false, warm: false },
+            ],
+          }
+        : {
+            supported: true,
+            engine: 'mlx',
+            engines: ['gguf', 'mlx'],
+            accelerator: 'metal',
+            runtime: 'required',
+            idleTimeoutMs: 180_000,
+            storedBytes: 685_656_195,
+            models: [
+              { id: 'agenticasr-refiner-1b-mlx', name: 'AgenticASR Refiner 1B (MLX)', engine: 'mlx', profile: 'agenticAsr', bytes: 685_656_195, phase: 'unprepared', received: 685_656_195, removable: true, warm: false },
+            ],
+          })
+    }
+    return Response.json({
+      revision: 1,
+      preferences: { ...defaults, mode: 'manual', target: 'local', provider: '', model: 'raccoon-0.6b-v1.2' },
+      macHost: true,
+      appleAvailable: false,
+      providers: [],
+      localSupported: true,
+      localModels: [{ id: 'raccoon-0.6b-v1.2', name: 'Raccoon 0.6B v1.2' }],
+    })
+  })
+  const store = createSettingsStore()
+  h.trackCleanup(store.open())
+  let page!: HTMLDivElement
+  await h.actAsync(async () => {
+    page = h.mount('page', store)
+    await flush()
+  })
+  await h.actAsync(async () => {
+    clickButton(h.act, page.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]'))
+    await flush()
+  })
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')
+  assert.ok(dialog)
+  const engineTabs = tabsOf(dialog, 'localEngine')
+  assert.deepEqual(engineTabs.map(el => el.textContent), ['localEngineGguf', 'localEngineMlx'])
+  await h.actAsync(async () => {
+    clickButton(h.act, engineTabs[1])
+    await flush()
+  })
+  assert.deepEqual(sent, [{ action: 'engine', engine: 'mlx' }])
+  assert.match(dialog.textContent ?? '', /AgenticASR Refiner 1B \(MLX\)/)
+  assert.match(dialog.textContent ?? '', /localUnprepared/)
+  assert.ok(findButtonByText(dialog, 'localPrepare'))
 })

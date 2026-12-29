@@ -409,14 +409,20 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   assert.equal(typeof before.localSupported, 'boolean')
   assert.deepEqual(before.localModels, [])
   await api('settings', local, 400)
-  const listStub = t.mock.method(LocalInstructModels.prototype, 'list', async () => ({ supported: true, models: [] }))
+  const listStub = t.mock.method(LocalInstructModels.prototype, 'list', async () => ({
+    supported: true, engine: 'gguf' as const, engines: ['gguf' as const], runtime: 'ready' as const,
+    idleTimeoutMs: 180_000, storedBytes: 0, models: [],
+  }))
+  const readyStub = t.mock.method(LocalInstructModels.prototype, 'readyModels', async () => [])
   const activeEmpty = await api('settings')
   assert.equal(activeEmpty.localSupported, true)
   assert.deepEqual(activeEmpty.localModels, [])
   listStub.mock.mockImplementation(async () => ({
-    supported: true,
-    models: [{ id: 'editor', name: 'Offline', profile: 'dictationPolish', bytes: 1, phase: 'ready', received: 1, removable: true, warm: false }],
+    supported: true, engine: 'gguf' as const, engines: ['gguf' as const], runtime: 'ready' as const,
+    idleTimeoutMs: 180_000, storedBytes: 1,
+    models: [{ id: 'editor', name: 'Offline', engine: 'gguf' as const, profile: 'dictationPolish' as const, bytes: 1, phase: 'ready' as const, received: 1, removable: true, warm: false }],
   }))
+  readyStub.mock.mockImplementation(async () => [{ id: 'editor', name: 'Offline' }])
   const activeReady = await api('settings')
   assert.equal(activeReady.localSupported, true)
   assert.deepEqual(activeReady.localModels, [{ id: 'editor', name: 'Offline' }])
@@ -436,6 +442,7 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   input.revision++
   assert.equal((await api('polish', input)).text, '先别提交，等我确认。')
   listStub.mock.restore()
+  readyStub.mock.restore()
   editStub.mock.mockImplementation(async () => { throw new Error('Local model unavailable') })
   assert.deepEqual((await api('settings')).preferences, local.preferences)
   assert.deepEqual(await api('polish', input), { status: 'failed', text: original, items: [], termCount: 0, exampleCount: 0 })
@@ -482,4 +489,45 @@ test('sessionless desktop requests query global references and examples when ena
   }))
   assert.equal(res.status, 200)
   assert.deepEqual(seen, [{ sessionId: '', workspaceId: undefined, acronyms: true, references: true, examples: true }])
+})
+
+test('wake endpoint triggers local prewarm only for auto local mode', async t => {
+  t.mock.method(os, 'platform', () => 'linux')
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const routes = new Map<string, ConnectionFetchRoute>()
+  let saved: unknown = {
+    format: 2,
+    revision: 1,
+    preferences: { ...defaults, mode: 'manual', target: 'local', provider: '', model: 'raccoon-0.6b-v1.2' },
+  }
+  ctx.provide('storageDomain', { async open(spec) {
+    return { table: () => ({ get: () => spec.tables.choices.valueSchema.parse(saved), put: async () => {} }), close() {} }
+  } })
+  ctx.provide('connection', { fetch: { register(route: ConnectionFetchRoute) {
+    routes.set(route.path, route)
+    return () => routes.delete(route.path)
+  } } })
+  const woken: string[] = []
+  t.mock.method(LocalInstructModels.prototype, 'wake', async (id: string) => {
+    woken.push(id)
+    return true
+  })
+  await ctx.plugin(plugin)
+  const route = routes.get('/api/dictation-refine/local-models')!
+  const wake = () => route.fetch(new Request(`http://localhost${route.path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'wake' }),
+  }))
+
+  // Manual local mode and raw mode must not trigger wake.
+  assert.equal((await wake()).status, 200)
+  saved = { format: 2, revision: 2, preferences: { ...defaults, mode: 'raw', target: 'local', provider: '', model: 'raccoon-0.6b-v1.2' } }
+  assert.equal((await wake()).status, 200)
+  assert.deepEqual(woken, [])
+
+  // Auto local mode wakes the configured model asynchronously.
+  saved = { format: 2, revision: 3, preferences: { ...defaults, mode: 'auto', target: 'local', provider: '', model: 'raccoon-0.6b-v1.2' } }
+  assert.equal((await wake()).status, 200)
+  assert.deepEqual(woken, ['raccoon-0.6b-v1.2'])
 })

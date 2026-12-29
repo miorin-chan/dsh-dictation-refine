@@ -43,6 +43,7 @@ export const LOCAL_MODEL_NAMES: Readonly<Record<string, string>> = {
   'raccoon-0.6b-v1.2': 'Raccoon 0.6B v1.2',
   'dictation-polish-0.6b-v8b': 'Dictation Polish 0.6B v8b',
   'agenticasr-refiner-1b': 'AgenticASR Refiner 1B',
+  'agenticasr-refiner-1b-mlx': 'AgenticASR Refiner 1B (MLX)',
 }
 
 export interface Plan { preferences: Preferences; revision: number }

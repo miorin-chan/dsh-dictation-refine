@@ -264,8 +264,14 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   // to the counts and echo check, even when later candidates include examples.
   const listStub = t.mock.method(LocalInstructModels.prototype, 'list', async () => ({
     supported: true,
-    models: [{ id: 'private', name: 'Private', profile: 'dictationPolish', bytes: 1, phase: 'ready', received: 1, removable: true, warm: false }],
+    engine: 'gguf' as const,
+    engines: ['gguf' as const],
+    runtime: 'ready' as const,
+    idleTimeoutMs: 180_000,
+    storedBytes: 1,
+    models: [{ id: 'private', name: 'Private', engine: 'gguf' as const, profile: 'dictationPolish' as const, bytes: 1, phase: 'ready' as const, received: 1, removable: true, warm: false }],
   }))
+  const readyStub = t.mock.method(LocalInstructModels.prototype, 'readyModels', async () => [{ id: 'private', name: 'Private' }])
   let prefixCount = 0
   const calls: string[][] = []
   const editStub = t.mock.method(LocalInstructModels.prototype, 'edit', async (_id, text, _prompt, prefixes) => {
@@ -299,6 +305,7 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   assert.deepEqual(searches, Array(calls.length).fill(request.text))
   assert.equal(llmInputs.length, providerCalls)
   listStub.mock.restore()
+  readyStub.mock.restore()
   editStub.mock.restore()
   glossary()
 

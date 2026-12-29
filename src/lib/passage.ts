@@ -12,6 +12,7 @@ import {
   createPassageRefinement, preparePassage,
   type DictationAction, type DraftSnapshot, type PlanScope, type TextRange, type RefinementOutcome, type VoiceRefinement,
 } from '@miorin/dsh-voice-dictation/refinement'
+import { usesModel } from './pipeline.js'
 import { displayNames, isPlan, type Plan } from './preferences.js'
 import { createDictationRegistry, type PipelineLabel } from './pipeline.js'
 
@@ -135,9 +136,13 @@ export async function forEditor(
   signal: AbortSignal,
   t: Translate,
   workspaceId?: string,
+  onAutoLocal?: () => void,
 ): Promise<VoiceRefinement | undefined> {
   const plan = await readPlan(signal).catch(() => undefined)
   if (!plan || signal.aborted) return
+  if (onAutoLocal && plan.preferences.mode === 'auto' && usesModel(plan.preferences) && plan.preferences.target === 'local') {
+    onAutoLocal()
+  }
   return createPlanProvider(sessionId, plan, t, signal, workspaceId)
 }
 

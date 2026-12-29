@@ -19,7 +19,7 @@ const chatOptions = { enable_thinking: false, tool_choice: 'none' } as const
 const acknowledgement = 'OK'
 const protocolTag = /<\/?(?:KEY|think|glossary|br)\s*\/?>/iu
 
-interface Result {
+export interface CompletionResult {
   text: string
   stopped_eos: boolean
   stopped_limited: boolean
@@ -28,13 +28,55 @@ interface Result {
   truncated: boolean
 }
 
-type Messages = { role: 'system' | 'user' | 'assistant'; content: string }[]
-interface NativeContext {
+export type Messages = { role: 'system' | 'user' | 'assistant'; content: string }[]
+
+export interface NativeContext {
   getFormattedChat(messages: Messages, template: string, options: typeof chatOptions): { prompt: string }
   tokenize(prompt: string): Promise<{ tokens: Int32Array; has_media: boolean }>
   completion(options: typeof chatOptions & { messages: Messages; n_predict: number; temperature: number },
-    onToken: () => void): Promise<Result>
+    onToken: () => void): Promise<CompletionResult>
   clearCache(clearData: boolean): void
+}
+
+export interface EditBackend {
+  countChatTokens(messages: Messages, profile: Profile): Promise<number | undefined>
+  completeChat(messages: Messages, maxTokens: number): Promise<CompletionResult>
+}
+
+export function outputBudgetFor(text: string, profile: Profile): number {
+  const bytes = Buffer.byteLength(text, 'utf8')
+  const overhead = profile === 'agenticAsr' ? 96 : 48
+  return Math.min(outputSize, Math.max(96, Math.ceil(bytes * 0.85) + overhead))
+}
+
+export function adaptNativeContext(context: NativeContext): EditBackend {
+  return {
+    async countChatTokens(messages, profile) {
+      try {
+        const { prompt } = context.getFormattedChat(messages, '', chatOptions)
+        if (typeof prompt !== 'string' || !prompt) return
+        const { tokens, has_media } = await context.tokenize(prompt)
+        if (has_media === false && tokens instanceof Int32Array && tokens.length) {
+          // llama.node 1.8 counts one more prompt token at generation time for this GGUF.
+          return tokens.length + (profile === 'agenticAsr' ? 1 : 0)
+        }
+      } catch { /* An unavailable tokenizer disables optional context only. */ }
+    },
+    async completeChat(messages, maxTokens) {
+      let keepCache = false
+      try {
+        const result = await context.completion(
+          { messages, ...chatOptions, n_predict: maxTokens, temperature: 0 },
+          () => {},
+        )
+        // Preserve KV cache across clean finishes so shared system/example/prefix turns skip prefill.
+        keepCache = result.stopped_eos && !result.interrupted && !result.truncated && !result.context_full
+        return result
+      } finally {
+        if (!keepCache) context.clearCache(true)
+      }
+    },
+  }
 }
 
 export function validInput(text: string, instructions: string) {
@@ -53,23 +95,12 @@ export function validEnvelope(envelope: unknown, instructions: string): envelope
     && validInput(framedText + prompt + response, instructions)
 }
 
-async function tokenCount(context: NativeContext, messages: Messages, profile: Profile) {
-  try {
-    const { prompt } = context.getFormattedChat(messages, '', chatOptions)
-    if (typeof prompt !== 'string' || !prompt) return
-    const { tokens, has_media } = await context.tokenize(prompt)
-    if (has_media === false && tokens instanceof Int32Array && tokens.length) {
-      // llama.node 1.8 counts one more prompt token at generation time for this GGUF.
-      return tokens.length + (profile === 'agenticAsr' ? 1 : 0)
-    }
-  } catch { /* An unavailable tokenizer disables optional context only. */ }
-}
-
-async function select(context: NativeContext, { text, instructions, prefixes, envelope, profile }: WorkerRequest) {
+async function select(backend: EditBackend, { text, instructions, prefixes, envelope, profile }: WorkerRequest) {
   const system = profile === 'agenticAsr'
     ? instructions + '\n如有易错专名，在正文末尾用 <KEY>[名称一、名称二] 列出，否则省略。'
     : instructions
   if (!validInput(text, system)) throw new Error('Invalid input')
+  const budget = outputBudgetFor(text, profile)
   // These dictation models transcribe framing instructions and reference headers
   // if they share the final turn. Keep that turn exclusively for the speaker.
   const example = profile === 'raccoon' ? undefined : envelope?.example
@@ -79,16 +110,16 @@ async function select(context: NativeContext, { text, instructions, prefixes, en
   let base: number | undefined
   if (example && validInput(text + example.prompt + example.response, system)) {
     const turns: Messages = [...history, { role: 'user', content: example.prompt }, { role: 'assistant', content: example.response }]
-    const count = await tokenCount(context, [...turns, transcript], profile)
-    if (count !== undefined && count + outputSize <= contextSize) {
+    const count = await backend.countChatTokens([...turns, transcript], profile)
+    if (count !== undefined && count + budget <= contextSize) {
       history = turns
       base = count
     }
   }
-  const original = { messages: [...history, transcript], prefixCount: 0 }
+  const original = { messages: [...history, transcript], prefixCount: 0, tokenCount: base, budget }
   if (!prefixes.length) return original
-  base ??= await tokenCount(context, original.messages, profile)
-  if (base === undefined) return original
+  base ??= await backend.countChatTokens(original.messages, profile)
+  if (base === undefined) return { ...original, tokenCount: undefined }
   if (base >= contextSize) throw new Error('Local input too long')
   const historyText = history.map(m => m.content).join('') + acknowledgement
   // A longer reference block need not tokenize to more tokens.
@@ -97,23 +128,20 @@ async function select(context: NativeContext, { text, instructions, prefixes, en
     if (!validInput(prefix + text, historyText)) continue
     const candidate: Messages = [...history, { role: 'user', content: prefix },
       { role: 'assistant', content: acknowledgement }, transcript]
-    const count = await tokenCount(context, candidate, profile)
-    if (count === undefined) return original
-    if (count + outputSize <= contextSize) return { messages: candidate, prefixCount: i }
+    const count = await backend.countChatTokens(candidate, profile)
+    if (count === undefined) return { ...original, tokenCount: base }
+    if (count + budget <= contextSize) return { messages: candidate, prefixCount: i, tokenCount: count, budget }
   }
-  return original
+  return { ...original, tokenCount: base }
 }
 
-export async function edit(context: NativeContext, request: WorkerRequest): Promise<Answer> {
+export async function edit(target: NativeContext | EditBackend, request: WorkerRequest): Promise<Answer> {
   // A literal tag in the draft is indistinguishable from a generated annotation.
   if (protocolTag.test(request.text)) return { text: request.text, prefixCount: 0 }
-  const { messages, prefixCount } = await select(context, request)
-  let result: Result
-  try {
-    result = await context.completion({ messages, ...chatOptions, n_predict: outputSize, temperature: 0 }, () => {})
-  } finally {
-    context.clearCache(true)
-  }
+  const backend = 'countChatTokens' in target ? target : adaptNativeContext(target)
+  const { messages, prefixCount, tokenCount, budget } = await select(backend, request)
+  const maxTokens = tokenCount !== undefined ? Math.max(1, Math.min(budget, contextSize - tokenCount)) : budget
+  const result = await backend.completeChat(messages, maxTokens)
   const suffix = request.profile === 'agenticAsr' && /<KEY>\s*\[[^\[\]\r\n]*\]\s*$/u.exec(result.text)
   const text = suffix ? result.text.slice(0, suffix.index).trimEnd() : result.text
   if (result.stopped_limited || result.truncated || result.context_full || result.interrupted

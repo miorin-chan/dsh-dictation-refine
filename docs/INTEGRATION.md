@@ -105,7 +105,7 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 | `GET /plan` | 返回 `{ revision, preferences }`。读取本地偏好，不探测模型。 |
 | `GET /settings` | 额外返回 `macHost`、`appleAvailable`、可选的 `appleReason`、`providers`、`localSupported` 和 `localModels`。 |
 | `GET /local-models` | 返回内置本地模型目录 `{ supported, models }`，只读检查磁盘状态，不联网、不创建目录。 |
-| `POST /local-models` | 传 `{ id, action, confirmBytes? }`，支持 `download`、`cancel`、`warm`、`remove`；非 JSON 返回 415，非法参数返回 400，状态冲突或未知型号返回 409。 |
+| `POST /local-models` | 传 `{ id, action, confirmBytes? }` 支持 `download`、`prepare`、`cancel`、`warm`、`remove`；传 `{ action: 'engine', engine }` 切换浏览引擎；传 `{ action: 'idle', idleTimeoutMs }` 更新空闲卸载时长；传 `{ action: 'wake' }` 在自动本地模式下单飞唤醒已就绪模型。非 JSON 返回 415，非法参数返回 400，状态冲突或未知型号返回 409。 |
 | `GET /models?provider=…` | 列出指定服务商的模型。查询可能联网。 |
 | `POST /settings` | 传 `revision` 和完整 `preferences`。新增 DSH 外发、更换服务商或模型、改为自动、开启任一参考时确认 `consent: 'transcript'`，按启用项另传 `termsConsent: true`、`examplesConsent: true`。 |
 | `POST /polish` | 传 `{ revision, text, trigger, sessionId?, workspaceId? }`，其中 `trigger` 为 `manual` 或 `auto`。只使用宿主已保存的目标。 |
@@ -149,17 +149,28 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 `noToolchain`、`deviceNotEligible`、`notEnabled`、`modelNotReady`、`unavailable`），
 润色时复用轻量常驻子进程并在空闲 180 秒后自动回收，每次请求仍创建全新的 `LanguageModelSession`。
 `local` 要求服务商字段为空，模型管理与推理已内置于本插件（`src/lib/local-catalog.ts`、`local-edit.ts`、
-`local-inference.ts`、`local-models.ts`、`local-worker.ts`），通过构建期内联的 `@miorin/local-model-cache` 与可选
-原生依赖 `@fugood/node-llama-*` 托管三款固定提交的 GGUF 权重（`raccoon-0.6b-v1.2`、`dictation-polish-0.6b-v8b`、
-`agenticasr-refiner-1b`），默认存于 `dataRoot/models`（`cordis.patch.yml` 注入 `dshHomePath('dictation-refine')`，
+`local-inference.ts`、`local-models.ts`、`local-worker.ts`、`native/mlx-worker.py` 与 `requirements-mlx.txt`），
+复用 `@miorin/local-model-cache` 的模型缓存、`normalizeCacheRoot`、受管 `uv` Python 运行时与常驻 JSON-lines 子进
+程协调能力（具体保证见 [`@miorin/local-model-cache/DESIGN.md`](../../../packages/local-model-cache/DESIGN.md)），
+并通过可选原生依赖 `@fugood/node-llama-*`（含 Linux / Windows `-vulkan` 变体，
+不可用时回退 CPU）托管三款固定提交的 GGUF 权重（`raccoon-0.6b-v1.2`、`dictation-polish-0.6b-v8b`、
+`agenticasr-refiner-1b`），在 Apple Silicon 上额外提供 `MLX` 引擎与官方 `mlx-int4` 快照（`agenticasr-refiner-1b-mlx`，
+来自 `Andrew0425/AgenticASR-Refiner`），
+默认存于 `dataRoot/models`（`cordis.patch.yml` 注入 `dshHomePath('dictation-refine')`，
 缺省回退 `$DSH_HOME/dictation-refine`）。
-`/api/dictation-refine/settings` 的 `localModels` 仅返回已就绪型号；
-`local.edit(id, text, instructions, prefixes, signal, envelope)` 在隔离的 Node 子进程中串行执行推理（Apple Silicon
-默认开启 Metal GPU offload 并可回退 CPU，空闲 180 秒自动退出，且屏蔽原生输出流以免提示词泄漏到 Host 日志）。
+`/api/dictation-refine/settings` 的 `localModels` 仅返回所有可用引擎下文件与运行环境均已就绪的型号；
+`local.edit(id, text, instructions, prefixes, signal, envelope)` 在隔离的子进程中经 `createWorkerCoordinator`
+串行执行推理（所有引擎合计至多一个常驻进程，空闲时长默认 180 秒并随配置档 `local_runtime` 键持久化；
+关闭 `captureStderr` 以免原生日志将提示词泄漏到 Host 日志）。
+`llama.cpp` 子进程默认开启 `spec_type: 'ngram-simple'`（`spec_draft_n_max: 16`、
+`spec_draft_n_min: 1`）免草稿投机解码、正常 `stopped_eos` 完成后保留 KV Cache 以复用系统指令/示例/参考前缀，
+并按 `outputBudgetFor` 根据输入 UTF-8 字节数动态收缩 `n_predict`（96–2,048）；
+收到取消信号时先经 `stopCompletion()` 软中断以保留热态，800 毫秒无响应再强杀。
+`MLX` 子进程在离线环境中维护可裁剪的 `prompt_cache`，
+通过同一 `EditBackend` 接口共享 `local-edit.ts` 的消息编排与输出校验。
 三款口述模型都可能将混入同一消息的边界标签或参考说明抄进正文，
 因此子进程校验 `envelope.framedText`，推理时将 `text` 单独放在最后一条用户消息中；
-Dictation Polish 和 AgenticASR 在 4,096 词元窗口内仍能留出 2,048 个生成词元时先附上 `envelope.example`，
-Raccoon 省略示例。
+Dictation Polish 和 AgenticASR 在 4,096 词元窗口内仍能留出动态输出预算时先附上 `envelope.example`，Raccoon 省略示例。
 参考前缀按附加项从少到多提供最多 64 个（每个最多 512 字节），
 入选前缀作为独立用户消息配合固定助手回复 `OK` 置于正文之前；AgenticASR 预检时额外计入 1 个词元，
 并仅从输出末尾分离完整的 `<KEY>[…]` 实体列表。
