@@ -3,10 +3,31 @@
   "owner": "@miorin/dsh-dictation-refine",
   "items": [
     {
-      "id": "detail",
-      "control": "detail",
+      "id": "enabled",
+      "control": "switch",
       "group": "@miorin/dsh-atlas-profile#voice",
-      "keywords": {"en":["Apple","GGUF","offline","punctuation","refine"],"zh":["原文","听写","口述整理","本地模型","标点","断句","离线","润色"]},
+      "surface": [
+        "composer"
+      ],
+      "keywords": {
+        "en": [
+          "Apple",
+          "GGUF",
+          "offline",
+          "punctuation",
+          "refine"
+        ],
+        "zh": [
+          "原文",
+          "听写",
+          "口述整理",
+          "本地模型",
+          "标点",
+          "断句",
+          "离线",
+          "润色"
+        ]
+      },
       "title": {
         "de": "Diktat überarbeiten",
         "en": "Dictation refinement",
@@ -16,7 +37,41 @@
         "pt": "Revisão do ditado",
         "ru": "Правка диктовки",
         "zh": "口述润色"
-      }
+      },
+      "options": [
+        {
+          "id": "on",
+          "label": {
+            "de": "Ein",
+            "en": "On",
+            "es": "Activado",
+            "fr": "Activé",
+            "ja": "オン",
+            "pt": "Ativado",
+            "ru": "Вкл.",
+            "zh": "开启"
+          },
+          "target": {
+            "enabled": true
+          }
+        },
+        {
+          "id": "off",
+          "label": {
+            "de": "Aus",
+            "en": "Off",
+            "es": "Desactivado",
+            "fr": "Désactivé",
+            "ja": "オフ",
+            "pt": "Desativado",
+            "ru": "Выкл.",
+            "zh": "关闭"
+          },
+          "target": {
+            "enabled": false
+          }
+        }
+      ]
     }
   ]
 }
