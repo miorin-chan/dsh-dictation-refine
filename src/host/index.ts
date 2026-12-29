@@ -128,7 +128,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     const signal = AbortSignal.any([lifetime.signal, request.signal])
     const spec = executionPlan(prefs)
     const merge = spec.nodes.some(node => node.enabled && node.morphismId === SPACED_ACRONYMS_ID)
-    const scopedModel = body.sessionId !== undefined && usesModel(prefs)
+    const scopedModel = usesModel(prefs)
     const withReferences = scopedModel && prefs.terms
     const withExamples = scopedModel && prefs.useExamples
     const { acronyms, references, examples } = await lookupGlossary(ctx, {

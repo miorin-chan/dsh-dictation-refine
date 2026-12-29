@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { resolve } from 'node:path'
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
@@ -270,4 +272,149 @@ test('one real glossary and refinement host share only scoped matches, selected 
   await edit(query, 0, 'session-b', 'b', 1)
   await mounted.dispose()
   await edit(mixed, 0)
+})
+
+test('sessionless polish merges manually added workspace plans, skips unconditional vocabulary/pins, hot-reloads, and keeps sessions isolated', {
+  skip: !bundle && 'Set DICTATION_GLOSSARY_DIR to the built Draft Glossary checkout',
+}, async t => {
+  const glossary = await import(pathToFileURL(resolve(bundle!, 'index.js')).href)
+  const dirA = mkdtempSync(join(tmpdir(), 'refine-ws-a-'))
+  const dirB = mkdtempSync(join(tmpdir(), 'refine-ws-b-'))
+  t.after(() => {
+    rmSync(dirA, { recursive: true, force: true })
+    rmSync(dirB, { recursive: true, force: true })
+  })
+  const writePlan = (root: string, plan: unknown) => {
+    const dir = join(root, '.dsh', 'glossary-extract')
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, 'plan.json')
+    writeFileSync(file, JSON.stringify(plan, null, 2), 'utf8')
+    return file
+  }
+  const planA = writePlan(dirA, {
+    rules: [
+      { from: 'FVTT', to: 'FVTT' },
+      { from: '5e tools', to: '5etools' },
+      { from: 'Truesight', to: 'Truesight', allowCollision: true },
+    ],
+    selected: ['FVTT', 'Truesight'],
+    examples: [{ text: '在真实视觉里核对确定性对应。', pinned: true }],
+  })
+  writePlan(dirB, {
+    rules: [
+      { from: 'DSH', to: 'DSH' },
+      { from: '边记', to: '边记部', evidence: 'user' },
+    ],
+    selected: ['DSH'],
+    examples: [{ text: '打开边记部查看当前会话草稿。', pinned: true }],
+  })
+
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const spaces = [{ id: 'a', defaultEnvironmentId: 'env-a', title: 'A', path: dirA, sessionIds: ['session-a'] }]
+  ctx.provide('workspaceRegistry', {
+    list: () => spaces,
+    get: (id: string) => spaces.find(s => s.id === id),
+    environments: {
+      mainDirectory(envId: string) {
+        const found = spaces.find(s => s.defaultEnvironmentId === envId)
+        if (!found) throw new Error(`unknown env: ${envId}`)
+        return found.path
+      },
+    },
+  })
+  ctx.provide('sessionPersistence', { stat: async () => undefined })
+  ctx.provide('tools', { register: () => () => {} })
+  ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'danger-full-access' }) })
+  const routes = new Map()
+  ctx.provide('connection', { fetch: { register(route) {
+    routes.set(route.path, route)
+    return () => routes.delete(route.path)
+  } } })
+  const settings = { format: 2, revision: 1, preferences: { mode: 'manual', target: 'provider', provider: 'test',
+    model: 'editor', terms: true, useExamples: true, timeoutMs: 3000, pipeline: DEFAULT_PIPELINE as PipelineSpec } }
+  let global
+  const workspaces = new Map()
+  ctx.provide('storageDomain', { async open(spec) {
+    if (spec.name === 'dictation_refine') return { table: () => ({ get: () => settings }), close() {} }
+    assert.equal(spec.name, 'qwen3_glossary')
+    global ??= spec.global.initial
+    return {
+      global: { get: () => global, set: async value => { global = spec.global.schema.parse(value) } },
+      table: () => ({ get: id => workspaces.get(id), put: async (id, value) => {
+        workspaces.set(id, spec.tables.workspaces.valueSchema.parse(value))
+      } }), close() {},
+    }
+  } })
+  const sent: string[] = []
+  ctx.provide('llm', {
+    listProviders: () => [{ id: 'test', name: 'Test' }],
+    listModels: async () => [{ provider: 'test', id: 'editor', name: 'Editor' }],
+    prepareCall: async config => ({ config, async *stream(request) {
+      const text = request.messages.at(-1)!.content[0].text
+      sent.push(text)
+      yield { type: 'text-delta', index: 0, text: '完成。' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    } }),
+  })
+  await ctx.plugin(glossary)
+  await ctx.plugin(refine)
+
+  async function call(path: string, body: object) {
+    const response = await routes.get(path).fetch(new Request(`http://localhost${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }))
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+
+  const wsView = await call('/api/draft-glossary', { action: 'listWorkspaces' })
+  await call('/api/draft-glossary', { action: 'saveWorkspaces', version: wsView.version, paths: [dirA, dirB] })
+  assert.deepEqual(global.paths, [dirA, dirB])
+
+  // Daily chat sends zero project vocabulary, aliases, or pinned examples.
+  const daily = '明天早上九点半开会对齐这个季度的排期。'
+  const dailyRes = await call('/api/dictation-refine/polish', { revision: 1, trigger: 'manual', text: daily })
+  assert.equal(dailyRes.termCount, 0)
+  assert.equal(dailyRes.exampleCount, 0)
+  assert.equal(sent.at(-1), frameTranscript(daily).prompt)
+
+  // Spoken text merges zero-collision spaced acronyms from both workspaces and attaches matched aliases/examples within 512B.
+  const spoken = '看看 F V T T 和 D S H 的 5e tools，再在真实视觉里核对确定性对应。'
+  const res = await call('/api/dictation-refine/polish', { revision: 1, trigger: 'manual', text: spoken })
+  assert.ok(res.termCount >= 1)
+  assert.ok(res.exampleCount >= 1)
+  const msg = sent.at(-1)!
+  assert.match(msg, /FVTT/)
+  assert.match(msg, /DSH/)
+  const refBlock = JSON.parse(msg.split('\n')[1])
+  assert.ok(!('vocabulary' in refBlock))
+  assert.deepEqual(refBlock.matches, [['5e tools', '5etools']])
+  assert.deepEqual(refBlock.examples, ['在真实视觉里核对确定性对应。'])
+  assert.ok(Buffer.byteLength(msg.split('\n').slice(0, 3).join('\n') + '\n') <= 512)
+
+  // Hot-reload updated plan.json on disk.
+  writePlan(dirA, {
+    rules: [{ from: 'FVTT', to: 'FVTT' }, { from: '热词旧音', to: '热词新名', evidence: 'user' }],
+    examples: [{ text: '确认热更新后的新例句已经生效。' }],
+  })
+  const future = new Date(Date.now() + 5000)
+  utimesSync(planA, future, future)
+  const hotRes = await call('/api/dictation-refine/polish', {
+    revision: 1, trigger: 'manual', text: '测试一下热词旧音，确认热更新后的新例句已经生效。',
+  })
+  assert.equal(hotRes.termCount, 1)
+  assert.equal(hotRes.exampleCount, 1)
+  assert.deepEqual(JSON.parse(sent.at(-1)!.split('\n')[1]), {
+    matches: [['热词旧音', '热词新名']],
+    examples: ['确认热更新后的新例句已经生效。'],
+  })
+
+  // Bound session-a stays isolated from dirB.
+  const boundRes = await call('/api/dictation-refine/polish', {
+    revision: 1, trigger: 'manual', sessionId: 'session-a', workspaceId: 'a',
+    text: '打开边记看看当前会话草稿。',
+  })
+  assert.equal(boundRes.termCount, 0)
+  assert.equal(boundRes.exampleCount, 0)
 })

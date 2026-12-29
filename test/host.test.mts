@@ -443,3 +443,39 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   await mounted.dispose()
   assert.equal(routes.size, 0)
 })
+
+test('sessionless desktop requests query global references and examples when enabled', async t => {
+  t.mock.method(os, 'platform', () => 'linux')
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const routes = new Map<string, ConnectionFetchRoute>()
+  const saved = { format: 2, revision: 1, preferences: { ...manual, mode: 'manual', terms: true, useExamples: true } }
+  ctx.provide('storageDomain', { async open() {
+    return { table: () => ({ get: () => saved, put: async () => {} }), close() {} }
+  } })
+  ctx.provide('connection', { fetch: { register(route: ConnectionFetchRoute) {
+    routes.set(route.path, route)
+    return () => routes.delete(route.path)
+  } } })
+  const seen: object[] = []
+  ctx.on('miorin/glossary/resolve', async request => {
+    seen.push(request)
+    return { acronyms: { entries: [], protectedRanges: () => [] } }
+  })
+  ctx.provide('llm', {
+    listProviders: () => [{ id: 'chosen', name: 'Chosen' }],
+    listModels: async () => [{ provider: 'chosen', id: 'editor', name: 'Editor' }],
+    prepareCall: async config => ({ config, async *stream() {
+      yield { type: 'text-delta', index: 0, text: original }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    } }),
+  })
+  await ctx.plugin(plugin)
+  const route = routes.get('/api/dictation-refine/polish')!
+  const res = await route.fetch(new Request(`http://localhost${route.path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision: 1, trigger: 'manual', text: original }),
+  }))
+  assert.equal(res.status, 200)
+  assert.deepEqual(seen, [{ sessionId: '', workspaceId: undefined, acronyms: true, references: true, examples: true }])
+})
