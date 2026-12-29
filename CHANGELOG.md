@@ -1,5 +1,13 @@
 # 版本记录
 
+## 0.1.7 — 2026-12-29
+
+- Fix mlx worker protocol bugs and align local inference docs with live benchmark.
+- Upgrade local inference with speculative llama.cpp pipeline and mlx engine.
+- Bundle mixed decimal support and sync numeral advisory regex.
+- Default chinese-numerals pass and extended numeral advisories.
+- Expose switch control in atlas settings.
+
 ## 0.1.6 — 2026-12-29
 
 - 内置三款口述降噪专用 GGUF 模型的下载、SHA-256 校验、
