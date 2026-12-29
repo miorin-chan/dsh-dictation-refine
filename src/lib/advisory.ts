@@ -14,7 +14,7 @@ const words = new RegExp([
   /识别|辨别|鉴别|判别|甄别|特别|类别|级别|差别|性别|告别|离别|(?<!工作|分|社)区别|(?<!部)分别|个别|别人|别的|别名/,
   /未来|无论|不过|不管|千问|禁止|没有/,
   /(?<date>(?:上上?|下下?|本|这)?个?(?:周|星期|礼拜)[一二三四五六日天末]|今天|昨天|明天|前天|后天|今晚|明晚|上午|下午|中午|晚上|(?<=点)半)/,
-  /(?<number>(?:百分之|千分之)[零〇一二两三四五六七八九十百千万亿]+(?:点[零〇一二三四五六七八九]+)*|[零〇一二两三四五六七八九十百千万亿]+(?:点[零〇一二三四五六七八九]+)+|[零〇一二两三四五六七八九十百千万亿]+|(?:(?<![0-9０-９])[-−])?[0-9０-９]+(?:[.．:：][0-9０-９]+)*[%％‰]?)/,
+  /(?<number>(?:百分之|千分之)(?:[零〇一二两三四五六七八九十百千万亿]+|[0-9０-９]+)(?:[点.．](?:[零〇一二三四五六七八九]+|[0-9０-９]+))*|(?:[零〇一二两三四五六七八九十百千万亿]+|[0-9０-９]+)(?:[点.．](?:[零〇一二三四五六七八九]+|[0-9０-９]+))+[%％‰]?|[零〇一二两三四五六七八九十百千万亿]+|(?:(?<![0-9０-９])[-−])?[0-9０-９]+(?:[.．:：][0-9０-９]+)*[%％‰]?)/,
   /[a-z]+(?:['’][a-z]+)?|\p{L}/u,
 ].map(pattern => pattern.source).join('|'), 'giu')
 const negative = /^(?:别|不|没|没有|未|无|勿|禁止|no|not|never|without|cannot|[a-z]+n['’]t)$/u
@@ -34,7 +34,7 @@ function tokenize(text: string): Token[] {
     const watch = negated || !!match.groups?.date || date.test(key) || time || value >= 0 || !!match.groups?.number && count
     if (negated) key = '−'
     else if (match.groups?.date) key = key.replace(/个?(?:周|星期|礼拜)/u, '周').replace('周天', '周日')
-    else if (count && match.groups?.number && !/^[\d−-]/u.test(key)) key = normalizeChineseNumeral(key) ?? key
+    else if (count && match.groups?.number && /[零〇一二两三四五六七八九十百千万亿点分]/u.test(key)) key = normalizeChineseNumeral(key) ?? key
     else if (value >= 0) key = String(value)
     return { index, start, end, key, watch }
   })

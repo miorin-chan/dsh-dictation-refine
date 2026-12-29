@@ -189,6 +189,12 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   assert.equal(repairRes.text, '预算是9000。')
   assert.equal(llmInputs.at(-1), frameTranscript('预算是90000，不对，是9000。').prompt)
   assert.ok(repairRes.trace.steps[2].patches.some((p: { meta?: { advisories?: unknown[] } }) => p.meta?.advisories?.length))
+  respond = async text => text
+  const mixedRes = await api('polish', {
+    revision: 2, trigger: 'manual', sessionId: 's1', text: '把 Qwen3点5B 设成百分之0点05，我们3点15开会。',
+  })
+  assert.equal(mixedRes.status, 'polished')
+  assert.equal(mixedRes.text, '把 Qwen3.5B 设成0.05%，我们3点15开会。')
   respond = async text => text.replace(' API 设置', '接口配置').replace('别发', '发')
 
   const preferences = { ...defaults, mode: 'manual', provider: 'mock', model: 'm1', timeoutMs: 500 }
@@ -203,7 +209,7 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
     await api('settings', { revision: 2, preferences: { ...preferences, pipeline: { version: 1, nodes } } }, 400)
   }
   assert.equal((await api('plan')).revision, 2)
-  assert.equal(llmInputs.length, 3)
+  assert.equal(llmInputs.length, 4)
 
   const searches: string[] = []
   const sample = '打开 API。'
