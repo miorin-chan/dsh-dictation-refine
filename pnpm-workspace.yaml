@@ -8,3 +8,4 @@ minimumReleaseAgeExclude:
   - '@miorin/dsh-plugin-knobs-ui@0.1.2 || 0.1.5'
   - '@miorin/cs-ai-acronyms@0.1.0'
   - '@miorin/text-morphisms@0.1.0'
+  - '@miorin/local-model-cache@0.1.0'

@@ -5,16 +5,12 @@ import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { VoicePostProcessPlan, VoiceRefinementPlan } from '@miorin/dsh-voice-dictation'
 import { LABELS } from './labels.js'
-import { createSettings, type LocalModelDialog, type LocalPluginBridge, type UI } from './settings.js'
+import { createSettings, type UI } from './settings.js'
 import { registerVoice } from './voice.js'
 import { forEditor, postProcessForEditor } from '../lib/passage.js'
-import { canNavigateToLocalPlugin, navigateToLocalPlugin, type AtlasUniverseNavigator, type SettingsStore } from '../lib/settings-store.js'
+import type { SettingsStore } from '../lib/settings-store.js'
 
 declare module '@deepseek-ai/cordis' {
-  interface Context {
-    atlasUniverse?: AtlasUniverseNavigator
-    localInstructModels?: { Dialog: LocalModelDialog }
-  }
   interface Events {
     'miorin/dictation-refine/plan': VoiceRefinementPlan
     'miorin/dictation-refine/post-process': VoicePostProcessPlan
@@ -37,42 +33,7 @@ export function apply(ctx: Context) {
   })
   ctx.on('miorin/dictation-refine/post-process', signal =>
     postProcessForEditor(AbortSignal.any([signal, lifetime.signal])))
-  let navigation: Context['pluginNavigation'] | undefined
-  let universe: AtlasUniverseNavigator | undefined
-  let manager: Context['localInstructModels']
-  const navListeners = new Set<() => void>()
-  const notifyNav = () => { for (const fn of navListeners) fn() }
-  ctx.inject?.(['pluginNavigation'], scope => {
-    const next = scope.pluginNavigation
-    navigation = next
-    notifyNav()
-    scope.effect(() => () => {
-      if (navigation === next) { navigation = undefined; notifyNav() }
-    })
-  })
-  ctx.inject?.(['atlasUniverse'], scope => {
-    const next = scope.atlasUniverse
-    universe = next
-    notifyNav()
-    scope.effect(() => () => {
-      if (universe === next) { universe = undefined; notifyNav() }
-    })
-  })
-  ctx.inject?.(['localInstructModels'], scope => {
-    const next = scope.localInstructModels
-    manager = next
-    notifyNav()
-    scope.effect(() => () => {
-      if (manager === next) { manager = undefined; notifyNav() }
-    })
-  })
-  const localPluginBridge: LocalPluginBridge = {
-    subscribe: listener => { navListeners.add(listener); return () => { navListeners.delete(listener) } },
-    read: () => manager?.Dialog ?? (canNavigateToLocalPlugin({ navigation, universe }) ? 'navigate' : undefined),
-    navigate: active => { navigateToLocalPlugin({ navigation, universe }, active) },
-    subscribeBundles: listener => ctx.slots.subscribe(name, listener),
-  }
-  const Settings = createSettings(ui, ui && registerVoice(ctx, ui), localPluginBridge)
+  const Settings = createSettings(ui, ui && registerVoice(ctx, ui))
   ctx.slots.inject(name, () => ctx.slots.register({ name, key: '@miorin/dsh-dictation-refine', locale: NS },
     props => {
       if (props.view !== 'page') return null

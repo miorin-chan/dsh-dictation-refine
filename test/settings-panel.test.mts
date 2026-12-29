@@ -6,7 +6,7 @@ import {
   installDomEnvironment,
   loadClientBundle,
 } from '@miorin/dsh-plugin-test-kit'
-import { defaults, LOCAL_INSTRUCT_BUNDLE, type Settings } from '../lib/preferences.js'
+import { defaults, type Settings } from '../lib/preferences.js'
 import { createSettingsStore, type SettingsStore } from '../lib/settings-store.js'
 
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
@@ -104,7 +104,7 @@ test('settings panel handles summary view, loading state, unavailable retry, and
       macHost: false,
       appleAvailable: false,
       providers: [{ id: 'test', name: 'Test' }],
-      localPluginActive: false,
+      localSupported: false,
       localModels: [],
     } satisfies Settings)
   })
@@ -158,7 +158,7 @@ test('settings panel handles provider/model selection, terms & examples toggles,
       { id: 'alpha', name: 'Alpha' },
       { id: 'beta', name: 'Beta' },
     ],
-    localPluginActive: false,
+    localSupported: false,
     localModels: [],
   }
   t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: RequestInit) => {
@@ -255,10 +255,13 @@ test('settings panel handles provider/model selection, terms & examples toggles,
   assert.ok(tablistOf(container, 'runsOn'))
 })
 
-test('settings panel reflects Apple Intelligence availability, local guidance, and optional plugin navigation', async t => {
+test('settings panel reflects Apple Intelligence availability and built-in local model management', async t => {
   const h = setupPanel(t)
-  const navCalls: string[] = []
-  h.ctx.setService('pluginNavigation', { openBundle: (pkg: string) => { navCalls.push(`bundle:${pkg}`) } })
+  if (!('scrollIntoView' in Element.prototype)) {
+    const proto = Element.prototype
+    Object.defineProperty(proto, 'scrollIntoView', { value: () => {}, configurable: true })
+    h.trackCleanup(() => { Reflect.deleteProperty(proto, 'scrollIntoView') })
+  }
 
   // 1. Non-Mac with empty localModels still shows ['local', 'provider'] in runsOn.
   const nonMacStore = await h.openStore({
@@ -267,7 +270,7 @@ test('settings panel reflects Apple Intelligence availability, local guidance, a
     macHost: false,
     appleAvailable: false,
     providers: [{ id: 'test', name: 'Test' }],
-    localPluginActive: false,
+    localSupported: false,
     localModels: [],
   })
   const nonMacEl = h.mount('page', nonMacStore)
@@ -282,7 +285,7 @@ test('settings panel reflects Apple Intelligence availability, local guidance, a
     appleAvailable: false,
     appleReason: 'notEnabled',
     providers: [{ id: 'test', name: 'Test' }],
-    localPluginActive: false,
+    localSupported: false,
     localModels: [],
   })
   const macEl = h.mount('page', macStore)
@@ -291,13 +294,11 @@ test('settings panel reflects Apple Intelligence availability, local guidance, a
   assert.equal(macTabs[0].disabled, true)
   assert.equal(macTabs[0].title, 'appleNotEnabled')
 
-  // Switching to local shows plugin setup guidance and opens Local Instruct Models bundle.
+  // Switching to local on an unsupported host shows localUnsupported and cancel without a manage button.
   clickButton(h.act, macTabs[1])
-  assert.match(macEl.textContent ?? '', /localPending/)
-  assert.match(macEl.textContent ?? '', /localNeedsPlugin/)
-  assert.doesNotMatch(macEl.textContent ?? '', /missingModel/)
-  clickButton(h.act, findButtonByText(macEl, 'openLocalPlugin'))
-  assert.deepEqual(navCalls, [`bundle:${LOCAL_INSTRUCT_BUNDLE}`])
+  assert.match(macEl.textContent ?? '', /localUnsupported/)
+  assert.doesNotMatch(macEl.textContent ?? '', /missingModel|manageModels|openLocalPlugin/)
+  assert.ok(findButtonByText(macEl, 'cancel'))
   h.roots.unmountAll()
 
   // Available Apple Intelligence enables the Apple tab and displays appleHint.
@@ -307,33 +308,39 @@ test('settings panel reflects Apple Intelligence availability, local guidance, a
     macHost: true,
     appleAvailable: true,
     providers: [{ id: 'test', name: 'Test' }],
-    localPluginActive: false,
+    localSupported: false,
     localModels: [],
   })
   const appleReadyEl = h.mount('page', appleReadyStore)
   assert.equal(tabsOf(appleReadyEl, 'runsOn')[0].disabled, false)
   assert.match(appleReadyEl.textContent ?? '', /appleHint/)
 
-  // 3. With localPluginActive: true and no downloaded models, shows download guidance and uses Universe when present.
-  const universeCalls: string[] = []
-  h.act(() => {
-    h.ctx.setService('atlasUniverse', {
-      getSnapshot: () => ({ members: [{ name: LOCAL_INSTRUCT_BUNDLE }] }),
-      unfold: (pkg: string) => {
-        universeCalls.push(`unfold:${pkg}`)
-        return true
-      },
-    })
-  })
-  const activeEmptyStore = await h.openStore({
+  // 3. With localSupported: true and no downloaded models, shows download guidance and opens the built-in dialog.
+  const catalogReply = {
+    supported: true,
+    models: [
+      { id: 'raccoon-0.6b-v1.2', name: 'Raccoon 0.6B v1.2', profile: 'raccoon', bytes: 444_414_912, phase: 'missing', received: 0, removable: false, warm: false },
+      { id: 'dictation-polish-0.6b-v8b', name: 'Dictation Polish 0.6B v8b', profile: 'dictationPolish', bytes: 639_446_880, phase: 'missing', received: 0, removable: false, warm: false },
+    ],
+  }
+  const settingsReply: Settings = {
     revision: 1,
     preferences: basePrefs,
     macHost: false,
     appleAvailable: false,
     providers: [{ id: 'test', name: 'Test' }],
-    localPluginActive: true,
+    localSupported: true,
     localModels: [],
+  }
+  let settingsReads = 0
+  t.mock.method(globalThis, 'fetch', async (url: string | URL) => {
+    const pathname = new URL(String(url)).pathname
+    if (pathname === '/api/dictation-refine/local-models') return Response.json(catalogReply)
+    settingsReads += 1
+    return Response.json(settingsReply)
   })
+  const activeEmptyStore = createSettingsStore()
+  h.trackCleanup(activeEmptyStore.open())
   let activeEmptyEl!: HTMLDivElement
   await h.actAsync(async () => {
     activeEmptyEl = h.mount('page', activeEmptyStore)
@@ -341,46 +348,50 @@ test('settings panel reflects Apple Intelligence availability, local guidance, a
   })
   h.act(() => { activeEmptyStore.edit({ target: 'local', provider: '', model: '' }) })
   assert.match(activeEmptyEl.textContent ?? '', /localNeedsDownload/)
-  assert.doesNotMatch(activeEmptyEl.textContent ?? '', /localNeedsPlugin/)
-  clickButton(h.act, findButtonByText(activeEmptyEl, 'openLocalPlugin'))
-  assert.deepEqual(universeCalls, [`unfold:${LOCAL_INSTRUCT_BUNDLE}`])
+  assert.match(activeEmptyEl.textContent ?? '', /localPending/)
 
-  // 4. The model plugin supplies the dialog even when Universe is present. A ready model never replaces management.
-  h.act(() => { h.ctx.setService('localInstructModels', { Dialog: () => null }) })
-  const localRow = (store: SettingsStore) => {
-    const page = h.mount('page', store)
-    const row = page.querySelector<HTMLElement>('[role="group"][aria-label="localModel"]')
-    assert.ok(row)
-    const manage = row.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')
-    assert.ok(manage)
-    assert.match(manage.textContent ?? '', /manageModels/)
-    assert.doesNotMatch(page.textContent ?? '', /openLocalPlugin/)
-    return { page, row }
-  }
+  const emptyRow = activeEmptyEl.querySelector<HTMLElement>('[role="group"][aria-label="localModel"]')
+  assert.ok(emptyRow)
+  const manage = emptyRow.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')
+  assert.ok(manage)
+  assert.match(manage.textContent ?? '', /manageModels/)
+  assert.ok(findButtonByText(emptyRow, 'cancel'))
 
-  const empty = localRow(activeEmptyStore)
-  assert.ok(findButtonByText(empty.row, 'cancel'))
-  const pendingItem = [...empty.page.querySelectorAll<HTMLElement>('.knobs-item')]
-    .find(el => (el.textContent ?? '').includes('localPending'))
-  assert.ok(pendingItem)
-  assert.match(pendingItem.textContent ?? '', /localModel/)
+  const readsBeforeOpen = settingsReads
+  await h.actAsync(async () => {
+    manage.click()
+    await flush()
+  })
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')
+  assert.ok(dialog)
+  assert.match(dialog.textContent ?? '', /Raccoon 0\.6B v1\.2/)
+  assert.match(dialog.textContent ?? '', /nonCommercial/)
+  assert.match(dialog.textContent ?? '', /CC BY-NC 4\.0/)
+  assert.match(dialog.textContent ?? '', /Dictation Polish 0\.6B v8b/)
+  await h.actAsync(async () => {
+    clickButton(h.act, findButtonByText(dialog, 'backToSelection'))
+    await flush()
+  })
+  assert.ok(!document.querySelector('[role="dialog"]'))
+  assert.equal(settingsReads, readsBeforeOpen + 1)
 
+  // 4. A ready model stays selectable while Manage models remains available.
   const readyStore = await h.openStore({
     revision: 1,
     preferences: { ...defaults, mode: 'manual', target: 'local', model: 'first' },
     macHost: false,
     appleAvailable: false,
     providers: [],
-    localPluginActive: true,
+    localSupported: true,
     localModels: [{ id: 'first', name: 'First' }],
   })
-  const ready = localRow(readyStore)
-  assert.match(ready.row.textContent ?? '', /First/)
-  assert.doesNotMatch(ready.page.textContent ?? '', /localPending/)
-  assert.ok(!findButtonByText(ready.row, 'cancel'))
-
-  h.act(() => { h.ctx.removeService('localInstructModels') })
-  assert.match(ready.page.textContent ?? '', /openLocalPlugin/)
+  const readyPage = h.mount('page', readyStore)
+  const readyRow = readyPage.querySelector<HTMLElement>('[role="group"][aria-label="localModel"]')
+  assert.ok(readyRow)
+  assert.ok(readyRow.querySelector('button[aria-haspopup="dialog"]'))
+  assert.match(readyRow.textContent ?? '', /First/)
+  assert.doesNotMatch(readyPage.textContent ?? '', /localPending/)
+  assert.ok(!findButtonByText(readyRow, 'cancel'))
 })
 
 test('settings panel surfaces save failures and locks controls on 409 conflicts until reload', async t => {
@@ -393,7 +404,7 @@ test('settings panel surfaces save failures and locks controls on 409 conflicts 
     macHost: false,
     appleAvailable: false,
     providers: [{ id: 'test', name: 'Test' }],
-    localPluginActive: true,
+    localSupported: true,
     localModels: [{ id: 'first', name: 'First' }],
   })
   t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: RequestInit) => {

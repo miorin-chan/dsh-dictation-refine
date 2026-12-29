@@ -51,14 +51,27 @@ ACP 会话和边记部提供同样的按钮和对照。
 
 - **Apple 端侧**在运行 DSH 后台的 Mac 上处理，需要 macOS 26 或更新版本、Swift 和可用的系统语言模型。
   语音识别的联网设置独立生效。
-- **本地模型**由可选的「本地指令模型」插件托管。
-  在「处理方」切到「本地模型」，按提示安装并启用插件。
-  在「型号」一行点 **管理模型**，下载或预热模型。
+- **本地模型**由本插件内置托管，无需另装模型服务或子插件。
+  在「处理方」切到「本地模型」，在「型号」一行点 **管理模型** 下载或预热模型；安装包不含权重，
+  点击下载后直接从 Hugging Face 获取并核对大小与 SHA-256，校验通过后才可供选用。
+  下载可取消并支持断点续传，停用插件会释放推理进程并保留文件。
+  权重存放在 `$DSH_HOME/dictation-refine/models/`（由 `cordis.patch.yml` 注入 `dataRoot`，
+  保留 `DSH_HOME` 回退），同一主目录下的配置档共用文件。
+  Apple Silicon Mac 默认开启 Metal GPU 加速（不可用时自动回退 CPU），Intel Mac、
+  Windows 和 Linux 使用 CPU 推理，空闲三分钟后自动释放内存。
   点 **返回选择型号** 后，草稿会保留，列表会刷新。
   选定型号后生效。点 **取消** 可放弃未保存的改动。
   更换型号时也可从这里进入管理，改选前仍使用原设置。
   首次切入时若等待时间仍为默认的 3 秒，会调至 15 秒。
   请核对日期和否定词。下载和预热不会更改选择，也不会向 DSH 登记模型。
+
+  | 模型 | 下载量 | 适用场景 | 权重许可 |
+  | --- | ---: | --- | --- |
+  | [Diction Labs Raccoon 0.6B v1.2](https://huggingface.co/DictionLabs/Raccoon-0.6B) | 444.4 MB | 日常听写，清理停顿词，保留明确改口后的说法 | [CC BY-NC 4.0，仅限非商用](https://huggingface.co/DictionLabs/Raccoon-0.6B#license) |
+  | [Dictation Polish 0.6B v8b](https://huggingface.co/liangyue36/qwen3-0.6b-dictation-polish-GGUF) | 639.4 MB | 尽量保留强调，有时会留下无意的重复 | Apache-2.0 |
+  | [AgenticASR Refiner 1B](https://huggingface.co/MigoXV/AgenticASR-Refiner-GGUF) | 688.1 MB | 更积极地清理重复，有时会删掉强调或遗漏细节 | Apache-2.0 |
+
+此前选过旧版「本地指令模型」下架的 Qwen2.5 或旧目录中的权重时，需要重新下载并选用上述型号；原文件不会自动删除或重定向。
 - **DSH 模型**使用 DSH 已登记的列表，由你选择服务商和模型并确认发送范围。
   选择只保存在口述润色里，不切换会话模型。每次润色或重试都可能联网、计费。
   服务商收到当前听写段或选区在模型步骤开始时的文字，可能已经合并缩写。

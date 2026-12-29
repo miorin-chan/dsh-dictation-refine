@@ -5,6 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import { createPassageRefinement } from '@miorin/dsh-voice-dictation/refinement'
 import * as plugin from '../index.js'
+import { LocalInstructModels } from '../lib/local-models.js'
 import { frameTranscript } from '../lib/polish.js'
 import { defaults, needsConsent, valid, type Preferences } from '../lib/preferences.js'
 import { DEFAULT_PIPELINE, LLM_POLISH_ID, SPACED_ACRONYMS_ID, modelIndex } from '../lib/pipeline.js'
@@ -232,10 +233,13 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
 
   // A local model can choose a shorter prefix. Only that prefix contributes
   // to the counts and echo check, even when later candidates include examples.
-  ctx.on('miorin/dictation-refine/local-instruct-models', async () => [{ id: 'private', name: 'Private' }])
+  const listStub = t.mock.method(LocalInstructModels.prototype, 'list', async () => ({
+    supported: true,
+    models: [{ id: 'private', name: 'Private', profile: 'dictationPolish', bytes: 1, phase: 'ready', received: 1, removable: true, warm: false }],
+  }))
   let prefixCount = 0
   const calls: string[][] = []
-  ctx.on('miorin/dictation-refine/local-edit', async (_id, text, _prompt, prefixes) => {
+  const editStub = t.mock.method(LocalInstructModels.prototype, 'edit', async (_id, text, _prompt, prefixes) => {
     calls.push([...prefixes])
     return { text: `${text}\n${sample}`, prefixCount }
   })
@@ -265,6 +269,8 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   assert.equal(reads.length, calls.length)
   assert.deepEqual(searches, Array(calls.length).fill(request.text))
   assert.equal(llmInputs.length, providerCalls)
+  listStub.mock.restore()
+  editStub.mock.restore()
   glossary()
 
   await mounted.dispose()

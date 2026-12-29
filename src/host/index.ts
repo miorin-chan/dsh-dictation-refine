@@ -1,10 +1,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type { DomainTableSpec } from '@deepseek-ai/dsh-storage-domain'
-import { jsonResponse, registerFetchRoute } from '@miorin/dsh-http-bridge/host'
+import { jsonResponse, readJsonObjectBody, registerFetchRoute } from '@miorin/dsh-http-bridge/host'
 import { defineZodLikeSchema } from '@miorin/dsh-plugin-knobs-ui/host'
 import { isAbsolute, join } from 'node:path'
 import { createAppleBridge, isMacHost } from '../lib/apple.js'
+import { openLocal } from '../lib/local-models.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
 import { defaults, needsConsent, readChoice, readPlan, type Choice, type Settings } from '../lib/preferences.js'
 import { buildInstructions, frameTranscript, isFidelityPreserved, polish, polishExample, unwrapTranscript } from '../lib/polish.js'
@@ -29,14 +30,6 @@ export interface Config {
   dataRoot?: string
 }
 
-declare module '@deepseek-ai/cordis' {
-  interface Events {
-    'miorin/dictation-refine/local-instruct-models'(): Promise<Choice[]>
-    'miorin/dictation-refine/local-edit'(id: string, text: string, instructions: string, prefixes: readonly string[],
-      signal: AbortSignal, envelope?: { readonly framedText: string; readonly example?: { readonly prompt: string; readonly response: string } }): Promise<{ text: string; prefixCount: number }>
-  }
-}
-
 const valueSchema = defineZodLikeSchema<unknown, DomainTableSpec<string, unknown>['valueSchema']>(value => {
   readChoice(value)
   return value
@@ -54,9 +47,10 @@ export async function apply(ctx: Context, config: Config = {}) {
   const cacheDir = typeof config.dataRoot === 'string' && isAbsolute(config.dataRoot)
     ? join(config.dataRoot, 'apple-helper') : undefined
   const apple = createAppleBridge({ cacheDir })
+  const local = openLocal(ctx, config)
   let changing = false
   let lifetime = new AbortController()
-  ctx.effect(() => async () => { lifetime.abort(); await Promise.all([apple.dispose(), domain.close()]) })
+  ctx.effect(() => async () => { lifetime.abort(); await Promise.all([local.close(), apple.dispose(), domain.close()]) })
 
   function plan() {
     const value = choices.get('automatic')
@@ -79,9 +73,9 @@ export async function apply(ctx: Context, config: Config = {}) {
     const status = macHost
       ? await apple.probe(signal, { fresh: !body }).catch(() => ({ available: false, reason: 'unavailable' as const }))
       : { available: false }
-    const queriedLocal = await ctx.serial('miorin/dictation-refine/local-instruct-models').catch(() => undefined)
-    const localPluginActive = Array.isArray(queriedLocal)
-    const localModels = localPluginActive ? queriedLocal : []
+    const localCatalog = await local.list()
+    const localSupported = localCatalog.supported
+    const localModels = localCatalog.models.filter(m => m.phase === 'ready').map(({ id, name }) => ({ id, name }))
     if (update) {
       const next = update.preferences
       const { preferences: prev, revision } = plan()
@@ -109,7 +103,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     return {
       ...plan(), macHost, appleAvailable: status.available,
       ...(macHost && !status.available && status.reason && { appleReason: status.reason }),
-      providers: listProviders(ctx), localPluginActive, localModels,
+      providers: listProviders(ctx), localSupported, localModels,
     }
   }
 
@@ -164,7 +158,7 @@ export async function apply(ctx: Context, config: Config = {}) {
         const output = prefs.target === 'apple'
           ? await apple.polish(text, prompt, stop, prefixes)
           : prefs.target === 'local'
-            ? await ctx.serial('miorin/dictation-refine/local-edit', prefs.model, text, prompt, prefixes, stop,
+            ? await local.edit(prefs.model, text, prompt, prefixes, stop,
                 { framedText: frameTranscript(text).prompt, example: polishExample(text) })
             : await polishProvider(ctx, prefs.provider, prefs.model, text, prompt, stop, prefixes)
         stop.throwIfAborted()
@@ -250,4 +244,25 @@ export async function apply(ctx: Context, config: Config = {}) {
       },
     })
   }
+
+  const localActions = new Set(['warm', 'cancel', 'download', 'remove'])
+  registerFetchRoute(ctx, {
+    path: '/api/dictation-refine/local-models',
+    methods: ['GET', 'POST'],
+    requestBody: 'buffered',
+    async handle(request, { signal }) {
+      const headers = { 'Cache-Control': 'no-store' }
+      if (request.method === 'GET') return jsonResponse(await local.list())
+      const body = await readJsonObjectBody(request, {
+        formatError: failure => new Response(null, { status: failure.status, headers }),
+      })
+      if (!body.ok) return body.response
+      const input = body.value
+      if (typeof input.id !== 'string' || typeof input.action !== 'string' || !localActions.has(input.action)) {
+        return new Response(null, { status: 400, headers })
+      }
+      try { return jsonResponse(await local.manage(input, signal)) }
+      catch { return new Response(null, { status: 409, headers }) }
+    },
+  })
 }

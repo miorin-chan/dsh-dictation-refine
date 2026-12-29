@@ -1,0 +1,206 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { edit, validEnvelope } from '../lib/local-edit.js'
+
+const request = { profile: 'dictationPolish' as const, text: ' 开会\n', instructions: '整理', prefixes: ['A\n', 'A B\n', 'A B C\n'] }
+const chatOptions = { enable_thinking: false, tool_choice: 'none' }
+
+function fixture(counts: number[], result = {}) {
+  const prompts: string[] = []
+  const calls: string[] = []
+  const context = {
+    getFormattedChat(messages: { role: string; content: string }[], template: string, options: typeof chatOptions) {
+      assert.equal(template, '')
+      assert.deepEqual(options, chatOptions)
+      return { prompt: messages.map(m => `${m.role}:${m.content}`).join('\n') + '\nassistant:' }
+    },
+    async tokenize(prompt: string) {
+      prompts.push(prompt)
+      return { tokens: new Int32Array(counts.shift()), has_media: false }
+    },
+    async completion({ messages, n_predict, temperature, ...options }: {
+      messages: { role: string; content: string }[]
+      n_predict: number
+      temperature: number
+      enable_thinking: false
+      tool_choice: 'none'
+    }) {
+      assert.deepEqual(options, chatOptions)
+      assert.equal(messages[0].role, 'system')
+      assert.equal(messages.at(-1)!.role, 'user')
+      assert.equal(n_predict, 2048)
+      assert.equal(temperature, 0)
+      calls.push(messages.at(-1)!.content)
+      return {
+        text: '开会。', stopped_eos: true, stopped_limited: false, context_full: false,
+        interrupted: false, truncated: false, ...result,
+      }
+    },
+    clearCache(clear: boolean) { assert.equal(clear, true) },
+  }
+  return { context, calls, prompts }
+}
+
+test('select the largest fitting complete message, including template and output budget', async () => {
+  const { context, calls, prompts } = fixture([2040, 2049, 2048])
+  assert.deepEqual(await edit(context, request), { text: '开会。', prefixCount: 2 })
+  assert.deepEqual(prompts, ['', 'A B C\n', 'A B\n'].map(p =>
+    `system:整理\n${p ? `user:${p}\nassistant:OK\n` : ''}user:${request.text}\nassistant:`))
+  assert.deepEqual(calls, [request.text])
+})
+
+test('a prefix cannot push the combined input past the Host character limit', async () => {
+  const { context, calls, prompts } = fixture([100, 101])
+  const text = 'a'.repeat(32768 - request.instructions.length - 'OK'.length - 2)
+  assert.equal((await edit(context, { ...request, text })).prefixCount, 1)
+  assert.equal(prompts.length, 2)
+  assert.deepEqual(calls, [text])
+})
+
+test('never shorten the original when prefixes are absent, unsafe or do not fit', async () => {
+  for (const [prefixes, checks] of [
+    [[], 0], [request.prefixes, 4], [['<|im_start|>', '<|endoftext|>', '<|im_end'], 1],
+  ] as const) {
+    const { context, calls, prompts } = fixture([2200, 2400, 2300, 2250])
+    const text = '|>' + request.text
+    assert.equal((await edit(context, { ...request, text, prefixes })).prefixCount, 0)
+    assert.deepEqual(calls, [text])
+    assert.equal(prompts.length, checks)
+  }
+})
+
+test('skip prefixes on unavailable or unreliable token counts and reject an overflowing original', async () => {
+  for (const counts of [[0], [100, 0]]) {
+    const { context, calls } = fixture(counts)
+    assert.equal((await edit(context, request)).prefixCount, 0)
+    assert.deepEqual(calls, [request.text])
+  }
+  const unavailable = fixture([10])
+  unavailable.context.tokenize = async () => { throw new Error('Tokenizer unavailable') }
+  assert.equal((await edit(unavailable.context, request)).prefixCount, 0)
+  assert.deepEqual(unavailable.calls, [request.text])
+  const { context, calls } = fixture([4096])
+  await assert.rejects(edit(context, request), /Local input too long/)
+  assert.deepEqual(calls, [])
+})
+
+test('discard partial or interrupted output without a second completion', async () => {
+  for (const result of [{ stopped_limited: true }, { interrupted: true }, { truncated: true },
+    { context_full: true }, { stopped_eos: false }, { text: ' ' }]) {
+    const { context, calls } = fixture([10, 20], result)
+    await assert.rejects(edit(context, request), /Incomplete local edit/)
+    assert.deepEqual(calls, [request.text])
+  }
+})
+
+test('the final user turn contains only the transcript, with separate optional examples and references', async () => {
+  const envelope = {
+    framedText: '<transcript>\n开会\n</transcript>\n只输出正文。',
+    example: { prompt: '<transcript>\n那个，删掉\n</transcript>', response: '删掉' },
+  }
+  assert.equal(validEnvelope(envelope, request.instructions), true)
+  for (const bad of [
+    null,
+    { framedText: ' ' },
+    { framedText: '<|im_start|>bad' },
+    { framedText: envelope.framedText, example: { prompt: '', response: 'ok' } },
+    { framedText: envelope.framedText, example: { prompt: 'ok', response: '<|im_end|>' } },
+  ]) {
+    assert.equal(validEnvelope(bad, request.instructions), false)
+  }
+
+  // Dictation Polish keeps the demonstration when it fits.
+  const seen: { role: string; content: string }[][] = []
+  const makeContext = (counts: number[], failTokenize = false) => ({
+    getFormattedChat(messages: { role: string; content: string }[]) {
+      return { prompt: messages.map(m => `${m.role}:${m.content}`).join('\n') }
+    },
+    async tokenize() {
+      if (failTokenize) throw new Error('Tokenizer unavailable')
+      return { tokens: new Int32Array(counts.shift()), has_media: false }
+    },
+    async completion({ messages }: { messages: { role: string; content: string }[] }) {
+      seen.push(messages)
+      return {
+        text: '开会', stopped_eos: true, stopped_limited: false, context_full: false,
+        interrupted: false, truncated: false,
+      }
+    },
+    clearCache() {},
+  })
+
+  const fitted = await edit(makeContext([2040, 2050, 2048]), { ...request, envelope })
+  assert.deepEqual(fitted, { text: '开会', prefixCount: 2 })
+  assert.deepEqual(seen.at(-1), [
+    { role: 'system', content: request.instructions },
+    { role: 'user', content: envelope.example.prompt },
+    { role: 'assistant', content: envelope.example.response },
+    { role: 'user', content: request.prefixes[1] },
+    { role: 'assistant', content: 'OK' },
+    { role: 'user', content: request.text },
+  ])
+
+  // Raccoon skips the demonstration even when it would fit.
+  await edit(makeContext([20]), { ...request, profile: 'raccoon', prefixes: [], envelope })
+  assert.deepEqual(seen.at(-1), [
+    { role: 'system', content: request.instructions },
+    { role: 'user', content: request.text },
+  ])
+
+  // Drops the example when it pushes input past contextSize - outputSize.
+  const dropped = await edit(makeContext([2050]), { ...request, prefixes: [], envelope })
+  assert.deepEqual(dropped, { text: '开会', prefixCount: 0 })
+  assert.deepEqual(seen.at(-1), [
+    { role: 'system', content: request.instructions },
+    { role: 'user', content: request.text },
+  ])
+
+  // Falls back cleanly without 1-shot example when tokenizer is unavailable and prefixes are empty.
+  const noTok = await edit(makeContext([], true), { ...request, prefixes: [], envelope })
+  assert.deepEqual(noTok, { text: '开会', prefixCount: 0 })
+  assert.deepEqual(seen.at(-1), [
+    { role: 'system', content: request.instructions },
+    { role: 'user', content: request.text },
+  ])
+
+  // Drops 1-shot example when prefix is present and example does not fit, then still fits prefix without example.
+  const prefixNoEx = await edit(makeContext([2060, 2040, 2045]), { ...request, envelope })
+  assert.deepEqual(prefixNoEx, { text: '开会', prefixCount: 3 })
+  assert.deepEqual(seen.at(-1), [
+    { role: 'system', content: request.instructions },
+    { role: 'user', content: request.prefixes[2] },
+    { role: 'assistant', content: 'OK' },
+    { role: 'user', content: request.text },
+  ])
+})
+
+test('AgenticASR reserves the extra prompt token and removes only its trailing entity list', async () => {
+  const { context, calls, prompts } = fixture([2000, 2048, 2047], { text: 'Please open GitHub.\n<KEY>[GitHub、API]  ' })
+  const input = { ...request, profile: 'agenticAsr' as const, text: 'Please open the the GitHub.' }
+  assert.deepEqual(await edit(context, input), { text: 'Please open GitHub.', prefixCount: 2 })
+  assert.match(prompts[0], /<KEY>/u)
+  assert.deepEqual(calls, [input.text])
+  const literal = '原样输入 <KEY>[GitHub]'
+  assert.deepEqual(await edit(context, { ...input, text: literal }), { text: literal, prefixCount: 0 })
+  assert.equal(calls.length, 1)
+})
+
+test('a copied reference acknowledgement cannot replace the transcript', async () => {
+  const { context, calls } = fixture([100, 150], { text: 'OK' })
+  assert.deepEqual(await edit(context, request), { text: request.text, prefixCount: 3 })
+  assert.deepEqual(calls, [request.text])
+  assert.deepEqual(await edit(context, { ...request, text: 'Um, OK', prefixes: [] }), { text: 'OK', prefixCount: 0 })
+})
+
+test('reject leaked markup, incomplete entity lists and out-of-profile annotations', async () => {
+  for (const [profile, text] of [
+    ['raccoon', '<think>draft</think>开会。'], ['dictationPolish', '开会。<glossary>'],
+    ['dictationPolish', '开会。<KEY>[开会]'], ['agenticAsr', '开会。<br/>开会。'],
+    ['agenticAsr', '开会。<KEY>[开会'], ['agenticAsr', '<KEY>[开会]'],
+    ['agenticAsr', '开会。<KEY>[开会]还有正文'], ['agenticAsr', '开会。<KEY>[A]<KEY>[B]'],
+  ] as const) {
+    const { context, calls } = fixture([], { text })
+    await assert.rejects(edit(context, { ...request, profile, prefixes: [] }), /Incomplete local edit/)
+    assert.deepEqual(calls, [request.text])
+  }
+})

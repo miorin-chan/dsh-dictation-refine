@@ -1,6 +1,6 @@
 import { fetchBridge } from '@miorin/dsh-http-bridge/client'
 import {
-  LOCAL_INSTRUCT_BUNDLE, isAppleReason, isPlan, needsConsent, sameModelTarget, valid,
+  isAppleReason, isPlan, needsConsent, sameModelTarget, valid,
   type Choice, type Preferences, type Settings,
 } from './preferences.js'
 import { usesModel } from './pipeline.js'
@@ -34,7 +34,7 @@ async function request(signal: AbortSignal, body?: object): Promise<Settings> {
   const data = await response.json()
   if (!isChoices(data?.providers) || !isChoices(data.localModels) || typeof data.macHost !== 'boolean'
     || typeof data.appleAvailable !== 'boolean'
-    || (data.localPluginActive !== undefined && typeof data.localPluginActive !== 'boolean')
+    || typeof data.localSupported !== 'boolean'
     || (data.appleReason !== undefined && !isAppleReason(data.appleReason))
     || !isPlan(data)) throw new Error('Invalid settings')
   return data as Settings
@@ -175,42 +175,3 @@ export function createSettingsStore() {
 }
 
 export type SettingsStore = ReturnType<typeof createSettingsStore>
-
-/** Minimal structural contract of `@miorin/dsh-atlas-universe`'s optional `atlasUniverse` client service. */
-export interface AtlasUniverseNavigator {
-  getSnapshot?(): { members?: readonly { name?: string }[]; error?: string } | undefined
-  unfold?(name: string): boolean
-  openDiscovery?(name: string): void
-}
-
-export interface LocalPluginNavigationDeps {
-  readonly navigation?: { openBundle?(packageName: string): void }
-  readonly universe?: AtlasUniverseNavigator
-}
-
-export function canNavigateToLocalPlugin(deps: LocalPluginNavigationDeps): boolean {
-  return Boolean(
-    typeof deps.navigation?.openBundle === 'function'
-    || typeof deps.universe?.unfold === 'function'
-    || typeof deps.universe?.openDiscovery === 'function',
-  )
-}
-
-export function navigateToLocalPlugin(deps: LocalPluginNavigationDeps, localPluginActive: boolean): boolean {
-  const { navigation, universe } = deps
-  try {
-    const snapshot = universe?.getSnapshot?.()
-    const members = snapshot && !snapshot.error && Array.isArray(snapshot.members) ? snapshot.members : undefined
-    if (!localPluginActive && members && !members.some(m => m?.name === LOCAL_INSTRUCT_BUNDLE)
-      && typeof universe?.openDiscovery === 'function') {
-      universe.openDiscovery(LOCAL_INSTRUCT_BUNDLE)
-      return true
-    }
-    if (universe?.unfold?.(LOCAL_INSTRUCT_BUNDLE) === true) return true
-  } catch { /* Fall back to native plugin navigation. */ }
-  if (typeof navigation?.openBundle === 'function') {
-    navigation.openBundle(LOCAL_INSTRUCT_BUNDLE)
-    return true
-  }
-  return false
-}

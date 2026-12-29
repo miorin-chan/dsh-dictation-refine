@@ -4,6 +4,7 @@ import os from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import * as plugin from '../index.js'
+import { LocalInstructModels } from '../lib/local-models.js'
 import { buildInstructions, frameTranscript, polishExample } from '../lib/polish.js'
 import { defaults, readChoice } from '../lib/preferences.js'
 import { DEFAULT_PIPELINE } from '../lib/pipeline.js'
@@ -405,19 +406,21 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   // Same model id as a registered provider, but choosing it privately must never dispatch there.
   const local = { revision: 9, preferences: { ...manual, target: 'local', provider: '' } }
   const before = await api('settings')
-  assert.equal(before.localPluginActive, false)
+  assert.equal(typeof before.localSupported, 'boolean')
   assert.deepEqual(before.localModels, [])
   await api('settings', local, 400)
-  const offEmptyList = ctx.on('miorin/dictation-refine/local-instruct-models', async () => [])
+  const listStub = t.mock.method(LocalInstructModels.prototype, 'list', async () => ({ supported: true, models: [] }))
   const activeEmpty = await api('settings')
-  assert.equal(activeEmpty.localPluginActive, true)
+  assert.equal(activeEmpty.localSupported, true)
   assert.deepEqual(activeEmpty.localModels, [])
-  offEmptyList()
-  const offList = ctx.on('miorin/dictation-refine/local-instruct-models', async () => [{ id: 'editor', name: 'Offline' }])
+  listStub.mock.mockImplementation(async () => ({
+    supported: true,
+    models: [{ id: 'editor', name: 'Offline', profile: 'dictationPolish', bytes: 1, phase: 'ready', received: 1, removable: true, warm: false }],
+  }))
   const activeReady = await api('settings')
-  assert.equal(activeReady.localPluginActive, true)
+  assert.equal(activeReady.localSupported, true)
   assert.deepEqual(activeReady.localModels, [{ id: 'editor', name: 'Offline' }])
-  const offRun = ctx.on('miorin/dictation-refine/local-edit', async (id, text, instructions, prefixes, _signal, envelope) => {
+  const editStub = t.mock.method(LocalInstructModels.prototype, 'edit', async (id, text, instructions, prefixes, _signal, envelope) => {
     assert.equal(id, 'editor')
     assert.equal(text, original)
     assert.deepEqual(prefixes, [])
@@ -432,10 +435,11 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   assert.deepEqual(savedLocal.preferences, local.preferences)
   input.revision++
   assert.equal((await api('polish', input)).text, '先别提交，等我确认。')
-  offList()
-  offRun()
+  listStub.mock.restore()
+  editStub.mock.mockImplementation(async () => { throw new Error('Local model unavailable') })
   assert.deepEqual((await api('settings')).preferences, local.preferences)
   assert.deepEqual(await api('polish', input), { status: 'failed', text: original, items: [], termCount: 0, exampleCount: 0 })
+  editStub.mock.restore()
   assert.equal(calls.length, 4)
   await api('settings', { revision: 10, preferences: manual }, 400)
   await api('settings', { revision: 10, preferences: manual, consent: 'transcript' })

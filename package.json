@@ -2,7 +2,7 @@
   "name": "@miorin/dsh-dictation-refine",
   "version": "0.1.5",
   "license": "MIT",
-  "description": "Refine dictated text on demand or automatically with Apple or a selected DSH model, with reversible edits.",
+  "description": "Refine dictated text on demand or automatically with Apple, local offline models or a selected DSH model, with reversible edits.",
   "type": "module",
   "keywords": [
     "deepseek-harness",
@@ -22,6 +22,11 @@
     "client.js",
     "lib/advisory.js",
     "lib/apple.js",
+    "lib/local-catalog.js",
+    "lib/local-edit.js",
+    "lib/local-inference.js",
+    "lib/local-models.js",
+    "lib/local-worker.js",
     "lib/pipeline.js",
     "lib/preferences.js",
     "lib/provider.js",
@@ -55,7 +60,9 @@
     "build": {
       "bundledLib": [
         "pipeline.ts",
-        "references.ts"
+        "references.ts",
+        "local-catalog.ts",
+        "local-models.ts"
       ],
       "externalRelativeLib": true
     },
@@ -79,6 +86,14 @@
     "test:unit": "node --test",
     "check": "npm run build:tools && npm run test:unit && npm run typecheck && node scripts/build.mjs --check && node scripts/sync-types.mjs --check"
   },
+  "optionalDependencies": {
+    "@fugood/node-llama-darwin-arm64": "1.8.0",
+    "@fugood/node-llama-darwin-x64": "1.8.0",
+    "@fugood/node-llama-linux-arm64": "1.8.0",
+    "@fugood/node-llama-linux-x64": "1.8.0",
+    "@fugood/node-llama-win32-arm64": "1.8.0",
+    "@fugood/node-llama-win32-x64": "1.8.0"
+  },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.3.0",
     "@deepseek-ai/dsh-api-session-controller": "0.4.0-rc.1",
@@ -101,6 +116,7 @@
     "@miorin/dsh-plugin-knobs-ui": "0.1.5",
     "@miorin/dsh-plugin-test-kit": "0.1.2",
     "@miorin/dsh-voice-dictation": "0.2.2",
+    "@miorin/local-model-cache": "0.1.0",
     "@miorin/text-morphisms": "0.1.0",
     "@types/jsdom": "21.1.7",
     "@types/node": "22.20.5",

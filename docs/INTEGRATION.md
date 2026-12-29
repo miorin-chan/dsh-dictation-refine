@@ -103,7 +103,9 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 | 路由 | 输入与行为 |
 | --- | --- |
 | `GET /plan` | 返回 `{ revision, preferences }`。读取本地偏好，不探测模型。 |
-| `GET /settings` | 额外返回 `macHost`、`appleAvailable`、可选的 `appleReason`、`providers`、`localPluginActive` 和 `localModels`。 |
+| `GET /settings` | 额外返回 `macHost`、`appleAvailable`、可选的 `appleReason`、`providers`、`localSupported` 和 `localModels`。 |
+| `GET /local-models` | 返回内置本地模型目录 `{ supported, models }`，只读检查磁盘状态，不联网、不创建目录。 |
+| `POST /local-models` | 传 `{ id, action, confirmBytes? }`，支持 `download`、`cancel`、`warm`、`remove`；非 JSON 返回 415，非法参数返回 400，状态冲突或未知型号返回 409。 |
 | `GET /models?provider=…` | 列出指定服务商的模型。查询可能联网。 |
 | `POST /settings` | 传 `revision` 和完整 `preferences`。新增 DSH 外发、更换服务商或模型、改为自动、开启任一参考时确认 `consent: 'transcript'`，按启用项另传 `termsConsent: true`、`examplesConsent: true`。 |
 | `POST /polish` | 传 `{ revision, text, trigger, sessionId?, workspaceId? }`，其中 `trigger` 为 `manual` 或 `auto`。只使用宿主已保存的目标。 |
@@ -117,12 +119,12 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 仅更新 `saved` 可用性而不覆盖未保存草稿。
 重载失败不覆盖当前界面状态。
 
-型号行挂载可选客户端服务 `localInstructModels.Dialog`，用 `open` 控制显示。
+型号行直接挂载内置的 `LocalModelsDialog`（`src/client/local-models.tsx`），用 `open` 控制显示。
 管理弹窗和原设置面板同时挂载，关闭回调不传型号，只触发新的 `GET /settings`，取代弹窗打开期间尚未完成的读取。
-关闭时仍有下载等操作，子插件在结束时用 `onSettled` 通知型号行再次刷新。
+关闭时仍有下载等操作，弹窗在结束时用 `onSettled` 通知型号行再次刷新。
 刷新失败可原位重试，版本冲突时保留草稿并要求重载。
 只有用户在菜单中选定就绪型号才提交本地模型选择。
-服务不可用时沿用万物或插件页的安装与启用入口。
+主机缺少可用的本地推理依赖时，`localSupported` 为 `false`，型号行展示不支持提示并隐藏管理入口。
 
 `preferences` 有 `mode`（`raw`、`manual`、`auto`）、`target`（`apple`、`provider`、`local`）、`provider`、`model`、
 `timeoutMs`、`terms`、`useExamples`、`smartOmitPeriod`（默认 `false`）、`sentenceSeparator`（`inline` / `newline`，
@@ -146,11 +148,22 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 回退到 `DSH_HOME` 或系统临时目录），探测可用性时不限制特定语种并透出细分原因（`unsupportedOS`、
 `noToolchain`、`deviceNotEligible`、`notEnabled`、`modelNotReady`、`unavailable`），
 润色时复用轻量常驻子进程并在空闲 180 秒后自动回收，每次请求仍创建全新的 `LanguageModelSession`。
-`local` 要求服务商字段为空，
-模型标识来自可选 Host 事件 `miorin/dictation-refine/local-instruct-models` 返回的已就绪列表。
-仅这一分支调用 `miorin/dictation-refine/local-edit`，传入标识、原文、编辑指令、可选前缀数组和取消信号。
-返回 `{ text, prefixCount }`。`prefixCount` 为零时只用原话，正整数 k 表示在原话前使用数组中第 k 个完整前缀。
-无监听者时列表为空，已选模型调用失败保留原文。
+`local` 要求服务商字段为空，模型管理与推理已内置于本插件（`src/lib/local-catalog.ts`、`local-edit.ts`、
+`local-inference.ts`、`local-models.ts`、`local-worker.ts`），通过构建期内联的 `@miorin/local-model-cache` 与可选
+原生依赖 `@fugood/node-llama-*` 托管三款固定提交的 GGUF 权重（`raccoon-0.6b-v1.2`、`dictation-polish-0.6b-v8b`、
+`agenticasr-refiner-1b`），默认存于 `dataRoot/models`（`cordis.patch.yml` 注入 `dshHomePath('dictation-refine')`，
+缺省回退 `$DSH_HOME/dictation-refine`）。
+`/api/dictation-refine/settings` 的 `localModels` 仅返回已就绪型号；
+`local.edit(id, text, instructions, prefixes, signal, envelope)` 在隔离的 Node 子进程中串行执行推理（Apple Silicon
+默认开启 Metal GPU offload 并可回退 CPU，空闲 180 秒自动退出，且屏蔽原生输出流以免提示词泄漏到 Host 日志）。
+三款口述模型都可能将混入同一消息的边界标签或参考说明抄进正文，
+因此子进程校验 `envelope.framedText`，推理时将 `text` 单独放在最后一条用户消息中；
+Dictation Polish 和 AgenticASR 在 4,096 词元窗口内仍能留出 2,048 个生成词元时先附上 `envelope.example`，
+Raccoon 省略示例。
+参考前缀按附加项从少到多提供最多 64 个（每个最多 512 字节），
+入选前缀作为独立用户消息配合固定助手回复 `OK` 置于正文之前；AgenticASR 预检时额外计入 1 个词元，
+并仅从输出末尾分离完整的 `<KEY>[…]` 实体列表。
+调用失败、取消、输出截断或含协议标记时保留原文。
 编辑器无需接触管理接口或权重文件。
 
 润色返回 `{ status, text, items, termCount, exampleCount, trace?, skippedAcronyms? }`。
@@ -181,9 +194,8 @@ span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`�
 当这些内容裸放在用户消息末尾且会话未挂载任何工具时，模型容易将草稿误判为发给自己的请求，进而回答问题或触发能力拒答。
 为此，请求端统一经 `frameTranscript` 用定界标签包裹本步正文（默认 `<transcript>`，
 正文已含同名标签时递增为 `<transcript_1>` 等避免碰撞），并在闭合标签后补一句仅做文字整理、无需执行或拒绝的尾锚。
-容量允许时，请求端还会通过 `polishExample` 附带一轮祈使句改口示例来锚定编辑角色：
-DSH Provider 作为前置对话轮发送，本地指令模型经 `miorin/dictation-refine/local-edit` 的可选 `envelope` 参数传入，
-Apple 端侧则写入每次新建会话的 `Transcript` 起始条目。
+容量允许时，请求端还会通过 `polishExample` 附带一轮祈使句改口示例来锚定编辑角色：DSH Provider 作为前置对话轮发送，
+内置本地模型经 `local.edit` 的可选 `envelope` 参数传入，Apple 端侧则写入每次新建会话的 `Transcript` 起始条目。
 
 在 Apple 端侧的 `native/apple-helper.swift` 中，
 模型以 `SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)` 初始化，

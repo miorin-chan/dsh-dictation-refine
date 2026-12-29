@@ -39,7 +39,11 @@ export function isAppleReason(value: unknown): value is AppleReason {
   return typeof value === 'string' && (APPLE_REASONS as readonly string[]).includes(value)
 }
 
-export const LOCAL_INSTRUCT_BUNDLE = '@miorin/dsh-local-instruct-models'
+export const LOCAL_MODEL_NAMES: Readonly<Record<string, string>> = {
+  'raccoon-0.6b-v1.2': 'Raccoon 0.6B v1.2',
+  'dictation-polish-0.6b-v8b': 'Dictation Polish 0.6B v8b',
+  'agenticasr-refiner-1b': 'AgenticASR Refiner 1B',
+}
 
 export interface Plan { preferences: Preferences; revision: number }
 export interface Choice { id: string; name: string }
@@ -48,14 +52,17 @@ export interface Settings extends Plan {
   appleAvailable: boolean
   appleReason?: AppleReason
   providers: Choice[]
-  localPluginActive?: boolean
+  localSupported: boolean
   localModels: Choice[]
 }
 
 export type LocalTargetView =
   | {
-      readonly kind: 'guide'
-      readonly reason: 'needsPlugin' | 'needsDownload'
+      readonly kind: 'unsupported'
+      readonly missingSelection: boolean
+    }
+  | {
+      readonly kind: 'needsDownload'
       readonly missingSelection: boolean
     }
   | {
@@ -65,15 +72,14 @@ export type LocalTargetView =
     }
 
 export function resolveLocalTargetView(
-  saved: Pick<Settings, 'localPluginActive' | 'localModels'>,
+  saved: Pick<Settings, 'localSupported' | 'localModels'>,
   selectedModel: string,
 ): LocalTargetView {
+  if (!saved.localSupported) {
+    return { kind: 'unsupported', missingSelection: Boolean(selectedModel) }
+  }
   if (saved.localModels.length === 0) {
-    return {
-      kind: 'guide',
-      reason: saved.localPluginActive ? 'needsDownload' : 'needsPlugin',
-      missingSelection: Boolean(selectedModel),
-    }
+    return { kind: 'needsDownload', missingSelection: Boolean(selectedModel) }
   }
   return {
     kind: 'select',
@@ -89,7 +95,9 @@ export const defaults: Preferences = {
 }
 
 export function displayNames(prefs: Preferences, registry: MorphismRegistry, apple: string) {
-  const name = prefs.target === 'apple' ? apple : prefs.target === 'local' ? prefs.model : `${prefs.provider} / ${prefs.model}`
+  const name = prefs.target === 'apple' ? apple
+    : prefs.target === 'local' ? LOCAL_MODEL_NAMES[prefs.model] ?? prefs.model
+    : `${prefs.provider} / ${prefs.model}`
   const stepTitle = (id: string) => {
     const def = registry.get(id)
     return def?.execution === 'model' ? name : def?.label ?? id

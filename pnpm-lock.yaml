@@ -71,6 +71,9 @@ importers:
       '@miorin/dsh-voice-dictation':
         specifier: 0.2.2
         version: 0.2.2
+      '@miorin/local-model-cache':
+        specifier: 0.1.0
+        version: 0.1.0
       '@miorin/text-morphisms':
         specifier: 0.1.0
         version: 0.1.0(react@19.3.1)
@@ -101,6 +104,25 @@ importers:
       typescript:
         specifier: 5.7.3
         version: 5.7.3
+    optionalDependencies:
+      '@fugood/node-llama-darwin-arm64':
+        specifier: 1.8.0
+        version: 1.8.0
+      '@fugood/node-llama-darwin-x64':
+        specifier: 1.8.0
+        version: 1.8.0
+      '@fugood/node-llama-linux-arm64':
+        specifier: 1.8.0
+        version: 1.8.0
+      '@fugood/node-llama-linux-x64':
+        specifier: 1.8.0
+        version: 1.8.0
+      '@fugood/node-llama-win32-arm64':
+        specifier: 1.8.0
+        version: 1.8.0
+      '@fugood/node-llama-win32-x64':
+        specifier: 1.8.0
+        version: 1.8.0
 
 packages:
 
@@ -880,6 +902,36 @@ packages:
     resolution: {integrity: sha512-1qH3WeISXHFS8P3QI0lntHlMrlfTh1OarxlRbPNDEkSCqoyXC3apBE7MDyRKOL8HpuW48aQtff30wvEFww/4ww==}
     engines: {node: ^12.0.0 || ^14.0.0 || >=16.0.0}
 
+  '@fugood/node-llama-darwin-arm64@1.8.0':
+    resolution: {integrity: sha512-DsufMfuYa1JkQhTQpsD5XbYvq3d+2efOy1NxZjWwgXCfC8gixwhlTY9AWN75HbskfS71foflllH4ekC2yXmCmg==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@fugood/node-llama-darwin-x64@1.8.0':
+    resolution: {integrity: sha512-XmSsbAp29OJXV0nUC/wVssxC/J+DfoCRJloEVUeFsY0Z2RZJuMBwpR3jzbeBomBhJMadDTv7y9HtPxt0rGzoOA==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@fugood/node-llama-linux-arm64@1.8.0':
+    resolution: {integrity: sha512-RgR5K514V1hHb/PJPic84wrJfdsF3yaJuWehJKmBRXIWTkdrZCNgIRAbSuoO7735g4ve9S/5Kqth/HQy0WUPeg==}
+    cpu: [arm64]
+    os: [linux]
+
+  '@fugood/node-llama-linux-x64@1.8.0':
+    resolution: {integrity: sha512-uYumbb+GEdZEd1fwqVlIMaqU0+rKsA7skg52eNiNVYlD/e5KxLAlD9l1/NLGSx79rSRQn6EwJYKGGZ/+XBxxHA==}
+    cpu: [x64]
+    os: [linux]
+
+  '@fugood/node-llama-win32-arm64@1.8.0':
+    resolution: {integrity: sha512-QVN4GCsfkunKo9kA8BYd+pG951D8EgHavJmHA+MuqLZ7B8vuUgg4Dv46ju1yD2piXQaswcSLVdwum1TDF1D7Bg==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@fugood/node-llama-win32-x64@1.8.0':
+    resolution: {integrity: sha512-B7cH8uXpREGPirGcyD9qEPsRMEVcf8fnEP4fRtC3U6UzEOGkdRGmCqzHV5kwPfObgaEEgKHnP6tgTExZqdKeJg==}
+    cpu: [x64]
+    os: [win32]
+
   '@js-temporal/polyfill@0.5.1':
     resolution: {integrity: sha512-hloP58zRVCRSpgDxmqCWJNlizAlUgJFqG2ypq79DCvyv9tHjRYMDOcPFjzfl/A1/YxDvRCZz8wvZvmapQnKwFQ==}
     engines: {node: '>=12'}
@@ -916,6 +968,10 @@ packages:
   '@miorin/dsh-voice-dictation@0.2.2':
     resolution: {integrity: sha512-fPPGyttPJ17p943SAx/Kk9Nv1oeYGGFBcE6jDfqa8cYpaiSVzp43D9Tgi/onLeacmP3QqTqRXDMz4TgweVXxmg==}
     engines: {node: ^22.18.0 || >=24.11.0}
+
+  '@miorin/local-model-cache@0.1.0':
+    resolution: {integrity: sha512-PlY0dOceO+TlRr332ngcMIKBKfBmt8/iaHk+KaU3OmjVxKN+pHsr5+Kou+eMwa1f5ScgklVGxiIjG5NH5kRrOg==}
+    engines: {node: '>=22.18.0'}
 
   '@miorin/text-morphisms@0.1.0':
     resolution: {integrity: sha512-j1XLO/jzn08A2Duxqc5npLBWylhanma/fa4+gZwd37xWo9jjQUgIzTNdSYuevJyeDk+K0UrDXzSWg7vzGUEKzw==}
@@ -2004,6 +2060,24 @@ snapshots:
 
   '@eslint-community/regexpp@4.12.4': {}
 
+  '@fugood/node-llama-darwin-arm64@1.8.0':
+    optional: true
+
+  '@fugood/node-llama-darwin-x64@1.8.0':
+    optional: true
+
+  '@fugood/node-llama-linux-arm64@1.8.0':
+    optional: true
+
+  '@fugood/node-llama-linux-x64@1.8.0':
+    optional: true
+
+  '@fugood/node-llama-win32-arm64@1.8.0':
+    optional: true
+
+  '@fugood/node-llama-win32-x64@1.8.0':
+    optional: true
+
   '@js-temporal/polyfill@0.5.1':
     dependencies:
       jsbi: 4.3.2
@@ -2023,6 +2097,8 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
 
   '@miorin/dsh-voice-dictation@0.2.2': {}
+
+  '@miorin/local-model-cache@0.1.0': {}
 
   '@miorin/text-morphisms@0.1.0(react@19.3.1)':
     optionalDependencies:

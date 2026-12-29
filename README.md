@@ -66,15 +66,30 @@ It respects phrases in your workspace glossary and uses the public list when Dra
 - **Apple** processes text on the Mac running the DSH host.
   It requires macOS 26 or newer, Swift and an available system language model.
   Speech recognition has separate network settings.
-- **Local** is always listed under **Runs on** and uses models managed by the optional **Local Instruct Models** plugin.
-  Choose **Local** and follow the prompts to install and enable the plugin if needed.
-  Click **Manage models** in the model row to download or warm up a model.
+- **Local** is always listed under **Runs on** and is built directly into this plugin,
+  so no separate model server or helper plugin is required.
+  Choose **Local** and click **Manage models** in the model row to download, cancel, warm up or delete weights.
+  The package ships no weights; downloads come directly from Hugging Face and are verified
+  by size and SHA-256 with resumable support before they become selectable.
+  Files live under `$DSH_HOME/dictation-refine/models/` (injected via `dataRoot` in `cordis.patch.yml`,
+  with a `DSH_HOME` fallback) and are shared by profiles under the same home directory.
+  Apple Silicon Macs enable Metal GPU offload by default (falling back to CPU when unavailable), while Intel Macs,
+  Windows and Linux run on CPU; idle workers unload after three minutes.
   **Back to model selection** refreshes the list and keeps your draft.
   Choose a model to save your changes or click **Cancel** to discard them.
   To switch models, use the same controls.
   Your current choice stays in effect until you select another model.
   Check dates and negations. Switching to Local raises a 3-second default wait to 15 seconds.
   Neither downloading nor warming up selects a model or registers it with DSH.
+
+  | Model | Download | Best for | Weight license |
+  | --- | ---: | --- | --- |
+  | [Diction Labs Raccoon 0.6B v1.2](https://huggingface.co/DictionLabs/Raccoon-0.6B) | 444.4 MB | Everyday dictation, filler cleanup, keeping self-corrections | [CC BY-NC 4.0, non-commercial](https://huggingface.co/DictionLabs/Raccoon-0.6B#license) |
+  | [Dictation Polish 0.6B v8b](https://huggingface.co/liangyue36/qwen3-0.6b-dictation-polish-GGUF) | 639.4 MB | Preserving emphasis, occasionally leaving unintended repeats | Apache-2.0 |
+  | [AgenticASR Refiner 1B](https://huggingface.co/MigoXV/AgenticASR-Refiner-GGUF) | 688.1 MB | More aggressive repeat cleanup; may drop emphasis or details | Apache-2.0 |
+
+If you previously used weights from the retired Local Instruct Models plugin or Qwen2.5 catalog,
+download and select one of the models above; old files are left untouched and never redirected.
 - **DSH** asks you to choose a registered provider and model and confirm when to send text.
   Refinement saves its own choice without changing the conversation model.
   Each attempt or retry sends the current passage or selection as it reaches the model and may incur charges.

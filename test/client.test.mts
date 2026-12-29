@@ -8,6 +8,7 @@ import {
   type ReactLike,
 } from '@miorin/dsh-plugin-test-kit'
 import { defaults } from '../lib/preferences.js'
+import { models } from '../lib/local-catalog.js'
 import type { forEditor } from '../lib/passage.js'
 
 const primitives = '@deepseek-ai/dsh-client-ui-primitives'
@@ -94,8 +95,16 @@ test('a missing recorder leaves settings available and all eight locales release
   for (const locale of Object.values(labels)) {
     assert.match(locale.consent, /\{provider\}/)
     assert.match(locale.manualConsent, /\{model\}/)
-    assert.doesNotMatch(Object.values(locale).join(' '), /Qwen|千问/)
+    assert.match(locale.localQuestion, /\{name\}/)
+    assert.match(locale.localQuestion, /\{size\}/)
+    const guidance = models.map(model => locale[model.profile])
+    assert.ok(guidance.every(text => text?.trim()))
+    assert.equal(new Set(guidance).size, models.length)
+    assert.ok(locale.nonCommercial?.trim())
+    assert.doesNotMatch(Object.values(locale).join(' '), /Qwen|千问|Local Instruct Models|本地指令模型/)
   }
+  assert.match(labels.zh.nonCommercial, /仅限非商用/)
+  assert.match(labels.en.nonCommercial, /non-commercial/i)
   dispose()
 })
 
