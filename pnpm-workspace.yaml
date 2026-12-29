@@ -9,3 +9,4 @@ minimumReleaseAgeExclude:
   - '@miorin/cs-ai-acronyms@0.1.0'
   - '@miorin/text-morphisms@0.1.0'
   - '@miorin/local-model-cache@0.1.0'
+  - '@miorin/dsh-client-micro-ui@0.1.1'

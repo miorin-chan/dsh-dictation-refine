@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-dictation-refine",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "license": "MIT",
   "description": "Refine dictated text on demand or automatically with Apple, local offline models or a selected DSH model, with reversible edits.",
   "type": "module",
@@ -111,7 +111,7 @@
     "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
     "@deepseek-ai/dsh-storage-domain": "0.4.0-rc.1",
     "@miorin/cs-ai-acronyms": "0.1.0",
-    "@miorin/dsh-client-micro-ui": "link:../../packages/dsh-client-micro-ui",
+    "@miorin/dsh-client-micro-ui": "0.1.1",
     "@miorin/dsh-http-bridge": "0.1.0",
     "@miorin/dsh-plugin-knobs-ui": "0.1.5",
     "@miorin/dsh-plugin-test-kit": "0.1.2",
