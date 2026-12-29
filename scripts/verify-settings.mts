@@ -112,10 +112,61 @@ await runDisposableWebProfile({
     await page.key('Tab')
     await sleep(500)
     assert.equal((await saved()).timeoutMs, 15000)
-    await click(labelled('更多操作: 模型润色'))
-    await shot('more-menu')
-    await click(byText('上移', '[role=menuitem]'))
+    const grip = (id: string) => inPage(`[data-morphism-id="${id}"] .dr-grip`)
+    const model = grip('llm-polish')
+    const track = inPage('.tm-pipeline-track')
+    await page.eval(`${track}.scrollIntoView({ block: 'center', behavior: 'instant' })`)
+    assert.equal(await page.eval(`getComputedStyle(${model}).cursor`), 'grab')
+    const drag = async (to: string, outcome: 'save' | 'cancel' | 'return' = 'save') => {
+      const start = await page.center(model)
+      const end = await page.center(grip(to))
+      assert.ok(start && end)
+      const count = await posts() as number
+      await page.session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...start })
+      await page.session.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 })
+      for (let i = 1; i <= 8; i++) {
+        await page.session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: start.x, y: start.y + (end.y - start.y) * i / 8, button: 'left', buttons: 1 })
+      }
+      await page.waitFor(`Boolean(${inPage('[data-dragging]')})`, 1500)
+      assert.equal(await posts(), count)
+      if (outcome === 'cancel') await page.key('Escape')
+      else if (outcome === 'return') {
+        await page.session.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...start, button: 'left', buttons: 1 })
+      } else {
+        await sleep(180)
+        if (shots) {
+          const clip = await page.eval(`(() => {
+            const { x, y, width, height } = ${track}.getBoundingClientRect()
+            return { x: x - 16, y: y - 62, width: width + 32, height: height + 78, scale: 1 }
+          })()`) as { x: number; y: number; width: number; height: number; scale: number }
+          await page.shot(join(shots, `${scheme}-drag-to-${to}.png`), clip)
+        }
+      }
+      const release = outcome === 'return' ? start : end
+      await page.session.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...release, button: 'left', clickCount: 1 })
+      await page.waitFor(`!${inPage('[data-dragging]')} && !document.querySelector('.dr-settings[aria-busy="true"]')`)
+      assert.equal(await posts(), count + (outcome === 'save' ? 1 : 0))
+    }
+    const beforeDrag = await saved()
+    await drag('spaced-acronyms', 'cancel')
+    await drag('spaced-acronyms', 'return')
+    assert.deepEqual(await saved(), beforeDrag)
+    await drag('spaced-acronyms')
+    assert.deepEqual(await steps(), ['llm-polish', 'spaced-acronyms', 'chinese-numerals'])
+    await drag('chinese-numerals')
+    assert.deepEqual(await steps(), ['spaced-acronyms', 'chinese-numerals', 'llm-polish'])
+    await page.eval(`${model}.focus()`)
+    await page.key('ArrowUp')
+    await sleep(300)
     assert.deepEqual(await steps(), ['spaced-acronyms', 'llm-polish', 'chinese-numerals'])
+    assert.equal(await page.eval(`document.activeElement === ${model}`), true)
+    await page.key('ArrowDown')
+    await sleep(300)
+    assert.equal(await page.eval(`document.activeElement === ${model}`), true)
+    assert.deepEqual(await steps(), ['spaced-acronyms', 'chinese-numerals', 'llm-polish'])
+    await click(labelled('更多操作: 模型润色'))
+    assert.deepEqual(await page.eval(`[...document.querySelectorAll('[role=menuitem]')].map(item => item.textContent.trim())`), ['移除'])
+    await page.key('Escape')
 
     // Sending more, or sending by itself, asks again. Cancelling returns to what was saved.
     const terms = `document.querySelector('.dr-settings [role=switch][aria-label="参考个人术语"]')`
@@ -137,6 +188,24 @@ await runDisposableWebProfile({
         .map(e => e.className)`), [], `content fits at ${width}`)
       await shot(`width-${width}`)
     }
+    await size(390, 844)
+    await page.session.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+    await page.eval(`${track}.scrollIntoView({ block: 'center', behavior: 'instant' })`)
+    const start = await page.center(model)
+    const end = await page.center(grip('spaced-acronyms'))
+    assert.ok(start && end)
+    const count = await posts() as number
+    for (const type of ['touchCancel', 'touchEnd']) {
+      await page.session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] })
+      await page.session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [end] })
+      await page.waitFor(`Boolean(${inPage('[data-dragging]')})`, 1500)
+      await page.session.send('Input.dispatchTouchEvent', { type, touchPoints: [] })
+      await page.waitFor(`!${inPage('[data-dragging]')} && !document.querySelector('.dr-settings[aria-busy="true"]')`)
+      assert.equal(await posts(), count + (type === 'touchCancel' ? 0 : 1))
+    }
+    assert.deepEqual(await steps(), ['llm-polish', 'spaced-acronyms', 'chinese-numerals'])
+    assert.deepEqual(page.errors().exceptions, [])
+    await shot('touch')
     console.log(scheme, 'settings page passed')
   } catch (error) {
     await shot('failure')

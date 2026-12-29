@@ -58,8 +58,10 @@ question marks, exclamation marks, ellipses, quotes, decimals and versions stay 
 Dictation and selections share an ordered list of rewrite steps.
 By default, acronym merging and Chinese numeral conversion (preserving single characters, idioms, approximations,
 and clock times; see `@miorin/text-morphisms/DESIGN.md`) run locally before the model.
-You can reorder, disable, remove or restore steps.
-Enable **Process short chunks** under **Model polish** when smaller models benefit
+Drag the six-dot handle on the left and release to save the order.
+Press Esc during a drag to cancel. You can also focus the handle and press ↑ or ↓.
+Use the switch to disable a step or the menu to remove it.
+Removed steps can be added again. Enable **Process short chunks** under **Model polish** when smaller models benefit
 from polishing one short sentence or self-correction chunk at a time within the same wait limit.
 Local deterministic steps need no model.
 They respect phrases in your workspace glossary; acronym merging uses the public list when Draft Glossary is absent.

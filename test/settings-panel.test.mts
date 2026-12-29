@@ -446,6 +446,20 @@ test('adding a ready ITN step keeps the selected model and shares its wait contr
   assert.ok(!tablistOf(page, 'runsOn'))
   assert.ok(!findSwitchByLabel(page, 'terms'))
   assert.ok(page.querySelector('input[type="number"]'))
+
+  // A muted step can move past a ready local model without re-enabling the primary.
+  const grip = page.querySelector<HTMLButtonElement>('[data-morphism-id="llm-polish"] .dr-grip')!
+  grip.scrollIntoView = () => {}
+  grip.focus()
+  const down = () => grip.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  const previous = settings.preferences.pipeline!.nodes
+  const revision = settings.revision
+  await h.actAsync(async () => { down(); await flush() })
+  assert.deepEqual(settings.preferences.pipeline!.nodes, [previous[0], previous[1], previous[3], previous[2]])
+  assert.equal(settings.preferences.model, primary)
+  assert.ok(document.activeElement === grip)
+  await h.actAsync(async () => { down(); await flush() })
+  assert.equal(settings.revision, revision + 1)
 })
 
 test('settings panel surfaces save failures and locks controls on 409 conflicts until reload', async t => {
@@ -495,6 +509,7 @@ test('settings panel surfaces save failures and locks controls on 409 conflicts 
   })
   assert.match(container.textContent ?? '', /conflict/)
   assert.equal(findSwitchByLabel(container, 'terms')?.disabled, true)
+  assert.ok(!container.querySelector('.dr-grip'))
   await h.actAsync(async () => {
     clickButton(h.act, findButtonByText(container, 'retry'))
     await flush()

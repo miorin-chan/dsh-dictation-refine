@@ -4,8 +4,9 @@ import type { registerVoice } from './voice.js'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { KnobItem, KnobRow, KnobsPanel, KNOBS_INPUT_GROUP_CLASS } from '@miorin/dsh-plugin-knobs-ui'
 import { MorphismsPrimitivesProvider, PipelineEditor, type MorphismsPrimitives } from '@miorin/text-morphisms/react'
-import { parseNumberInput } from '@miorin/text-morphisms/core'
+import { parseNumberInput, type PipelineSpec } from '@miorin/text-morphisms/core'
 import { createLocalModelsDialog } from './local-models.js'
+import { createStepHandle, StepOrder } from './step-order.js'
 import {
   activeLocalModels,
   createDictationRegistry,
@@ -69,9 +70,21 @@ const styles = `
 .dr-settings .dr-note { margin: -5px 0 8px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere }
 .dr-settings .tm-pipeline-track { margin: 0; padding: 0; list-style: none }
 .dr-settings .tm-node-card { padding: 12px 0 }
+.dr-settings .tm-pipeline-track:has([data-dragging]) .tm-node-card { translate: 0 var(--dr-offset, 0) }
+.dr-settings .tm-pipeline-track:has([data-dragging]) .tm-node-order { font-size: 0 }
+.dr-settings .tm-pipeline-track:has([data-dragging]) .tm-node-order::before { content: var(--dr-order); font-size: 12px }
 .dr-settings .tm-node-card:first-child { padding-top: 4px }
 .dr-settings .tm-node-card + .tm-node-card { border-top: 0.5px solid var(--dsw-alias-border-l1) }
-.dr-settings .tm-node-header { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 0 8px }
+.dr-settings .tm-node-header { position: relative; display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 0 8px }
+.dr-settings .tm-node-header:has(.dr-grip) { padding-inline-start: 28px }
+.dr-settings .dr-order-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.dr-settings .dr-grip { position: absolute; inset-inline-start: -4px; top: -4px; width: 28px; height: 28px; padding: 0; color: var(--dsw-alias-label-tertiary); cursor: grab; touch-action: none; user-select: none }
+.dr-settings .tm-node-card[data-dragging] { position: relative; z-index: 1; border-color: transparent }
+.dr-settings .tm-node-card[data-dragging]::before { content: ''; position: absolute; inset: 0 -6px; z-index: -1; border-radius: 8px; background: var(--dsw-alias-bg-base); box-shadow: 0 0 0 1px var(--dsw-alias-state-business-primary), 0 4px 12px var(--dsw-alias-border-l1) }
+.dr-settings .dr-grip:active, .dr-settings [data-dragging] .dr-grip { cursor: grabbing; color: var(--dsw-alias-state-business-primary) }
+@media (prefers-reduced-motion: no-preference) {
+  .dr-settings .tm-pipeline-track:has([data-dragging]) .tm-node-card:not([data-dragging]) { transition: translate 130ms ease }
+}
 .dr-settings .tm-node-order { font-size: 12px; line-height: 20px; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-tertiary) }
 .dr-settings .tm-node-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0 }
 .dr-settings .tm-node-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: 13.5px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary) }
@@ -135,6 +148,7 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
   const { Button, IconChevronDownOutlineRegular, IconEllipsisOutlineRegular, IconInfoOutlineRegular,
     IconPlusOutlineRegular, Input, Menu, Modal, SegmentedControl, Switch, Tooltip } = ui
   const LocalModelsDialog = createLocalModelsDialog(ui)
+  const StepHandle = createStepHandle(ui)
 
   function Select({ label, value, items, disabled, onChange, placeholder, buttonRef }: {
     label: string, value: string, items: Choice[], disabled: boolean, onChange: (id: string) => void, placeholder: string,
@@ -222,13 +236,17 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
     ActionMenu: function ActionMenu({ kind, label, actions, onSelect }) {
       const [open, setOpen] = useState(false)
       const trigger = { 'aria-haspopup': 'menu', 'aria-expanded': open, onClick: () => setOpen(!open) } as const
-      return <Menu portal align={kind === 'add' ? 'start' : 'end'} autoFocus open={open} items={[...actions]}
-        onClose={() => setOpen(false)} onSelect={id => { setOpen(false); onSelect(id) }}
-        anchor={kind === 'add'
-          ? <Button size="sm" variant="outline" icon={<IconPlusOutlineRegular size={14} />} {...trigger}>{label}</Button>
-          : <Button size="sm" variant="ghost" className="dr-more" aria-label={label} {...trigger}>
-            <IconEllipsisOutlineRegular size={16} />
-          </Button>} />
+      const items = kind === 'add' ? [...actions] : actions.filter(item => item.id !== 'up' && item.id !== 'down')
+      return <>
+        {kind === 'more' && <StepHandle menuLabel={label} />}
+        <Menu portal align={kind === 'add' ? 'start' : 'end'} autoFocus open={open} items={items}
+          onClose={() => setOpen(false)} onSelect={id => { setOpen(false); onSelect(id) }}
+          anchor={kind === 'add'
+            ? <Button size="sm" variant="outline" icon={<IconPlusOutlineRegular size={14} />} {...trigger}>{label}</Button>
+            : <Button size="sm" variant="ghost" className="dr-more" aria-label={label} {...trigger}>
+              <IconEllipsisOutlineRegular size={16} />
+            </Button>} />
+      </>
     },
     Button: ({ variant, disabled, onClick, children, ...rest }) => (
       <Button size="sm" variant={variant === 'primary' ? 'primary' : variant === 'ghost' ? 'ghost' : 'outline'}
@@ -284,6 +302,7 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
     const hasPass = hasActiveRewrite(draft)
     const local = usesLlm && draft.target === 'local'
     const spec = resolvePipeline(draft)
+    const changePipeline = (pipeline: PipelineSpec) => edit({ pipeline })
     const ready = new Set(saved.localModels.map(item => item.id))
     const hasModel = usesLlm || activeLocalModels(draft).length > 0
     const repeated = duplicateLocal(draft)
@@ -338,10 +357,12 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
         <KnobItem>
           <p className="dr-note">{t('pipelineHint')}</p>
           {local && <p className="dr-note">{t('extraLocalHint')}</p>}
-          <MorphismsPrimitivesProvider primitives={pipelinePrimitives}>
-            <PipelineEditor spec={spec} registry={createDictationRegistry(undefined, t, { spec, ready, primary: local ? draft.model : undefined })} readOnly={locked}
-              messages={pipelineMessages(language)} onChange={pipeline => edit({ pipeline })} />
-          </MorphismsPrimitivesProvider>
+          <StepOrder.Provider value={{ spec, hint: t('reorderStep'), onChange: changePipeline }}>
+            <MorphismsPrimitivesProvider primitives={pipelinePrimitives}>
+              <PipelineEditor spec={spec} registry={createDictationRegistry(undefined, t, { spec, ready, primary: local ? draft.model : undefined })} readOnly={locked}
+                messages={pipelineMessages(language)} onChange={changePipeline} />
+            </MorphismsPrimitivesProvider>
+          </StepOrder.Provider>
         </KnobItem>
         {!local && saved.localSupported && <LocalModelRow t={t} view={view} store={store} />}
       </KnobsPanel>}
