@@ -12,7 +12,7 @@ function choice({ id, name }: LlmProviderInfo) {
   return { id, name }
 }
 
-export function listProviders(ctx: Context) {
+export function listProviders(ctx: Pick<Context, 'get'>) {
   return ctx.get('llm')?.listProviders().map(choice) ?? []
 }
 
@@ -45,7 +45,7 @@ async function catalog(llm: Context['llm'], provider: string) {
     .map(choice)
 }
 
-export async function listModels(ctx: Context, provider: string, signal: AbortSignal) {
+export async function listModels(ctx: Pick<Context, 'get'>, provider: string, signal: AbortSignal) {
   const llm = ctx.get('llm')
   signal.throwIfAborted()
   return llm ? cancellable(signal, () => catalog(llm, provider)) : []
@@ -93,7 +93,7 @@ async function readText(stream: AsyncIterable<StreamChunk>, signal: AbortSignal)
 // There is no tokenizer on PreparedLlmCall. Use a conservative byte estimate
 // for optional context only. Reserve a full rewrite and template overhead.
 export async function polishProvider(
-  ctx: Context, provider: string, model: string, text: string, instructions: string, signal: AbortSignal,
+  ctx: Pick<Context, 'get'>, provider: string, model: string, text: string, instructions: string, signal: AbortSignal,
   prefixes: readonly string[] = [],
 ) {
   return cancellable(signal, async () => {

@@ -60,7 +60,7 @@ function prewarmStandbyLocal(actions: NativeInjected): void {
 const editorNear = (anchor: Element | null) =>
   anchor?.closest('[data-composer-card]')?.querySelector<HTMLElement>('[data-composer-input]')
 
-function controls(ctx: Context, ui: UI, Native: ComponentType<Props>, onStart: () => void) {
+function controls(ctx: Pick<Context, 'locale'>, ui: UI, Native: ComponentType<Props>, onStart: () => void) {
   const { RefinementActivityRow, RefinementControls } = createRefinementControls(React, ui, createPortal)
   const subscribeLocale = (listener: () => void) => ctx.locale.subscribe?.(listener) ?? (() => {})
   const readLocale = () => ctx.locale.getSnapshot?.().active ?? ctx.locale.getLocale?.().active ?? 'en'
@@ -156,7 +156,7 @@ function controls(ctx: Context, ui: UI, Native: ComponentType<Props>, onStart: (
 
 // DSH 0.3.0-rc.4 voice-input/src/client/mount.ts registers one activity. Delegate only
 // that entry, including its locale and injected observables. Respect other slot winners.
-export function registerVoice(ctx: Context, ui: UI) {
+export function registerVoice(ctx: Pick<Context, 'locale' | 'slots'>, ui: UI) {
   let component: ComponentType<Props> | undefined
   ctx.slots.inject(slot, () => {
     const slots = ctx.slots

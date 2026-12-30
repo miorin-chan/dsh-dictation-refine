@@ -197,7 +197,7 @@ export function echoedReferences(output: string, original: string, prefix: strin
 let publicView: AcronymView | undefined
 
 // Only absence selects public defaults. An unavailable provider may own muted terms.
-export async function lookupGlossary(ctx: Context, request: GlossaryRequest, signal: AbortSignal): Promise<GlossaryViews> {
+export async function lookupGlossary(ctx: Pick<Context, 'serial'>, request: GlossaryRequest, signal: AbortSignal): Promise<GlossaryViews> {
   if (!request.acronyms && !request.references && !request.examples && !request.dictation) return {}
   const stop = AbortSignal.any([signal, AbortSignal.timeout(150)])
   let cancel: () => void

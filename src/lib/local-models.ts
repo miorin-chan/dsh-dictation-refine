@@ -452,7 +452,7 @@ export class LocalInstructModels {
 }
 
 export function openLocal(
-  ctx: Context,
+  ctx: Pick<Context, 'effect'>,
   config: LocalConfig = {},
   options: Pick<LocalModelsOptions, 'initialEngine' | 'initialIdleTimeoutMs' | 'onPersist'> = {},
 ): LocalInstructModels {

@@ -30,7 +30,8 @@ import {
 } from '../lib/pipeline.js'
 
 export const name = 'dictation-refine'
-export const inject = ['storageDomain', 'connection']
+export const inject = ['storageDomain', 'connection'] satisfies (keyof Context)[]
+type PluginContext = Pick<Context, (typeof inject)[number] | 'effect' | 'get' | 'serial'>
 
 export interface Config extends LocalConfig {}
 
@@ -50,7 +51,7 @@ const valueSchema = defineZodLikeSchema<unknown, DomainTableSpec<string, unknown
 class Conflict extends Error {}
 class Invalid extends Error {}
 
-export async function apply(ctx: Context, config: Config = {}) {
+export async function apply(ctx: PluginContext, config: Config = {}) {
   const domain = await ctx.storageDomain.open({
     name: 'dictation_refine', version: 1,
     tables: { choices: { valueSchema } },
