@@ -96,7 +96,7 @@ function beginDrag(event: PointerEvent<HTMLButtonElement>, row: HTMLElement) {
 }
 
 export function createStepHandle({ Button, IconDragDotsFillRegular, Tooltip }: UI) {
-  return function StepHandle({ menuLabel }: { menuLabel: string }) {
+  return function StepHandle({ name }: { name: string }) {
     const order = useContext(StepOrder)
     const drag = useRef<ReturnType<typeof beginDrag>>(null)
     const restoreFocus = useRef<HTMLButtonElement | null>(null)
@@ -123,8 +123,6 @@ export function createStepHandle({ Button, IconDragDotsFillRegular, Tooltip }: U
     }, [sequence, endDrag])
     if (!order || !nodes || nodes.length < 2) return null
 
-    // PipelineEditor names its menu "<localized action>: <step>".
-    const name = menuLabel.replace(/^[^:]+: /, '')
     const move = (from: number, to: number, keyboard?: HTMLButtonElement) => {
       if (from < 0 || to === from || to < 0 || to >= nodes.length) return
       const next = [...nodes]

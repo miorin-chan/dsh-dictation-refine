@@ -107,7 +107,7 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 | `GET /local-models` | 返回内置本地模型目录 `{ supported, models }`，只读检查磁盘状态，不联网、不创建目录。 |
 | `POST /local-models` | 传 `{ id, action, confirmBytes? }` 支持 `download`、`prepare`、`cancel`、`warm`、`remove`；传 `{ action: 'engine', engine }` 切换浏览引擎；传 `{ action: 'idle', idleTimeoutMs }` 更新空闲卸载时长；传 `{ action: 'wake' }` 在自动本地模式下单飞唤醒已就绪模型。非 JSON 返回 415，非法参数返回 400，状态冲突或未知型号返回 409。 |
 | `GET /models?provider=…` | 列出指定服务商的模型。查询可能联网。 |
-| `POST /settings` | 传 `revision` 和完整 `preferences`。新增 DSH 外发、更换服务商或模型、改为自动、开启任一参考时确认 `consent: 'transcript'`，按启用项另传 `termsConsent: true`、`examplesConsent: true`。 |
+| `POST /settings` | 传 `revision` 和完整 `preferences`。按[步骤与术语授权](#步骤与术语授权)确认需要外发的 DSH 模型步骤。 |
 | `POST /polish` | 传 `{ revision, text, trigger, sessionId?, workspaceId? }`，其中 `trigger` 为 `manual` 或 `auto`。只使用宿主已保存的目标。 |
 
 设置页的读写集中在 `src/lib/settings-store.ts`。改动先显示，再在后台保存，页面不因保存而锁定。
@@ -123,23 +123,29 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 管理弹窗和原设置面板同时挂载，关闭回调不传型号，只触发新的 `GET /settings`，取代弹窗打开期间尚未完成的读取。
 关闭时仍有下载等操作，弹窗在结束时用 `onSettled` 通知型号行再次刷新。
 刷新失败可原位重试，版本冲突时保留草稿并要求重载。
-选定就绪型号才更换主模型。通过「添加步骤」选用的本地型号只改变管线。
+选定就绪型号才更换当前步骤的模型。其他步骤可选同一型号，各自保留独立配置。
 主机缺少可用的本地推理依赖时，`localSupported` 为 `false`，型号行展示不支持提示并隐藏管理入口。
 
-`preferences` 有 `mode`（`raw`、`manual`、`auto`）、`target`（`apple`、`provider`、`local`）、`provider`、`model`、
-`timeoutMs`、`terms`、`useExamples`、`smartOmitPeriod`（默认 `false`）、`sentenceSeparator`（`inline` / `newline`，
-默认 `inline`）、`chunkModel`（默认 `false`）与可选的 `pipeline`（`@miorin/text-morphisms` `PipelineSpec` v1，
-缺省等价于 `[spaced-acronyms（开）→ chinese-numerals（开）→ llm-polish（开）]`）。
+`preferences` 包含 `mode`（`raw`、`manual`、`auto`）、`timeoutMs`、
+`smartOmitPeriod`（默认 `false`）、`sentenceSeparator`（`inline` / `newline`，
+默认 `inline`）与必填的 `pipeline`（`@miorin/text-morphisms` `PipelineSpec` v1）。
+手动和自动模式至少启用一个改写步骤。
+默认管线依次启用 `spaced-acronyms`、`chinese-numerals`、`llm-polish`。
+前两种步骤的 `config` 为空对象。每个 `llm-polish` 的 `config` 包含以下六个字段。
+
+| 字段 | 取值与作用 |
+| --- | --- |
+| `target` | 处理方为 `apple`、`local` 或 `provider`。 |
+| `provider`、`model` | 启用的 DSH 步骤需指定服务商和模型。本地步骤只填写已就绪的型号，`provider` 置空。Apple 两项都置空。 |
+| `terms`、`useExamples` | 分别控制本步随附的术语与例句，默认关闭。Light Whisper ITN r2 两项必须都关闭。 |
+| `chunkModel` | 仅对本步按短句和改口分块，默认关闭。 |
+
 语音输入后处理在客户端 `passage.ts` 及 `miorin/dictation-refine/post-process` 事件中读取，
 即使 `mode === 'raw'` 也对语音转写生效，选区润色则传 `selection: true` 跳过后处理。
 开启 `chunkModel` 后，Host 的 `wrapModelMorphism` 通过 `chunkMorphism` 与 `groupSpansForModel`
 在同次请求的 `timeoutMs` 剩余预算内逐块调用模型，跨块去重累计术语与例句计数，
 并在模型返回后按 `alignPolishedPunctuation` 对齐句末句号（同行多块保留全部句号，
 单句行与单句换行行按偏好省略普通句号），任一块失败、超时、回显参考或取消均原子保留整段原文。
-手动和自动模式至少启用一个改写步骤。`llm-polish` 使用 `target`、`provider`、`model` 指定的主模型。
-额外步骤 `local-<型号 ID>` 只绑定内置目录的本地型号。
-保存时所有启用的本地型号必须已就绪且互不重复。关闭主步骤后不要求主模型选择或外发同意。
-仅启用支持参考的主步骤时才允许开启 `terms` 或 `useExamples`。
 所有模型和分块共用从第一次模型调用开始计算的截止时间，切换权重的耗时也计入其中。
 更改设置使旧计划失效，取消尚未完成的请求。过期版本、原文模式或手动模式中的自动请求返回 409。
 非法输入返回 400，错误媒体类型返回 415。
@@ -194,19 +200,31 @@ span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`�
 小数、百分数与千分数，并分别保留发生变化的输入与输出词元坐标。
 `attachAdvisoriesToPatches` 按补丁累加长度差定位输出区间，以两侧对应的 UTF-16 半开区间挂接提示。
 插入看输出，删除看输入。摘要去重和数量限制不影响各处提示。
-听写和选区通过 `stepTitle` 解析步骤来源。
-本地标题与设置页共用注册表，模型步骤使用本次计划中的模型名。
+听写和选区通过 `stepTitle` 按节点标识解析步骤来源，区分同一算子的多次执行。
+本地标题与设置页共用注册表，模型步骤使用本次计划中对应节点的模型名。
 取消无法收回服务商已收到的文字。「单字母缩写合并」步骤在 Host 纯本地执行，不占用模型参考预算。
-模型仅收到润色指令、经过前置本地步骤后的文本和用户允许的参考，草稿前后文、会话与工作区标识不放进模型请求。
+模型仅收到润色指令、经过前置步骤后的文本和本步允许的参考，草稿前后文、会话与工作区标识不放进模型请求。
 通用润色指令对中文及中英混说听写使用中文，对非中文（含纯英文与日文假名等）使用等价英文指令。
 
 ## 步骤与术语授权
 
 设置页和 Host 共用 `createDictationRegistry`。
-`PipelineEditor` 按注册表展示步骤、公开参数和可添加项。
-保存时用 `validateRegisteredPipeline` 拒绝未知步骤、重复实例或未公开参数。
-停用的步骤计入实例上限。节点只保存标识、算子、开关和公开配置。
-`execution` 决定是否需要模型，Host 在执行前为模型固定 `onError: 'abort'`。
+插件按注册表渲染步骤列表，展开各模型节点时显示该步的表单。
+节点只保存标识 `id`、算子 `morphismId`、开关 `enabled` 和公开配置 `config`。
+`morphismId` 可以重复，`id` 必须唯一并在调序时保持不变。
+保存时用 `validateRegisteredPipeline` 拒绝未知算子、重复标识或未公开参数，再按处理方校验模型配置。
+
+`consentRequests` 按 `id` 对比上次保存与本次草稿中生效的模型节点。
+新增或重新启用 DSH 节点、更换服务商或模型、改为自动发送或开启额外参考时，弹窗列出需要授权的节点。
+即使同一模型已在别处获准外发，新增节点也需确认。
+仅调序时沿用各步原有授权。
+
+用户同意后，`POST /settings` 为本次草稿传 `consent: 'transcript'`。
+待确认节点中只要有一步启用术语或例句，就需分别传 `termsConsent: true` 或 `examplesConsent: true`。
+Host 重新计算待确认节点，逐个核对授权和服务商提供的型号。
+同一次保存只查询一次各服务商的型号列表，任一步校验失败都不写入草稿。
+
+Host 按节点顺序将上一步的输出传给下一步，按当前节点的 `config` 绑定模型，并为模型固定 `onError: 'abort'`。
 模型失败、超时、回显参考或取消时丢弃中间改写。
 模型成功但没有改动时继续执行下游步骤。
 
@@ -236,8 +254,8 @@ span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`�
 
 启用缩写或参考时，Host 调用一次 `ctx.serial('miorin/glossary/resolve', request, signal)`。
 请求带 `sessionId`、可选 `workspaceId` 和三个视图开关 `acronyms`、`references`、`examples`。
-查询等待上限为 150 毫秒。缩写步骤按本步输入查询保护范围，仅主模型步骤按本步正文提取已授权的参考。
-两个步骤使用同一份生效规则。没有提供方时使用公共目录，空目录保留为空。
+查询等待上限为 150 毫秒。缩写步骤按本步输入查询保护范围，模型步骤按本步正文和各自开启的选项提取参考。
+各步使用同一份生效规则。没有提供方时使用公共目录，空目录保留为空。
 查询失败或超时时跳过缩写，客户端将 `skippedAcronyms` 转为本地化提示。
 `sessionId` 为空串时按已登记的工作区解析，未指定工作区时仅取全局个人写法。
 会话与指定工作区不符、工作区未知或提供方缺席、不可用时不附带术语和例句。
@@ -256,12 +274,15 @@ DSH 使用预备调用公布的窗口，无元数据时以 4096 为估算基准�
 估算不能保证服务商接收请求，始终只尝试一次生成。
 
 继续使用配置档存储域 `dictation_refine` 版本 1 的 `choices` 表、`automatic` 键。
-术语和例句参考默认关闭，未含 `useExamples` 的配置按关闭例句处理。
-读取已存 `format: 2` 记录时，若旧管线仍含已退役的 `sentence-chunks` 节点且未带新版后处理字段，
-`readChoice` 会在存储读取边界将其剥离并映射为 `smartOmitPeriod` 与 `chunkModel`（无其余启用改写步骤时回退为 `raw`），
-`POST /settings` 仍拒绝该旧节点；
-待 `0.4.0` 预发布本地配置档重新保存或下次提升 `dictation_refine` 存储域版本时移除该兼容分支。
-主动保存后写入 `format: 2` 和递增的修订号。
+保存时写入 `format: 3` 和递增的修订号。
+`POST /settings` 只接受当前结构。
+
+`readChoice` 只在读取已存的 `format: 2` 记录时转换旧设置。
+旧管线缺省时补入默认步骤，原主模型的选择与参考选项迁入原 `llm-polish` 节点，缺失的 `useExamples` 按关闭处理。
+原 `local-<型号 ID>` 节点转为选择对应本地型号的 `llm-polish`，术语和例句均关闭。
+各模型步骤沿用原分段设置。
+若旧管线仍含已退役的 `sentence-chunks` 节点且未带新版后处理字段，先将其剥离并映射为 `smartOmitPeriod` 与 `chunkModel`。
+仅靠该节点改写句末标点的旧管线回退为 `raw`。存储域完成 `format: 3` 迁移后可移除旧记录转换逻辑。
 旧实现与实验记录可从本仓库 `27e3cd0` 的同名文档回看。
 
 ## 设置页验证 · 2026-12-24

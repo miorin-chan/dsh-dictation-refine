@@ -8,7 +8,7 @@
  * oscillator inside the headless browser, so no audio device or network service is used.
  */
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { runDisposableWebProfile } from '../../../tools/dsh-web-drive/lib/harness.mts'
 import { bySel, byText, clickText, dismissWelcomeNotice, selectTextRange, sleep, textPoint } from '../../../tools/dsh-web-drive/lib/page.mts'
@@ -30,8 +30,9 @@ await runDisposableWebProfile({
   setup: async ({ temp }) => {
     const speech = join(temp, 'speech')
     await mkdir(speech, { recursive: true })
+    const { engines } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
     await writeFile(join(speech, 'package.json'), JSON.stringify({ name: '@fixture/voice', type: 'module', version: '0.0.1',
-      exports: { '.': './index.js' }, engines: { dsh: '>=0.4.0-alpha.1 <0.4.1-0' }, dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+      exports: { '.': './index.js' }, engines, dsh: { bundle: { patch: './cordis.patch.yml' } } }))
     await writeFile(join(speech, 'cordis.patch.yml'), `- insert:
     - id: speech-to-text
       name: '@deepseek-ai/dsh-experimental-speech-to-text'
@@ -85,11 +86,12 @@ export function apply(ctx) {
   try {
     await dismissWelcomeNotice(page, { readySelector: `${editor}[contenteditable=true][data-lexical-editor]`, settleMs: 1200 })
     await wait(`${editor}[contenteditable=true][data-lexical-editor]`)
-    const configure = (mode: string) => page.eval(`(async()=>{
-      const plan = await (await fetch('/api/dictation-refine/plan')).json()
+    const configure = () => page.eval(`(async()=>{
+      const { revision, preferences } = await (await fetch('/api/dictation-refine/plan')).json()
+      const step = preferences.pipeline.nodes.find(node => node.morphismId === 'llm-polish')
+      Object.assign(step.config, { target: 'provider', provider: 'mock', model: 'mock/fixture' })
       return (await fetch('/api/dictation-refine/settings', { method:'POST', headers:{'content-type':'application/json'},
-        body: JSON.stringify({ revision: plan.revision, consent: 'transcript', preferences: { mode: '${mode}', target: 'provider',
-          provider: 'mock', model: 'mock/fixture', terms: false, timeoutMs: 7000 } }) })).status })()`)
+        body: JSON.stringify({ revision, consent: 'transcript', preferences: { ...preferences, mode: 'manual', timeoutMs: 7000 } }) })).status })()`)
     await page.eval(`(()=>{
       const request = window.fetch
       window.polishRequests = []
@@ -110,7 +112,7 @@ export function apply(ctx) {
     await drag('说', '：')
     await sleep(400)
     assert.equal(await page.eval(`Boolean(${bySel(action('selection'))})`), false)
-    assert.equal(await configure('manual'), 200)
+    assert.equal(await configure(), 200)
     await page.click(bySel(editor))
     await page.key('End')
     await settle()

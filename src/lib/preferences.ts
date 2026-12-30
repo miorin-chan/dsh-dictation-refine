@@ -1,32 +1,17 @@
 import {
-  activeLocalModels,
-  hasActiveRewrite,
-  LIGHT_WHISPER_ID,
-  LLM_POLISH_ID,
-  LOCAL_MODEL_NAMES,
-  migrateLegacyPipeline,
-  primaryModelIndex,
-  resolvePipeline,
-  usesPrimaryModel,
-  isValidPipelineSpec,
-  type MorphismRegistry,
-  type PipelineSpec,
+  activeModels, DEFAULT_PIPELINE, hasActiveRewrite, isModel, isValidPipelineSpec,
+  LIGHT_WHISPER_ID, LOCAL_MODEL_NAMES, migrateLegacyPipeline, migrateModelSteps,
+  type ModelConfig, type ModelNode, type MorphismRegistry, type PipelineSpec,
 } from './pipeline.js'
 
 export type SentenceSeparator = 'inline' | 'newline'
 
 export interface Preferences {
   mode: 'raw' | 'manual' | 'auto'
-  target: 'apple' | 'provider' | 'local'
-  provider: string
-  model: string
   timeoutMs: number
-  terms: boolean
-  useExamples: boolean
   smartOmitPeriod: boolean
   sentenceSeparator: SentenceSeparator
-  chunkModel: boolean
-  pipeline?: PipelineSpec
+  pipeline: PipelineSpec
 }
 
 export const APPLE_REASONS = [
@@ -87,32 +72,32 @@ export function resolveLocalTargetView(
 }
 
 export const defaults: Preferences = {
-  mode: 'raw', target: 'provider', provider: '', model: '', timeoutMs: 3000,
-  terms: false, useExamples: false,
-  smartOmitPeriod: false, sentenceSeparator: 'inline', chunkModel: false,
+  mode: 'raw', timeoutMs: 3000, smartOmitPeriod: false, sentenceSeparator: 'inline', pipeline: DEFAULT_PIPELINE,
+}
+
+export function modelName({ target, provider, model }: ModelConfig, apple: string) {
+  if (target === 'apple') return apple
+  if (target === 'local') return Object.hasOwn(LOCAL_MODEL_NAMES, model) ? LOCAL_MODEL_NAMES[model] : model
+  return [provider, model].filter(Boolean).join(' / ')
 }
 
 export function displayNames(prefs: Preferences, registry: MorphismRegistry, apple: string) {
-  const name = prefs.target === 'apple' ? apple
-    : prefs.target === 'local' ? LOCAL_MODEL_NAMES[prefs.model] ?? prefs.model
-    : `${prefs.provider} / ${prefs.model}`
-  const stepTitle = (id: string) => {
-    const def = registry.get(id)
-    return id === LLM_POLISH_ID ? name : def?.label ?? id
+  const enabled = prefs.pipeline.nodes.filter(node => node.enabled)
+  const models = enabled.filter(isModel)
+  const titles = new Map<string, string>()
+  for (const [index, node] of prefs.pipeline.nodes.entries()) {
+    if (!node.enabled) continue
+    const name = isModel(node) ? modelName(node.config, apple) : registry.get(node.morphismId)!.label
+    titles.set(node.morphismId, name)
+    titles.set(`step:${node.id}`, `${index + 1} · ${name}`)
   }
-  const enabled = resolvePipeline(prefs).nodes.filter(node => node.enabled)
-  const models = enabled.filter(node => registry.get(node.morphismId)?.execution === 'model')
-  const model = (models.length ? models : enabled).map(node => stepTitle(node.morphismId)).join(' → ')
-  return { model, stepTitle }
+  const model = (models.length ? models : enabled).map(node => isModel(node)
+    ? modelName(node.config, apple) : titles.get(node.morphismId)).join(' → ')
+  return { model, stepTitle: (id: string) => titles.get(id) ?? id }
 }
 
-export function acceptsReferences(prefs: Preferences): boolean {
-  return usesPrimaryModel(prefs) && !(prefs.target === 'local' && prefs.model === LIGHT_WHISPER_ID)
-}
-
-export function duplicateLocal(prefs: Preferences): boolean {
-  const ids = activeLocalModels(prefs)
-  return new Set(ids).size !== ids.length
+export function acceptsReferences(config: ModelConfig): boolean {
+  return config.target !== 'local' || config.model !== LIGHT_WHISPER_ID
 }
 
 export function validTimeout(value: unknown): value is number {
@@ -123,27 +108,23 @@ function identifier(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 256 && !/[\u0000-\u001f\u007f]/u.test(value) && value.trim() === value
 }
 
+function validModel(config: ModelConfig, active: boolean) {
+  const { target, provider, model, terms, useExamples } = config
+  if (!identifier(provider) || !identifier(model) || (!acceptsReferences(config) && (terms || useExamples))) return false
+  switch (target) {
+    case 'apple': return !provider && !model
+    case 'local': return !provider && (!active || !!model)
+    case 'provider': return !active || !!(provider && model)
+  }
+}
+
 export function valid(value: unknown): value is Preferences {
-  if (!value || typeof value !== 'object') return false
-  const keys = Object.keys(value)
-  const hasPipeline = Object.hasOwn(value, 'pipeline')
-  if (keys.length !== (hasPipeline ? 11 : 10)) return false
-  const {
-    mode, target, provider, model, terms, useExamples, timeoutMs,
-    smartOmitPeriod, sentenceSeparator, chunkModel, pipeline,
-  } = value as Partial<Preferences>
-  if (hasPipeline && !isValidPipelineSpec(pipeline)) return false
-  const prefs = value as Preferences
-  const usesLlm = usesPrimaryModel(prefs)
-  return (mode === 'raw' || mode === 'manual' || mode === 'auto') && identifier(provider) && identifier(model)
-    && (mode === 'raw' || hasActiveRewrite(prefs))
-    && (target === 'apple' || (target === 'local' && !provider && (!usesLlm || !!model))
-      || (target === 'provider' && (!usesLlm || !!(provider && model))))
-    && validTimeout(timeoutMs) && typeof terms === 'boolean' && typeof useExamples === 'boolean'
-    && typeof smartOmitPeriod === 'boolean'
-    && (sentenceSeparator === 'inline' || sentenceSeparator === 'newline')
-    && typeof chunkModel === 'boolean'
-    && !duplicateLocal(prefs) && (acceptsReferences(prefs) || (!terms && !useExamples))
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== 5) return false
+  const { mode, timeoutMs, smartOmitPeriod, sentenceSeparator, pipeline } = value as Partial<Preferences>
+  return (mode === 'raw' || mode === 'manual' || mode === 'auto') && validTimeout(timeoutMs)
+    && typeof smartOmitPeriod === 'boolean' && (sentenceSeparator === 'inline' || sentenceSeparator === 'newline')
+    && isValidPipelineSpec(pipeline) && (mode === 'raw' || hasActiveRewrite({ pipeline }))
+    && pipeline.nodes.every(node => !isModel(node) || validModel(node.config, mode !== 'raw' && node.enabled))
 }
 
 export function isPlan(value: unknown): value is Plan {
@@ -151,85 +132,77 @@ export function isPlan(value: unknown): value is Plan {
   return typeof plan?.revision === 'number' && Number.isSafeInteger(plan.revision) && plan.revision >= 0 && valid(plan.preferences)
 }
 
-// Older format-2 records and settings requests omit newer optional flags; default them safely off/inline.
 export function readPlan(value: unknown): Plan | undefined {
-  const row = value as { revision?: unknown; preferences?: unknown } | null
-  if (!row?.preferences || typeof row.preferences !== 'object') return
-  const plan = {
-    revision: row.revision,
-    preferences: {
-      useExamples: false,
-      smartOmitPeriod: false,
-      sentenceSeparator: 'inline' as const,
-      chunkModel: false,
-      ...row.preferences,
-    },
-  }
-  return isPlan(plan) ? plan : undefined
+  return isPlan(value) ? { revision: value.revision, preferences: value.preferences } : undefined
 }
 
-export function sameModelTarget(a: Preferences, b: Preferences) {
+export function sameModelTarget(a: ModelConfig, b: ModelConfig) {
   return a.target === b.target && a.provider === b.provider && a.model === b.model
 }
 
-export function needsConsent(saved: Preferences, next: Preferences) {
-  return usesPrimaryModel(next) && next.target === 'provider' && (!usesPrimaryModel(saved) || !sameModelTarget(saved, next)
-    || (next.mode === 'auto' && saved.mode !== 'auto')
-    || (next.terms && !saved.terms) || (next.useExamples && !saved.useExamples))
+/** Keep an unavailable selection visible for repair when re-enabling a saved pipeline. */
+export function availableTargets(saved: Preferences, next: Preferences, appleAvailable: boolean, localModels: Choice[]) {
+  const priorApple = new Set(activeModels(saved).filter(node => node.config.target === 'apple').map(node => node.id))
+  return activeModels(next).every(({ id, config }) => {
+    switch (config.target) {
+      case 'local': return localModels.some(item => item.id === config.model)
+      case 'apple': return appleAvailable || (priorApple.has(id) && (next.mode !== 'auto' || saved.mode === 'auto'))
+      case 'provider': return true // The provider catalog is checked when requesting consent.
+    }
+  })
 }
 
-/** Labels that tell the user what a DSH model receives under these preferences, statement first. */
-export function disclosures(prefs: Preferences) {
+/** Match by stable node id so moving a step retains consent and adding a second call never inherits it. */
+export function consentRequests(saved: Preferences, next: Preferences): ModelNode[] {
+  const previous = new Map(activeModels(saved).map(node => [node.id, node.config]))
+  return activeModels(next).filter(({ id, config }) => {
+    const prior = previous.get(id)
+    return config.target === 'provider' && (!prior || !sameModelTarget(prior, config)
+      || (next.mode === 'auto' && saved.mode !== 'auto')
+      || (config.terms && !prior.terms) || (config.useExamples && !prior.useExamples))
+  })
+}
+
+export function disclosures(prefs: Preferences, node: ModelNode) {
+  const index = prefs.pipeline.nodes.indexOf(node)
   return {
     statement: prefs.mode === 'auto' ? 'consent' : 'manualConsent',
     details: [
-      primaryModelIndex(prefs) > 0 ? 'beforeModel' : 'modelFirst',
-      ...(prefs.terms ? ['termsHint'] as const : []),
-      ...(prefs.useExamples ? ['examplesHint'] as const : []),
+      prefs.pipeline.nodes.slice(0, index).some(step => step.enabled) ? 'beforeModel' : 'modelFirst',
+      ...(node.config.terms ? ['termsHint'] as const : []),
+      ...(node.config.useExamples ? ['examplesHint'] as const : []),
     ],
   } as const
 }
 
-/**
- * Read a persisted `choices` record, migrating pre-`234c8b6` format-2 pipelines that still hold a
- * `sentence-chunks` node into `smartOmitPeriod`, `chunkModel`, and the remaining unary pipeline.
- *
- * Scope: durable `dictation_refine.choices` reads only (`POST /settings` uses `readPlan` directly).
- * Removal condition: remove after `0.4.0` pre-release profiles have re-saved settings or on the next
- * `dictation_refine` storage domain version bump.
- */
-export function readChoice(value: unknown): Plan {
-  if ((value as { format?: unknown } | null)?.format !== 2) throw new TypeError('Invalid dictation settings')
-  const direct = readPlan(value)
-  if (direct) return direct
-  const row = value as { revision?: unknown; preferences?: Record<string, unknown> }
-  const prefs = row.preferences
-  if (
-    prefs && typeof prefs === 'object' && !Array.isArray(prefs)
-    && Object.hasOwn(prefs, 'pipeline')
-    && !Object.hasOwn(prefs, 'smartOmitPeriod')
-    && !Object.hasOwn(prefs, 'sentenceSeparator')
-    && !Object.hasOwn(prefs, 'chunkModel')
-  ) {
-    const migrated = migrateLegacyPipeline(prefs.pipeline)
-    if (migrated) {
-      const needsRawFallback = (prefs.mode === 'manual' || prefs.mode === 'auto')
-        && !hasActiveRewrite({ pipeline: migrated.pipeline })
-      if (!needsRawFallback || migrated.hadActivePunctuationRewrite) {
-        const plan = readPlan({
-          revision: row.revision,
-          preferences: {
-            ...prefs,
-            ...(needsRawFallback ? { mode: 'raw' } : {}),
-            smartOmitPeriod: migrated.smartOmitPeriod,
-            sentenceSeparator: 'inline',
-            chunkModel: migrated.chunkModel,
-            pipeline: migrated.pipeline,
-          },
-        })
-        if (plan) return plan
-      }
-    }
+/** Existing durable records only. Drop this conversion when the choices domain migrates to format 3. */
+function fromFormatTwo(value: unknown): Preferences | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return
+  const old = value as Record<string, unknown>
+  const { target, provider, model, terms, useExamples = false, chunkModel = false, pipeline,
+    mode, timeoutMs, smartOmitPeriod = false, sentenceSeparator = 'inline', ...extra } = old
+  if (Object.keys(extra).length || !identifier(provider) || !identifier(model)
+    || (mode !== 'raw' && mode !== 'manual' && mode !== 'auto')
+    || (target !== 'apple' && target !== 'local' && target !== 'provider') || (target === 'local' && provider)
+    || typeof terms !== 'boolean' || typeof useExamples !== 'boolean' || typeof chunkModel !== 'boolean') return
+  const chunks = !('smartOmitPeriod' in old || 'sentenceSeparator' in old || 'chunkModel' in old)
+    ? migrateLegacyPipeline(pipeline) : undefined
+  const primary: ModelConfig = { target, provider: target === 'apple' ? '' : provider,
+    model: target === 'apple' ? '' : model, terms, useExamples, chunkModel: chunks?.chunkModel ?? chunkModel }
+  const converted = migrateModelSteps(chunks?.pipeline ?? pipeline, primary)
+  if (!converted || ((terms || useExamples) && (mode === 'raw'
+    || !converted.nodes.some(node => node.enabled && node.config === primary)))) return
+  const prefs = {
+    mode: chunks?.hadActivePunctuationRewrite && !hasActiveRewrite({ pipeline: converted }) ? 'raw' : mode,
+    timeoutMs, sentenceSeparator, smartOmitPeriod: chunks?.smartOmitPeriod ?? smartOmitPeriod, pipeline: converted,
   }
-  throw new TypeError('Invalid dictation settings')
+  return valid(prefs) ? prefs : undefined
+}
+
+export function readChoice(value: unknown): Plan {
+  const row = value as { format?: unknown; revision?: unknown; preferences?: unknown } | null
+  const plan = row?.format === 3 ? readPlan(row) : row?.format === 2
+    ? readPlan({ revision: row.revision, preferences: fromFormatTwo(row.preferences) }) : undefined
+  if (!plan) throw new TypeError('Invalid dictation settings')
+  return plan
 }

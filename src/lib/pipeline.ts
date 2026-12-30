@@ -16,6 +16,7 @@ import {
   type MorphismDefinition,
   type MorphismRegistry,
   type Patch,
+  type PipelineNodeSpec,
   type PipelineSpec,
   type PipelineTrace,
   type TextMorphism,
@@ -34,6 +35,7 @@ export {
   diffToPatches,
   runPipeline,
   type MorphismRegistry,
+  type PipelineNodeSpec,
   type PipelineSpec,
   type PipelineTrace,
 }
@@ -51,12 +53,25 @@ export const LOCAL_MODEL_NAMES: Readonly<Record<string, string>> = {
 }
 const localSteps = new Map(Object.keys(LOCAL_MODEL_NAMES).map(id => [`local-${id}`, id]))
 
+export type ModelConfig = {
+  target: 'apple' | 'provider' | 'local'
+  provider: string
+  model: string
+  terms: boolean
+  useExamples: boolean
+  chunkModel: boolean
+}
+export type ModelNode = PipelineNodeSpec & { morphismId: typeof LLM_POLISH_ID; config: ModelConfig }
+export const DEFAULT_MODEL_CONFIG: ModelConfig = {
+  target: 'provider', provider: '', model: '', terms: false, useExamples: false, chunkModel: false,
+}
+
 export const DEFAULT_PIPELINE: PipelineSpec = {
   version: 1,
   nodes: [
     { id: 'acronyms', morphismId: SPACED_ACRONYMS_ID, enabled: true, config: {} },
     { id: 'numerals', morphismId: CHINESE_NUMERALS_ID, enabled: true, config: {} },
-    { id: 'llm', morphismId: LLM_POLISH_ID, enabled: true, config: {} },
+    { id: 'llm', morphismId: LLM_POLISH_ID, enabled: true, config: DEFAULT_MODEL_CONFIG },
   ],
 }
 
@@ -109,14 +124,12 @@ export function wrapModelMorphism(
 }
 
 export function createDictationRegistry(
-  bindModel?: (localId?: string) => TextMorphism<Record<string, unknown>>,
+  bindModel?: (config: ModelConfig) => TextMorphism<Record<string, unknown>>,
   t?: (key: PipelineLabel) => string,
-  editor?: { ready: ReadonlySet<string>; spec: PipelineSpec; primary?: string },
 ): MorphismRegistry {
   const baseAcronyms = createSpacedAcronymsDefinition()
   const acronymsDef = {
     ...baseAcronyms,
-    maxInstances: 1,
     schema: { fields: [] },
     defaultConfig: {},
     label: t?.('acronyms') ?? baseAcronyms.label,
@@ -125,46 +138,42 @@ export function createDictationRegistry(
   const baseNumerals = createChineseNumeralsDefinition()
   const numeralsDef = {
     ...baseNumerals,
-    maxInstances: 1,
     schema: { fields: [] },
     defaultConfig: {},
     label: t?.('numerals') ?? baseNumerals.label,
     description: t?.('numeralsDesc') ?? baseNumerals.description,
   }
   const unbound = () => { throw new Error('Model executor not bound') }
-  const llmDef: MorphismDefinition<Record<string, unknown>> = {
+  const llmDef: MorphismDefinition<ModelConfig> = {
     id: LLM_POLISH_ID,
     label: t?.('llmPolish') ?? 'Model polish',
-    description: t?.(editor?.primary === LIGHT_WHISPER_ID ? 'lightWhisper' : 'llmPolishDesc'),
+    description: t?.('llmPolishDesc'),
     role: 'rewrite',
     execution: 'model',
-    maxInstances: 1,
-    schema: { fields: [] },
-    defaultConfig: {},
-    run: bindModel?.() ?? unbound,
+    schema: { fields: [
+      { key: 'target', label: '', type: 'enum', default: 'provider',
+        options: ['apple', 'provider', 'local'].map(value => ({ value, label: value })) },
+      ...['provider', 'model'].map(key => ({ key, label: '', type: 'string' as const, default: '', maxLength: 256 })),
+      ...['terms', 'useExamples', 'chunkModel'].map(key => ({ key, label: '', type: 'boolean' as const, default: false })),
+    ] },
+    defaultConfig: DEFAULT_MODEL_CONFIG,
+    run: bindModel ? (text, config, ctx) => bindModel(config)(text, config, ctx) : unbound,
   }
-  const definitions = [acronymsDef, numeralsDef, llmDef]
-  for (const [id, model] of localSteps) {
-    const missing = editor && !editor.ready.has(model)
-    // Always keep a saved step editable, even after its weights were removed.
-    if (editor && (missing || editor.primary === model) && !editor.spec.nodes.some(node => node.morphismId === id)) continue
-    definitions.push({
-      ...llmDef, id, label: LOCAL_MODEL_NAMES[model],
-      description: missing ? t?.('missingModel') : model === LIGHT_WHISPER_ID ? t?.('lightWhisper') : undefined,
-      run: bindModel?.(model) ?? unbound,
-    })
-  }
-  return createMorphismRegistry(definitions)
+  return createMorphismRegistry([acronymsDef, numeralsDef, llmDef])
 }
 
 const registry = createDictationRegistry()
-type Plan = { readonly pipeline?: PipelineSpec }
 const nodeFields = new Set(['id', 'morphismId', 'enabled', 'config'])
+
+function onlyPublicFields(spec: PipelineSpec) {
+  return Object.keys(spec).length === 2 && spec.nodes.every(node => Object.keys(node).every(key => nodeFields.has(key)))
+}
 
 export function isValidPipelineSpec(value: unknown): value is PipelineSpec {
   if (!validateRegisteredPipeline(value, registry).ok) return false
   const spec = value as PipelineSpec
-  return Object.keys(spec).length === 2 && spec.nodes.every(node => Object.keys(node).every(key => nodeFields.has(key)))
+  return onlyPublicFields(spec) && spec.nodes.every(node => node.morphismId !== LLM_POLISH_ID
+    || Object.keys(DEFAULT_MODEL_CONFIG).every(key => node.config[key] !== undefined))
 }
 
 const LEGACY_SENTENCE_CHUNKS_ID = 'sentence-chunks'
@@ -206,10 +215,7 @@ export interface MigratedLegacyPipeline {
 export function migrateLegacyPipeline(value: unknown): MigratedLegacyPipeline | undefined {
   const parsed = validatePipelineSpec(value)
   if (!parsed.ok) return undefined
-  const raw = value as { readonly nodes: readonly Record<string, unknown>[] }
-  if (Object.keys(raw).length !== 2 || !raw.nodes.every(node => Object.keys(node).every(key => nodeFields.has(key)))) {
-    return undefined
-  }
+  if (!onlyPublicFields(value as PipelineSpec)) return undefined
   const chunkIndices = parsed.value.nodes.flatMap((node, i) => node.morphismId === LEGACY_SENTENCE_CHUNKS_ID ? [i] : [])
   if (chunkIndices.length !== 1) return undefined
   const chunkIndex = chunkIndices[0]
@@ -218,9 +224,8 @@ export function migrateLegacyPipeline(value: unknown): MigratedLegacyPipeline | 
   if (!config.ok) return undefined
   const nextPipeline: PipelineSpec = {
     version: 1,
-    nodes: (raw.nodes.filter((_, i) => i !== chunkIndex) as unknown) as PipelineSpec['nodes'],
+    nodes: parsed.value.nodes.filter((_, i) => i !== chunkIndex),
   }
-  if (!isValidPipelineSpec(nextPipeline)) return undefined
   const llmIndex = parsed.value.nodes.findIndex(node => node.enabled && node.morphismId === LLM_POLISH_ID)
   const stripsTrailingPunct = chunkNode.enabled && config.value.trailingPunctuation !== 'keep'
   return {
@@ -231,42 +236,47 @@ export function migrateLegacyPipeline(value: unknown): MigratedLegacyPipeline | 
   }
 }
 
-export function resolvePipeline(prefs: Plan): PipelineSpec {
-  return prefs.pipeline ?? DEFAULT_PIPELINE
-}
-
-function isModel(node: PipelineSpec['nodes'][number]) {
-  return registry.get(node.morphismId)?.execution === 'model'
-}
-
-export function primaryModelIndex(prefs: Plan): number {
-  return resolvePipeline(prefs).nodes.filter(node => node.enabled).findIndex(node => node.morphismId === LLM_POLISH_ID)
-}
-
-export function hasActiveRewrite(prefs: Plan): boolean {
-  return resolvePipeline(prefs).nodes.some(node =>
-    node.enabled && registry.get(node.morphismId)?.role === 'rewrite',
-  )
-}
-
-export function usesPrimaryModel(prefs: Plan & { mode: string }): boolean {
-  return prefs.mode !== 'raw' && primaryModelIndex(prefs) >= 0
-}
-
-export function activeLocalModels(prefs: Plan & { mode: string; target: string; model: string }): string[] {
-  if (prefs.mode === 'raw') return []
-  const ids: string[] = []
-  for (const node of resolvePipeline(prefs).nodes) {
-    if (!node.enabled) continue
-    const id = node.morphismId === LLM_POLISH_ID && prefs.target === 'local' ? prefs.model : localSteps.get(node.morphismId)
-    if (id) ids.push(id)
+/** Convert the old primary and fixed local steps only at the storage boundary. */
+export function migrateModelSteps(value: unknown, primary: ModelConfig): PipelineSpec | undefined {
+  if (value === undefined) {
+    return { version: 1, nodes: DEFAULT_PIPELINE.nodes.map(node => isModel(node) ? { ...node, config: primary } : node) }
   }
-  return ids
+  const spec = validatePipelineSpec(value)
+  if (!spec.ok || !onlyPublicFields(value as PipelineSpec)) return
+  const { nodes } = spec.value
+  // An old record could authorize exactly one primary. Never amplify that permission.
+  if (new Set(nodes.map(node => node.morphismId)).size !== nodes.length
+    || nodes.some(node => Object.keys(node.config).length)) return
+  return { version: 1, nodes: nodes.map(node => {
+    if (isModel(node)) return { ...node, config: primary }
+    const model = localSteps.get(node.morphismId)
+    if (!model) return node
+    return { ...node, morphismId: LLM_POLISH_ID,
+      config: { ...DEFAULT_MODEL_CONFIG, target: 'local', model, chunkModel: primary.chunkModel } }
+  }) }
 }
 
-export function executionPlan(prefs: Plan): PipelineSpec {
-  const spec = resolvePipeline(prefs)
-  return { ...spec, nodes: spec.nodes.map(node => isModel(node) ? { ...node, onError: 'abort' } : node) }
+type Plan = { readonly mode: string; readonly pipeline: PipelineSpec }
+
+/** Only called on the validated pipeline or an editor draft constructed from its definitions. */
+export function isModel(node: PipelineNodeSpec): node is ModelNode {
+  return node.morphismId === LLM_POLISH_ID
+}
+
+export function hasActiveRewrite(prefs: Pick<Plan, 'pipeline'>): boolean {
+  return prefs.pipeline.nodes.some(node => node.enabled && registry.get(node.morphismId)?.role === 'rewrite')
+}
+
+export function activeModels(prefs: Plan): ModelNode[] {
+  return prefs.mode === 'raw' ? [] : prefs.pipeline.nodes.filter(isModel).filter(node => node.enabled)
+}
+
+export function activeLocalModels(prefs: Plan): string[] {
+  return activeModels(prefs).flatMap(({ config }) => config.target === 'local' ? [config.model] : [])
+}
+
+export function executionPlan({ pipeline }: Plan): PipelineSpec {
+  return { ...pipeline, nodes: pipeline.nodes.map(node => isModel(node) ? { ...node, onError: 'abort' } : node) }
 }
 
 /** Deletions overlap input tokens. Insertions overlap output tokens, even at zero-width input boundaries. */

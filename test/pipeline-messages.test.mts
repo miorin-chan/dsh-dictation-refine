@@ -7,7 +7,7 @@ import { pipelineMessages } from '../src/client/pipeline-messages.ts'
 const languages = ['en', 'zh', 'ja', 'de', 'es', 'fr', 'pt', 'ru'] as const
 const placeholders = (text: string) => text.match(/\{\w+\}/g)?.sort() ?? []
 
-test('pipeline controls and form validation use the active language, including regional locales', () => {
+test('pipeline controls use the active language, including regional locales', () => {
   const controls = Object.keys(pipelineMessages('ja')) as (keyof typeof MESSAGES_EN)[]
   for (const language of languages) {
     const messages = pipelineMessages(language)
@@ -18,9 +18,9 @@ test('pipeline controls and form validation use the active language, including r
     }
   }
   assert.equal(new Set(languages.map(language => pipelineMessages(language).addMorphism)).size, languages.length)
-  assert.equal(pipelineMessages('zh-Hans').moveUp, '上移')
-  assert.equal(pipelineMessages('PT_BR').moveUp, 'Mover para cima')
-  assert.equal(pipelineMessages('fr-CA').moveUp, 'Monter')
+  assert.equal(pipelineMessages('zh-Hans').remove, '移除')
+  assert.equal(pipelineMessages('PT_BR').remove, 'Remover')
+  assert.equal(pipelineMessages('fr-CA').remove, 'Retirer')
   assert.equal(pipelineMessages('it'), pipelineMessages('en'))
   assert.equal(pipelineMessages(), pipelineMessages('en'))
 })

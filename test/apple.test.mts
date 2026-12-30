@@ -194,9 +194,11 @@ test('Apple helper receives strings only and a reduced mixed prefix reports its 
   }))
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
-  const preferences = { ...defaults, mode: 'manual', target: 'apple', terms: true, useExamples: true }
+  const [acronyms, numerals, model] = defaults.pipeline.nodes
+  const config = { ...model.config, target: 'apple', terms: true, useExamples: true }
+  const preferences = { ...defaults, mode: 'manual', pipeline: { version: 1, nodes: [acronyms, numerals, { ...model, config }] } }
   ctx.provide('storageDomain', { async open() {
-    return { table: () => ({ get: () => ({ format: 2, revision: 1, preferences }) }), close() {} }
+    return { table: () => ({ get: () => ({ format: 3, revision: 1, preferences }) }), close() {} }
   } })
   const routes = new Map()
   ctx.provide('connection', { fetch: { register(route) {

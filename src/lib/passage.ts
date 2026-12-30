@@ -13,7 +13,7 @@ import {
   type DictationAction, type DraftSnapshot, type PlanScope, type TextRange, type RefinementOutcome, type VoiceRefinement,
 } from '@miorin/dsh-voice-dictation/refinement'
 import { displayNames, isPlan, type Plan } from './preferences.js'
-import { activeLocalModels, createDictationRegistry, type PipelineLabel } from './pipeline.js'
+import { activeLocalModels, activeModels, createDictationRegistry, type PipelineLabel, type PipelineTrace } from './pipeline.js'
 
 export type NativeDraft = Pick<InputState, 'draft' | 'draftRev' | 'phase' | 'occurrences'>
 type NativeEditor = Pick<InputActions, 'insertText' | 'captureInsertion'>
@@ -104,7 +104,20 @@ async function requestPolish(
     const items = Array.isArray(data.items)
       ? data.items.filter((pair: { before?: unknown; after?: unknown }) =>
           typeof pair?.before === 'string' && typeof pair.after === 'string') : []
-    const trace = data.trace && typeof data.trace === 'object' ? data.trace : undefined
+    // The shared review resolves titles by morphism id. Give repeated steps a distinct lookup key
+    // in its view of the trace, keeping the saved plan and the Host's execution trace unchanged.
+    let trace: PipelineTrace | undefined = Array.isArray(data.trace?.steps) ? data.trace : undefined
+    if (trace) {
+      const seen = new Set<string>()
+      const repeated = new Set<string>()
+      for (const node of plan.preferences.pipeline.nodes) {
+        if (!node.enabled) continue
+        if (seen.has(node.morphismId)) repeated.add(node.morphismId)
+        seen.add(node.morphismId)
+      }
+      if (repeated.size) trace = { ...trace, steps: trace.steps.map(step => repeated.has(step?.morphismId)
+        ? { ...step, morphismId: `step:${step.nodeId}` } : step) }
+    }
     return { status: 'polished', text: data.text, items, termCount, exampleCount, ...notice, ...(trace ? { trace } : {}) }
   } catch {
     return { status: signal.aborted ? 'cancelled' : timeout.aborted ? 'timeout' : 'failed' }
@@ -122,7 +135,7 @@ function createPlanProvider(
     ...displayNames(plan.preferences, createDictationRegistry(undefined, t), t('apple')),
     revision: plan.revision,
     automatic: plan.preferences.mode === 'auto',
-    termsEnabled: plan.preferences.terms,
+    termsEnabled: activeModels(plan.preferences).some(node => node.config.terms),
     refine(original, stop, trigger, selection) {
       return requestPolish(sessionId, plan, original, trigger, AbortSignal.any([lifetimeSignal, stop]), t, workspaceId, selection)
     },

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { DEFAULT_PIPELINE } from '../lib/pipeline.js'
-import { defaults, disclosures, resolveLocalTargetView, type Preferences, type Settings } from '../lib/preferences.js'
+import { DEFAULT_MODEL_CONFIG, DEFAULT_PIPELINE, type ModelConfig } from '../lib/pipeline.js'
+import { defaults, resolveLocalTargetView, type Preferences, type Settings } from '../lib/preferences.js'
 import { createSettingsStore } from '../lib/settings-store.js'
 
 type Write = { revision: number; preferences: Preferences; consent?: string; termsConsent?: boolean; examplesConsent?: boolean }
@@ -22,7 +22,13 @@ const page = {
 Object.assign(globalThis, page)
 
 const settle = () => new Promise(resolve => setImmediate(resolve))
-const manual: Preferences = { ...defaults, mode: 'manual', provider: 'test', model: 'm1' }
+const [acronyms, numerals, model] = DEFAULT_PIPELINE.nodes
+const provider = { ...DEFAULT_MODEL_CONFIG, provider: 'test', model: 'm1' }
+const local = { ...DEFAULT_MODEL_CONFIG, target: 'local' as const }
+function withModel(config: ModelConfig): Preferences['pipeline'] {
+  return { version: 1, nodes: [acronyms, numerals, { ...model, config }] }
+}
+const manual: Preferences = { ...defaults, mode: 'manual', pipeline: withModel(provider) }
 
 /** A Host that keeps settings. `hold` makes the next request wait until it is released. */
 function host(t: TestContext, preferences: Preferences) {
@@ -87,39 +93,64 @@ test('edits show at once, and those made during a save follow it in one request'
 })
 
 test('anything newly sent out waits for consent to exactly that draft', async t => {
-  const server = host(t, { ...manual, terms: true })
+  const initial = { ...manual, pipeline: withModel({ ...provider, terms: true }) }
+  const server = host(t, initial)
   const { store, ready } = await openStore(t)
-  store.edit({ useExamples: true })
+  const both = withModel({ ...provider, terms: true, useExamples: true })
+  store.edit({ pipeline: both })
   await settle()
   assert.equal(server.writes.length, 0)
-  assert.deepEqual(disclosures(ready().draft), { statement: 'manualConsent', details: ['beforeModel', 'termsHint', 'examplesHint'] })
+  assert.deepEqual(ready().draft.pipeline, both)
   store.discard()
-  assert.equal(ready().draft.useExamples, false)
-  assert.equal(ready().draft.terms, true)
+  assert.deepEqual(ready().draft, initial)
 
-  store.edit({ useExamples: true })
-  store.edit({ terms: false })
+  const examples = withModel({ ...provider, useExamples: true })
+  store.edit({ pipeline: both })
+  store.edit({ pipeline: examples })
   store.agree()
   await settle()
-  assert.deepEqual(server.writes, [{ revision: 1, preferences: { ...manual, useExamples: true },
+  assert.deepEqual(server.writes, [{ revision: 1, preferences: { ...manual, pipeline: examples },
     consent: 'transcript', examplesConsent: true, termsConsent: false }])
 
   store.edit({ mode: 'auto' })
-  assert.deepEqual(disclosures(ready().draft), { statement: 'consent', details: ['beforeModel', 'examplesHint'] })
+  assert.equal(server.writes.length, 1)
   store.agree()
   await settle()
   assert.equal(server.writes.length, 2)
 
-  // Without the model nothing leaves the Host, so references are cleared and no consent is asked.
-  const [acronyms, numerals, model] = DEFAULT_PIPELINE.nodes
-  store.edit({ pipeline: { version: 1, nodes: [acronyms, numerals, { ...model, enabled: false }] } })
+  // Disabling a step preserves its choices. Turning it back on requires fresh consent.
+  const selected = examples.nodes[2]
+  store.edit({ pipeline: { version: 1, nodes: [acronyms, numerals, { ...selected, enabled: false }] } })
   await settle()
   assert.equal(server.writes[2].consent, undefined)
-  assert.equal(server.writes[2].preferences.useExamples, false)
-  store.edit({ pipeline: { version: 1, nodes: [model, acronyms, numerals] } })
+  assert.deepEqual(server.writes[2].preferences.pipeline.nodes[2].config, selected.config)
+  store.edit({ pipeline: { version: 1, nodes: [selected, acronyms, numerals] } })
   await settle()
   assert.equal(server.writes.length, 3)
-  assert.deepEqual(disclosures(ready().draft), { statement: 'consent', details: ['modelFirst'] })
+  store.agree()
+  await settle()
+  assert.equal(server.writes[3].examplesConsent, true)
+})
+
+test('a second call to the same provider needs its own consent, and automatic mode covers both calls', async t => {
+  const first = { ...model, config: { ...provider, terms: true } }
+  const second = { ...model, id: 'second', config: { ...provider, useExamples: true } }
+  const server = host(t, { ...manual, pipeline: { version: 1, nodes: [first] } })
+  const { store } = await openStore(t)
+  store.edit({ pipeline: { version: 1, nodes: [first, second] } })
+  await settle()
+  assert.equal(server.writes.length, 0)
+  store.agree()
+  await settle()
+  assert.equal(server.writes[0].examplesConsent, true)
+  assert.ok(!server.writes[0].termsConsent, 'the first step is already authorized')
+  store.edit({ mode: 'auto' })
+  await settle()
+  assert.equal(server.writes.length, 1)
+  store.agree()
+  await settle()
+  assert.equal(server.writes[1].termsConsent, true)
+  assert.equal(server.writes[1].examplesConsent, true)
 })
 
 test('cancelling a waiting edit keeps the one already being saved', async t => {
@@ -189,7 +220,7 @@ test('focus, visibility and other tabs refresh quietly, but never over a waiting
   // A stale read cannot replace an edit that started after it.
   const stale = server.holdNext()
   focus()
-  store.edit({ target: 'local', provider: '', model: '' })
+  store.edit({ pipeline: withModel(local) })
   assert.equal(server.signals.at(-1)!.aborted, true)
   stale()
   // A subsequent quiet refresh updates availability for the same revision without wiping the unsaved draft.
@@ -197,7 +228,7 @@ test('focus, visibility and other tabs refresh quietly, but never over a waiting
   focus()
   await settle()
   assert.equal(server.reads, 5)
-  assert.equal(ready().draft.target, 'local')
+  assert.deepEqual(ready().draft.pipeline, withModel(local))
   assert.equal(ready().saved.localSupported, true)
   assert.equal(ready().saved.localModels.length, 1)
   // A refresh whose revision moved ahead elsewhere leaves the unsaved draft intact.
@@ -212,7 +243,7 @@ test('focus, visibility and other tabs refresh quietly, but never over a waiting
   store.refresh()
   await settle()
   assert.equal(server.reads, 6)
-  assert.equal(ready().draft.target, 'local')
+  assert.deepEqual(ready().draft.pipeline, withModel(local))
   assert.equal(ready().saved.revision, currentRevision)
   assert.equal(ready().saved.localSupported, true)
   server.settings = { ...server.settings, revision: currentRevision, preferences: manual }
@@ -241,7 +272,7 @@ test('focus, visibility and other tabs refresh quietly, but never over a waiting
 test('returning from model management supersedes stale reads and leaves first use and replacement to the picker', async t => {
   const server = host(t, defaults)
   const { store, ready } = await openStore(t)
-  store.edit({ mode: 'manual', target: 'local', timeoutMs: 8000 })
+  store.edit({ mode: 'manual', pipeline: withModel(local), timeoutMs: 8000 })
   const stale = server.holdNext()
   store.refresh()
   const signal = server.signals.at(-1)!
@@ -251,32 +282,33 @@ test('returning from model management supersedes stale reads and leaves first us
   store.refreshModels()
   assert.ok(signal.aborted)
   assert.equal(ready().modelRefresh, 'loading')
-  store.edit({ chunkModel: true })
+  const chunked = { ...local, chunkModel: true }
+  store.edit({ pipeline: withModel(chunked) })
   stale()
   finish()
   await settle()
   assert.equal(ready().modelRefresh, undefined)
   assert.deepEqual(ready().saved.localModels, [first])
-  assert.deepEqual(ready().draft, { ...defaults, target: 'local', mode: 'manual', timeoutMs: 8000, chunkModel: true })
+  assert.deepEqual(ready().draft, { ...defaults, pipeline: withModel(chunked), mode: 'manual', timeoutMs: 8000 })
   assert.equal(server.writes.length, 0)
-  store.edit({ model: first.id })
+  store.edit({ pipeline: withModel({ ...chunked, model: first.id }) })
   await settle()
   const second = { id: 'b', name: 'Second' }
   server.settings = { ...server.settings, localModels: [second] }
   store.refreshModels()
   await settle()
-  assert.equal(ready().draft.model, first.id, 'removing the active model does not silently replace it')
+  assert.deepEqual(ready().draft.pipeline, withModel({ ...chunked, model: first.id }), 'removal never selects a replacement')
   assert.deepEqual(ready().saved.localModels, [second])
   assert.equal(server.writes.length, 1)
-  store.edit({ model: second.id })
+  store.edit({ pipeline: withModel({ ...chunked, model: second.id }) })
   await settle()
-  assert.deepEqual(server.writes.map(w => w.preferences.model), ['a', 'b'])
+  assert.deepEqual(server.writes.map(w => w.preferences.pipeline.nodes[2].config.model), ['a', 'b'])
 })
 
 test('a failed manager refresh can retry, and a concurrent settings change never overwrites the draft', async t => {
   const server = host(t, manual)
   const { store, ready } = await openStore(t)
-  store.edit({ target: 'local', provider: '', model: '' })
+  store.edit({ pipeline: withModel(local) })
   const draft = ready().draft
   server.fail = 503
   store.refreshModels()
@@ -288,8 +320,24 @@ test('a failed manager refresh can retry, and a concurrent settings change never
   await settle()
   assert.equal(ready().notice, 'conflict')
   assert.equal(ready().draft, draft)
-  store.edit({ model: 'b' })
+  store.edit({ pipeline: withModel({ ...local, model: 'b' }) })
   assert.equal(server.writes.length, 0)
+})
+
+test('unavailable steps stay editable while resuming from original mode', async t => {
+  const missing = { ...model, config: { ...local, model: 'gone' } }
+  const apple = { ...model, id: 'apple', config: { ...DEFAULT_MODEL_CONFIG, target: 'apple' } }
+  const server = host(t, { ...defaults, pipeline: { version: 1, nodes: [acronyms, missing, apple] } })
+  const { store, ready } = await openStore(t)
+  store.edit({ mode: 'manual' })
+  store.edit({ pipeline: { version: 1, nodes: [acronyms, missing] } })
+  await settle()
+  assert.equal(server.writes.length, 0)
+  assert.equal(ready().draft.mode, 'manual')
+  store.edit({ pipeline: { version: 1, nodes: [acronyms] } })
+  await settle()
+  assert.equal(server.writes.length, 1)
+  assert.equal(server.writes[0].preferences.mode, 'manual')
 })
 
 test('settings validation rejects malformed localSupported values', async t => {

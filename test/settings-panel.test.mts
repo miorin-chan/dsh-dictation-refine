@@ -6,13 +6,19 @@ import {
   installDomEnvironment,
   loadClientBundle,
 } from '@miorin/dsh-plugin-test-kit'
-import { defaults, type Settings } from '../lib/preferences.js'
+import { DEFAULT_MODEL_CONFIG, DEFAULT_PIPELINE, LIGHT_WHISPER_ID, type ModelConfig } from '../lib/pipeline.js'
+import { defaults, type Preferences, type Settings } from '../lib/preferences.js'
 import { createSettingsStore, type SettingsStore } from '../lib/settings-store.js'
 
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
 const clientUrl = new URL('../' + manifest.exports['./client'], import.meta.url)
 
-const basePrefs = { ...defaults, mode: 'manual' as const, provider: 'test', model: 'm1' }
+function manualWith(config: ModelConfig): Preferences {
+  const [acronyms, numerals, model] = DEFAULT_PIPELINE.nodes
+  return { ...defaults, mode: 'manual', pipeline: { version: 1, nodes: [acronyms, numerals, { ...model, config }] } }
+}
+const basePrefs = manualWith({ ...DEFAULT_MODEL_CONFIG, provider: 'test', model: 'm1' })
+const local = { ...DEFAULT_MODEL_CONFIG, target: 'local' as const }
 const tFn = (key: string) => key
 
 async function flush(rounds = 4) {
@@ -151,7 +157,7 @@ test('settings panel handles provider/model selection, terms & examples toggles,
   const savedPosts: Record<string, unknown>[] = []
   let current: Settings = {
     revision: 1,
-    preferences: { ...defaults, mode: 'raw', target: 'provider', provider: '', model: '' },
+    preferences: defaults,
     macHost: false,
     appleAvailable: false,
     providers: [
@@ -192,7 +198,9 @@ test('settings panel handles provider/model selection, terms & examples toggles,
   clickButton(h.act, tabsOf(container, 'title').find(el => el.textContent === 'manual'))
 
   // Open service menu and pick Alpha.
-  clickButton(h.act, container.querySelector<HTMLButtonElement>('button[aria-label="service · choose"]'))
+  const modelStep = container.querySelector<HTMLElement>('[data-morphism-id="llm-polish"]')
+  assert.ok(modelStep && tablistOf(modelStep, 'runsOn'))
+  clickButton(h.act, modelStep.querySelector<HTMLButtonElement>('button[aria-label="service · choose"]'))
   const alphaItem = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(el => el.textContent === 'Alpha')
   await h.actAsync(async () => {
     clickButton(h.act, alphaItem)
@@ -200,7 +208,7 @@ test('settings panel handles provider/model selection, terms & examples toggles,
   })
 
   // Open model menu and pick Alpha One.
-  clickButton(h.act, container.querySelector<HTMLButtonElement>('button[aria-label="model · choose"]'))
+  clickButton(h.act, modelStep.querySelector<HTMLButtonElement>('button[aria-label="model · choose"]'))
   const modelItem = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(el => el.textContent === 'Alpha One')
   clickButton(h.act, modelItem)
 
@@ -208,6 +216,7 @@ test('settings panel handles provider/model selection, terms & examples toggles,
   let dialog = container.querySelector<HTMLElement>('[role="dialog"]')
   assert.ok(dialog)
   assert.match(dialog.textContent ?? '', /manualConsent/)
+  assert.match(dialog.textContent ?? '', /beforeModel/)
   clickButton(h.act, findButtonByText(dialog, 'cancel'))
   assert.ok(!container.querySelector('[role="dialog"]'))
 
@@ -242,10 +251,12 @@ test('settings panel handles provider/model selection, terms & examples toggles,
   assert.equal(savedPosts[0].consent, 'transcript')
   assert.equal(savedPosts[0].termsConsent, true)
   assert.equal(savedPosts[0].examplesConsent, true)
+  assert.deepEqual(current.preferences, manualWith({ ...DEFAULT_MODEL_CONFIG, provider: 'alpha', model: 'a1',
+    terms: true, useExamples: true }))
 
   // Disabling all active pipeline steps triggers noActivePass alert feedback; cancel restores it.
-  const stepSwitches = [...container.querySelectorAll<HTMLButtonElement>('.tm-node-card [role="switch"]')]
-  assert.ok(stepSwitches.length > 0)
+  const stepSwitches = [...container.querySelectorAll<HTMLButtonElement>('.tm-node-header [role="switch"]')]
+  assert.equal(stepSwitches.length, 3)
   for (const sw of stepSwitches) {
     if (sw.getAttribute('aria-checked') === 'true') clickButton(h.act, sw)
   }
@@ -307,7 +318,7 @@ test('settings panel reflects Apple Intelligence availability and built-in local
   // Available Apple Intelligence enables the Apple tab and displays appleHint.
   const appleReadyStore = await h.openStore({
     revision: 1,
-    preferences: { ...basePrefs, target: 'apple' },
+    preferences: manualWith({ ...DEFAULT_MODEL_CONFIG, target: 'apple' }),
     macHost: true,
     appleAvailable: true,
     providers: [{ id: 'test', name: 'Test' }],
@@ -356,7 +367,11 @@ test('settings panel reflects Apple Intelligence availability and built-in local
     activeEmptyEl = h.mount('page', activeEmptyStore)
     await flush()
   })
-  h.act(() => { activeEmptyStore.edit({ target: 'local', provider: '', model: '' }) })
+  assert.ok(!findButtonByText(activeEmptyEl, 'manageModels'))
+  await h.actAsync(async () => {
+    clickButton(h.act, tabsOf(activeEmptyEl, 'runsOn').find(el => el.textContent === 'local'))
+    await flush()
+  })
   assert.match(activeEmptyEl.textContent ?? '', /localNeedsDownload/)
   assert.match(activeEmptyEl.textContent ?? '', /localPending/)
 
@@ -391,7 +406,7 @@ test('settings panel reflects Apple Intelligence availability and built-in local
   // 4. A ready model stays selectable while Manage models remains available.
   const readyStore = await h.openStore({
     revision: 1,
-    preferences: { ...defaults, mode: 'manual', target: 'local', model: 'first' },
+    preferences: manualWith({ ...local, model: 'first' }),
     macHost: false,
     appleAvailable: false,
     providers: [],
@@ -407,13 +422,14 @@ test('settings panel reflects Apple Intelligence availability and built-in local
   assert.ok(!findButtonByText(readyRow, 'cancel'))
 })
 
-test('adding a ready ITN step keeps the selected model and shares its wait controls', async t => {
+test('repeated model steps edit, collapse, move and remove independently, sharing only the wait limit', async t => {
   const h = setupPanel(t)
-  const primary = 'dictation-polish-0.6b-v8b'
+  const polish = { id: 'dictation-polish-0.6b-v8b', name: 'Dictation Polish 0.6B v8b' }
+  const itn = { id: LIGHT_WHISPER_ID, name: 'Light Whisper ITN r2' }
   const settings: Settings = {
     revision: 1, macHost: false, appleAvailable: false, providers: [], localSupported: true,
-    preferences: { ...defaults, mode: 'manual', target: 'local', model: primary, terms: true },
-    localModels: [{ id: primary, name: 'Dictation Polish 0.6B v8b' }, { id: 'light-whisper-itn-r2', name: 'Light Whisper ITN r2' }],
+    preferences: manualWith({ ...local, model: polish.id, terms: true }),
+    localModels: [polish, itn],
   }
   t.mock.method(globalThis, 'fetch', async (_url: unknown, init?: RequestInit) => {
     if (init?.method === 'POST') {
@@ -426,40 +442,67 @@ test('adding a ready ITN step keeps the selected model and shares its wait contr
   h.trackCleanup(store.open())
   await flush()
   const page = h.mount('page', store)
-  clickButton(h.act, page.querySelector('.tm-pipeline-add button'))
-  const options = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
-  assert.deepEqual(options.map(option => option.textContent), ['Light Whisper ITN r2'])
-  await h.actAsync(async () => {
-    options[0].click()
+  const click = (button: HTMLButtonElement | null | undefined) => h.actAsync(async () => {
+    clickButton(h.act, button)
     await flush()
   })
-  assert.equal(settings.preferences.model, primary)
-  assert.equal(settings.preferences.terms, true)
-  assert.equal(settings.preferences.pipeline?.nodes.at(-1)?.morphismId, 'local-light-whisper-itn-r2')
-  assert.ok(!page.querySelector('.tm-pipeline-add'))
-  await h.actAsync(async () => {
-    clickButton(h.act, page.querySelector('[data-morphism-id="llm-polish"] [role="switch"]'))
-    await flush()
-  })
-  assert.equal(settings.preferences.model, primary)
-  assert.equal(settings.preferences.terms, false)
-  assert.ok(!tablistOf(page, 'runsOn'))
-  assert.ok(!findSwitchByLabel(page, 'terms'))
-  assert.ok(page.querySelector('input[type="number"]'))
+  const options = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+  const pick = (name: string) => click(options().find(item => item.textContent === name))
+  const nodes = () => settings.preferences.pipeline.nodes
+  const original = nodes()[2]
+  await click(page.querySelector('.tm-pipeline-add button'))
+  assert.deepEqual(options().map(option => option.textContent).sort(), ['acronyms', 'llmPolish', 'numerals'])
+  await pick('llmPolish')
+  const steps = page.querySelectorAll<HTMLElement>('[data-morphism-id="llm-polish"]')
+  assert.equal(steps.length, 2)
+  const [first, second] = steps
+  assert.notEqual(first.dataset.nodeId, second.dataset.nodeId)
+  assert.ok(tablistOf(first, 'runsOn') && tablistOf(second, 'runsOn'))
+  assert.ok(!findSwitchByLabel(second, 'terms'))
+  await click(page.querySelector('.tm-pipeline-add button'))
+  await pick('llmPolish')
+  const third = page.querySelector<HTMLElement>('.tm-node-card:last-child')!
+  await click(tabsOf(third, 'runsOn').find(el => el.textContent === 'local'))
+  await click(findButtonByText(third, 'cancel'))
+  assert.ok(!page.contains(third) && page.contains(second), 'cancel only removes the unfinished local step')
+  assert.ok(!findButtonByText(second, 'manageModels'))
+  await click(tabsOf(second, 'runsOn').find(el => el.textContent === 'local'))
+  assert.equal(settings.revision, 1, 'an incomplete step stays in the draft')
+  await click(second.querySelector('[aria-label="localModel"] .dr-select'))
+  await pick(polish.name)
+  await click(findSwitchByLabel(second, 'chunkModel'))
+  await click(findSwitchByLabel(second, 'examples'))
+  assert.deepEqual(nodes()[2], original)
+  assert.deepEqual(nodes()[3].config, { ...local, model: polish.id, useExamples: true, chunkModel: true })
+  assert.equal(page.querySelectorAll('input[type="number"]').length, 1)
+  await click(first.querySelector('.tm-node-toggle'))
+  assert.ok(!tablistOf(first, 'runsOn'))
+  assert.ok(tablistOf(second, 'runsOn'))
+  await click(second.querySelector('[aria-label="localModel"] .dr-select'))
+  await pick(itn.name)
+  assert.deepEqual(nodes()[3].config, { ...local, model: itn.id, chunkModel: true })
+  assert.ok(!findSwitchByLabel(second, 'examples'))
+  await click(first.querySelector('.tm-node-header [role="switch"]'))
+  assert.deepEqual(nodes()[2], { ...original, enabled: false })
+  assert.ok(tablistOf(second, 'runsOn'))
+  assert.ok(page.querySelector('.tm-pipeline-add button'))
 
-  // A muted step can move past a ready local model without re-enabling the primary.
-  const grip = page.querySelector<HTMLButtonElement>('[data-morphism-id="llm-polish"] .dr-grip')!
+  // A muted step can move past its sibling without being re-enabled or losing its choices.
+  const grip = first.querySelector<HTMLButtonElement>('.dr-grip')!
   grip.scrollIntoView = () => {}
   grip.focus()
   const down = () => grip.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
-  const previous = settings.preferences.pipeline!.nodes
+  const previous = nodes()
   const revision = settings.revision
   await h.actAsync(async () => { down(); await flush() })
-  assert.deepEqual(settings.preferences.pipeline!.nodes, [previous[0], previous[1], previous[3], previous[2]])
-  assert.equal(settings.preferences.model, primary)
+  assert.deepEqual(nodes(), [previous[0], previous[1], previous[3], previous[2]])
   assert.ok(document.activeElement === grip)
   await h.actAsync(async () => { down(); await flush() })
   assert.equal(settings.revision, revision + 1)
+  await click(second.querySelector('.dr-more'))
+  assert.equal(options().length, 1)
+  await click(options()[0])
+  assert.deepEqual(nodes(), previous.slice(0, 3))
 })
 
 test('settings panel surfaces save failures and locks controls on 409 conflicts until reload', async t => {
@@ -468,7 +511,7 @@ test('settings panel surfaces save failures and locks controls on 409 conflicts 
   let getRevision = 1
   const settings = (): Settings => ({
     revision: getRevision,
-    preferences: { ...defaults, mode: 'manual', target: 'local', model: 'first', terms: false },
+    preferences: manualWith({ ...local, model: 'first' }),
     macHost: false,
     appleAvailable: false,
     providers: [{ id: 'test', name: 'Test' }],
@@ -558,7 +601,7 @@ test('local models dialog displays engine switcher on multi-engine hosts and pre
     }
     return Response.json({
       revision: 1,
-      preferences: { ...defaults, mode: 'manual', target: 'local', provider: '', model: 'raccoon-0.6b-v1.2' },
+      preferences: manualWith({ ...local, model: 'raccoon-0.6b-v1.2' }),
       macHost: true,
       appleAvailable: false,
       providers: [],

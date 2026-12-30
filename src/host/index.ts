@@ -9,7 +9,7 @@ import { createAppleBridge, isMacHost } from '../lib/apple.js'
 import { LIGHT_WHISPER_PROMPT } from '../lib/local-edit.js'
 import { DEFAULT_LOCAL_IDLE_MS, openLocal, type LocalConfig, type LocalRuntimePreferences } from '../lib/local-models.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
-import { acceptsReferences, defaults, needsConsent, readChoice, readPlan, type Choice, type Settings } from '../lib/preferences.js'
+import { availableTargets, consentRequests, defaults, readChoice, readPlan, type Choice, type Settings } from '../lib/preferences.js'
 import { buildInstructions, frameTranscript, isFidelityPreserved, polish, polishExample, unwrapTranscript } from '../lib/polish.js'
 import { echoedReferences, lookupGlossary, noReferences, referenceAllowedTargets, referenceEntryKeys, referencePrefixes } from '../lib/references.js'
 import { advisory, summarize, type Advisory } from '../lib/advisory.js'
@@ -17,12 +17,13 @@ import {
   LIGHT_WHISPER_ID,
   SPACED_ACRONYMS_ID,
   activeLocalModels,
+  activeModels,
   alignPolishedPunctuation,
   attachAdvisoriesToPatches,
   createDictationRegistry,
   diffToPatches,
   executionPlan,
-  usesPrimaryModel,
+  type ModelConfig,
   runPipeline,
   wrapModelMorphism,
 } from '../lib/pipeline.js'
@@ -76,14 +77,14 @@ export async function apply(ctx: Context, config: Config = {}) {
     const value = choices.get('automatic')
     if (value === undefined) return { revision: 0, preferences: defaults }
     const saved = readChoice(value)
-    if (!macHost && usesPrimaryModel(saved.preferences) && saved.preferences.target === 'apple') {
-      saved.preferences = { ...saved.preferences, mode: 'raw', target: 'provider', terms: false, useExamples: false }
+    if (!macHost && activeModels(saved.preferences).some(node => node.config.target === 'apple')) {
+      saved.preferences = { ...saved.preferences, mode: 'raw' }
     }
     return saved
   }
 
   const initial = plan().preferences
-  if (macHost && usesPrimaryModel(initial) && initial.target === 'apple') apple.warm()
+  if (macHost && activeModels(initial).some(node => node.config.target === 'apple')) apple.warm()
 
   async function settings(request: Request): Promise<Settings> {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(10000)])
@@ -99,23 +100,22 @@ export async function apply(ctx: Context, config: Config = {}) {
     if (update) {
       const next = update.preferences
       const { preferences: prev, revision } = plan()
-      const nextLlm = usesPrimaryModel(next)
-      const prevLlm = usesPrimaryModel(prev)
       if (changing || revision !== update.revision) throw new Conflict()
-      if (activeLocalModels(next).some(id => !localModels.some(item => item.id === id))) throw new Invalid()
-      if (nextLlm && next.target === 'apple' && !status.available && (!prevLlm || prev.target !== 'apple'
-        || next.mode === 'auto' && prev.mode !== 'auto')) throw new Invalid()
-      if (needsConsent(prev, next)) {
-        if (body.consent !== 'transcript' || (next.terms && body.termsConsent !== true)
-          || (next.useExamples && body.examplesConsent !== true)) throw new Invalid()
-        const models = await listModels(ctx, next.provider, signal)
-        if (!models.some(item => item.id === next.model)) throw new Invalid()
+      if (!availableTargets(prev, next, status.available, localModels)) throw new Invalid()
+      const requests = consentRequests(prev, next)
+      if (requests.some(({ config }) => body.consent !== 'transcript' || (config.terms && body.termsConsent !== true)
+        || (config.useExamples && body.examplesConsent !== true))) throw new Invalid()
+      const catalogs = new Map<string, Choice[]>()
+      for (const { config: { provider, model } } of requests) {
+        const models = catalogs.get(provider) ?? await listModels(ctx, provider, signal)
+        catalogs.set(provider, models)
+        if (!models.some(item => item.id === model)) throw new Invalid()
       }
       signal.throwIfAborted()
       if (changing || revision !== plan().revision || lifetime.signal.aborted) throw new Conflict()
       changing = true
       try {
-        await choices.put('automatic', { format: 2, preferences: next, revision: revision + 1 })
+        await choices.put('automatic', { format: 3, preferences: next, revision: revision + 1 })
         lifetime.abort()
         lifetime = new AbortController()
       } finally { changing = false }
@@ -142,12 +142,10 @@ export async function apply(ctx: Context, config: Config = {}) {
     const signal = AbortSignal.any([lifetime.signal, request.signal])
     const spec = executionPlan(prefs)
     const merge = spec.nodes.some(node => node.enabled && node.morphismId === SPACED_ACRONYMS_ID)
-    const scopedModel = acceptsReferences(prefs)
-    const withReferences = scopedModel && prefs.terms
-    const withExamples = scopedModel && prefs.useExamples
+    const models = activeModels(prefs)
     const { acronyms, references, examples } = await lookupGlossary(ctx, {
       sessionId: body.sessionId ?? '', workspaceId: body.workspaceId,
-      acronyms: merge, references: withReferences, examples: withExamples,
+      acronyms: merge, references: models.some(node => node.config.terms), examples: models.some(node => node.config.useExamples),
     }, signal)
     const notice = merge && !acronyms ? { skippedAcronyms: true } : {}
     if (signal.aborted) return { status: 'cancelled', text: body.text, items: [], ...noReferences }
@@ -159,7 +157,7 @@ export async function apply(ctx: Context, config: Config = {}) {
     const allHints: Advisory[] = []
     let deadlineMs: number | undefined
 
-    const modelRun = (extraLocalId?: string) => wrapModelMorphism(async (stepText, allowOmitPeriod, stepSignal) => {
+    const modelRun = (config: ModelConfig) => wrapModelMorphism(async (stepText, allowOmitPeriod, stepSignal) => {
       if (stepSignal?.aborted) {
         llmStatus = 'cancelled'
         throw new Error('cancelled')
@@ -172,18 +170,17 @@ export async function apply(ctx: Context, config: Config = {}) {
       }
       const callSignal = stepSignal instanceof AbortSignal ? AbortSignal.any([signal, stepSignal]) : signal
       const stepResult = await polish(stepText, { timeoutMs: remainingMs }, async (text, stop) => {
-        const localId = extraLocalId ?? (prefs.target === 'local' ? prefs.model : undefined)
-        const prefixes = extraLocalId ? [] : referencePrefixes(text, withReferences ? references : undefined,
-          withExamples ? examples : undefined).prefixes
+        const prefixes = referencePrefixes(text, config.terms ? references : undefined,
+          config.useExamples ? examples : undefined).prefixes
         stop.throwIfAborted()
-        const itn = localId === LIGHT_WHISPER_ID
+        const itn = config.target === 'local' && config.model === LIGHT_WHISPER_ID
         const prompt = itn ? LIGHT_WHISPER_PROMPT : buildInstructions(text, isSelection)
-        const output = localId !== undefined
-          ? await local.edit(localId, text, prompt, prefixes, stop,
+        const output = config.target === 'local'
+          ? await local.edit(config.model, text, prompt, prefixes, stop,
               itn ? undefined : { framedText: frameTranscript(text).prompt, example: polishExample(text) })
-          : prefs.target === 'apple'
+          : config.target === 'apple'
             ? await apple.polish(text, prompt, stop, prefixes)
-            : await polishProvider(ctx, prefs.provider, prefs.model, text, prompt, stop, prefixes)
+            : await polishProvider(ctx, config.provider, config.model, text, prompt, stop, prefixes)
         stop.throwIfAborted()
         if (!output || typeof output.text !== 'string' || !Number.isInteger(output.prefixCount)
           || output.prefixCount < 0 || output.prefixCount > prefixes.length) {
@@ -220,7 +217,7 @@ export async function apply(ctx: Context, config: Config = {}) {
       allHints.push(...hints)
       const patches = attachAdvisoriesToPatches(diffToPatches(stepText, aligned), hints)
       return { patches }
-    }, { chunkModel: prefs.chunkModel, smartOmitPeriod: prefs.smartOmitPeriod })
+    }, { chunkModel: config.chunkModel, smartOmitPeriod: prefs.smartOmitPeriod })
 
     const registry = createDictationRegistry(modelRun)
 

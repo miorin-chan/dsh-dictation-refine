@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Refine the latest dictation, or any text you select, with a model you choose.
+Refine the latest dictation, or any text you select, with the rules and models you choose.
 Changes are compared in the message box itself, so you can take back a single word.
 Switching speech recognition engines keeps the same refinement settings.
 
@@ -16,8 +16,8 @@ Choose a mode on the plugin detail page.
 | Mode | What happens after dictation |
 | --- | --- |
 | Original (default) | DSH inserts the transcript without sending it to a refinement model. |
-| Manual | DSH inserts the transcript first. Press the refine button beside the microphone to send that passage. |
-| Automatic | The model runs before native insertion. Choose **Keep original** while waiting to skip this attempt. |
+| Manual | DSH inserts the transcript first. Press the refine button beside the microphone to run the rewrite steps. |
+| Automatic | The rewrite steps run before native insertion. Choose **Keep original** while waiting to skip this attempt. |
 
 After a manual refinement, the message box shows the changes in place.
 New wording has a green background and removed words are struck through in red.
@@ -30,7 +30,7 @@ After closing the comparison, hand-edit one place and reopen it to review or swi
 Your hand-edited wording stays when you switch them back.
 
 Afterwards, and after every automatic refinement, a compare button stays beside the microphone.
-Its tooltip names the model and shows separate counts for terms and examples sent.
+Its tooltip lists the models and shows separate counts for terms and examples sent.
 Reviewing edits makes no new requests.
 An orange dot asks you to check changes such as “do not commit” becoming “commit”.
 Hints also cover numbers and dates. They can miss changes or flag harmless ones.
@@ -55,30 +55,40 @@ With smart omission turned on (off by default), plain periods (`.` or `。`) are
 on every line when split to new lines, while multiple sentences on one line keep every period including the last;
 question marks, exclamation marks, ellipses, quotes, decimals and versions stay intact.
 
+### Arrange rewrite steps
+
 Dictation and selections share an ordered list of rewrite steps.
 By default, acronym merging and Chinese numeral conversion (preserving single characters, idioms, approximations,
-and clock times; see `@miorin/text-morphisms/DESIGN.md`) run locally before the model.
-Drag the six-dot handle on the left and release to save the order.
-Press Esc during a drag to cancel. You can also focus the handle and press ↑ or ↓.
-Use the switch to disable a step or the menu to remove it.
-Removed steps can be added again. Enable **Process short chunks** under **Model polish** when smaller models benefit
-from polishing one short sentence or self-correction chunk at a time within the same wait limit.
-Local deterministic steps need no model.
-They respect phrases in your workspace glossary; acronym merging uses the public list when Draft Glossary is absent.
+and clock times, as described in `@miorin/text-morphisms/DESIGN.md`) run locally before the model.
+You can run just these local rules without a model.
+They respect phrases in your workspace glossary.
+Acronym merging uses the public list when Draft Glossary is absent.
 
-To try **Light Whisper ITN r2**, open **Manage models** in Manual or Automatic mode and download it under `llama.cpp`.
-To keep your primary model, choose **Add step** under **Rewrite steps** and move the ready model
-before or after **Model polish**.
-To use it as the primary model, select **Local** under **Runs on** and choose the model.
+In Manual or Automatic mode, use **Add step** to repeat any step or model as often as you like.
+Each **Model polish** step starts expanded. Click its title to collapse or expand it.
+Choose **Runs on** within that step, then select a local model or a DSH provider and model as needed.
+Each step has its own chunking and, where supported, personal term and example settings.
+For example, turn on **Process short chunks** in the first step to handle short sentences and self-corrections,
+then leave it off in the second step to review the whole passage.
+
+Drag the six-dot handle on the left and release to save the order.
+Press Esc during a drag to cancel.
+You can also focus the handle and press ↑ or ↓. Settings move with the step.
+Use the switch to disable that step or the menu to remove it.
+
+To try **Light Whisper ITN r2**, add another **Model polish** step and select **Local** under **Runs on** in that step.
+Open **Manage models**, download it under `llama.cpp`, then return and select it.
+Move this step before or after your existing model.
 Light Whisper uses the author's original prompt and only the text at that step.
 Turn off **Chinese numerals** if you want to leave number formatting to Light Whisper alone.
 
-Each local model can be active once.
-Additional models take the preceding output without personal terms or examples.
-Switching models takes time to load weights. All models and chunks share one wait limit.
+Steps run from top to bottom. Each step receives the previous step's output.
+All models and chunks share one wait limit, including the time it takes to load different local weights.
 Failure or timeout restores the entire original passage.
 A later step can introduce errors.
 Try Manual mode first and check the meaning, numbers and units in the comparison.
+
+### Choose where to run and what to include
 
 - **Apple** processes text on the Mac running the DSH host.
   It requires macOS 26 or newer, Swift and an available system language model.
@@ -116,10 +126,11 @@ If you previously used weights from the retired Local Instruct Models plugin or 
 download and select one of the models above; old files are left untouched and never redirected.
 - **DSH** asks you to choose a registered provider and model and confirm when to send text.
   Refinement saves its own choice without changing the conversation model.
-  Each attempt or retry sends the current passage or selection as it reaches the model and may incur charges.
-  Earlier steps may already have merged acronyms or rewritten text with a local model.
+  Each model step or chunk makes a separate request and may incur charges.
+  The provider receives the passage or selection as it reaches that step.
+  Earlier steps may already have merged acronyms or rewritten text with another model.
   Loading model lists may also use the network.
-- **Personal terms** are off by default. When enabled, the model can use matching rules
+- **Use personal terms** is off by default. When enabled, the model can use matching rules
   from project glossaries enabled in Draft Glossary (`.dsh/glossary-extract/plan.json`),
   plus the current workspace's `selected` words when that workspace is enabled.
   Selected words may accompany every dictation in that workspace, even when unmentioned.
@@ -127,13 +138,15 @@ download and select one of the models above; old files are left untouched and ne
   Refinement also works without Draft Glossary.
 - **Use examples** is off by default.
   Enable project folders containing `.dsh/glossary-extract/plan.json` in **Draft glossary**.
-  Each request may include up to two pinned sentences from the active workspace (when enabled)
-  and three dynamic sentences chosen locally across enabled glossaries for the current passage or selection.
+  Each request from that step may include up to two pinned sentences from the active workspace (when enabled)
+  and three dynamic sentences chosen locally across enabled glossaries for the text in that request.
   The model receives complete sentences, including any updates made to `plan.json` on disk.
-  Turning off the model step clears this setting.
 
-Settings apply across the current profile. Changing the destination, switching to automatic sending
-or enabling either reference option requires a new confirmation for a DSH provider.
+Settings apply across the current profile.
+Adding or re-enabling a DSH model step requires confirmation, even if another step uses the same model.
+Changing the destination, switching to automatic sending
+or enabling either reference option opens a confirmation dialog listing the affected steps.
+Reordering alone needs no confirmation.
 
 ## If the button disappears
 

@@ -8,6 +8,7 @@ import {
   type ReactLike,
 } from '@miorin/dsh-plugin-test-kit'
 import { defaults } from '../lib/preferences.js'
+import { DEFAULT_MODEL_CONFIG, DEFAULT_PIPELINE } from '../lib/pipeline.js'
 import { models } from '../lib/local-catalog.js'
 import type { forEditor } from '../lib/passage.js'
 
@@ -112,7 +113,12 @@ test('the public plan preserves workspace-only transcripts and stops on revision
   const { plan, postProcess, dispose } = mount()
   const signal = new AbortController().signal
   const requests: object[] = []
-  const preferences = { ...defaults, mode: 'auto', provider: 'test', model: 'editor', terms: true, smartOmitPeriod: true, sentenceSeparator: 'newline' as const }
+  const [acronyms, numerals, model] = DEFAULT_PIPELINE.nodes
+  const config = { ...DEFAULT_MODEL_CONFIG, provider: 'test', model: 'editor', terms: true }
+  const preferences = {
+    ...defaults, mode: 'auto', smartOmitPeriod: true, sentenceSeparator: 'newline',
+    pipeline: { version: 1, nodes: [acronyms, numerals, { ...model, config }] },
+  }
   t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: RequestInit) => {
     if (new URL(String(url)).pathname.endsWith('/plan')) return Response.json({ revision: 7, preferences })
     requests.push(JSON.parse(String(init?.body)))

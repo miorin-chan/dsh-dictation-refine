@@ -7,7 +7,8 @@ import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import * as refine from '../index.js'
 import { createPassage } from '../lib/passage.js'
-import { DEFAULT_PIPELINE, type PipelineSpec } from '../lib/pipeline.js'
+import { DEFAULT_MODEL_CONFIG, DEFAULT_PIPELINE, type PipelineSpec } from '../lib/pipeline.js'
+import { defaults } from '../lib/preferences.js'
 import { frameTranscript } from '../lib/polish.js'
 
 // Optional sibling checkout, never a runtime or package dependency.
@@ -95,19 +96,14 @@ test('plan-based glossary and refinement host share global active rules, priorit
     routes.set(route.path, route)
     return () => routes.delete(route.path)
   } } })
+  const [acronyms, numerals, model] = DEFAULT_PIPELINE.nodes
+  const config = { ...DEFAULT_MODEL_CONFIG, provider: 'test', model: 'editor', terms: true }
+  const polish = { ...model, config }
+  const pipeline: PipelineSpec = { version: 1, nodes: [acronyms, numerals, polish] }
   const settings = {
-    format: 2,
+    format: 3,
     revision: 1,
-    preferences: {
-      mode: 'manual',
-      target: 'provider',
-      provider: 'test',
-      model: 'editor',
-      terms: true,
-      useExamples: false,
-      timeoutMs: 3000,
-      pipeline: DEFAULT_PIPELINE as PipelineSpec,
-    },
+    preferences: { ...defaults, mode: 'manual', pipeline },
   }
   ctx.provide('storageDomain', {
     async open(spec) {
@@ -178,7 +174,7 @@ test('plan-based glossary and refinement host share global active rules, priorit
   assert.match(sent.at(-1)!, /DSH/)
 
   // Pipeline reordering preserves deterministic merge on the post-model text.
-  for (const nodes of [DEFAULT_PIPELINE.nodes, [...DEFAULT_PIPELINE.nodes].reverse()]) {
+  for (const nodes of [pipeline.nodes, [...pipeline.nodes].reverse()]) {
     settings.preferences.pipeline = { version: 1, nodes }
     echo = true
     const failRes = await call('/api/dictation-refine/polish', {
@@ -194,11 +190,11 @@ test('plan-based glossary and refinement host share global active rules, priorit
     const modelFirst = nodes[0].morphismId === 'llm-polish'
     assert.equal(okRes.text, modelFirst ? '请先确认。打开 A P I 设置，查看 API。' : reply)
   }
-  settings.preferences.pipeline = DEFAULT_PIPELINE
+  settings.preferences.pipeline = pipeline
   reply = '测试结果。'
 
   // Unlisted workspace U receives global active rules (FVTT, 5e tools, dynamic examples) without A/B selected/pinned or its own secret plan.
-  settings.preferences.useExamples = true
+  config.useExamples = true
   const msgU = await edit('检查 ConflictWord 和隐秘别名，看看 5e tools，在真实视觉里核对确定性对应。', 1, 'session-u', 'u', 1)
   const blockU = JSON.parse(msgU.split('\n')[1])
   assert.deepEqual(blockU, {
@@ -232,11 +228,8 @@ test('plan-based glossary and refinement host share global active rules, priorit
     const resolved = new URL(String(url), 'https://local/')
     return routes.get(resolved.pathname).fetch(new Request(resolved, init))
   })
-  settings.preferences.terms = false
-  settings.preferences.pipeline = {
-    version: 1,
-    nodes: [DEFAULT_PIPELINE.nodes.find(node => node.morphismId === 'llm-polish')!],
-  }
+  config.terms = false
+  settings.preferences.pipeline = { version: 1, nodes: [polish] }
   const draft = { draft: '把截图发到当前绘画里。先别提交', draftRev: 1, phase: 'plain' as const, occurrences: [] }
   const controller = createPassage('session-a', {
     captureInsertion() { throw new Error('not recording') },
@@ -260,7 +253,7 @@ test('plan-based glossary and refinement host share global active rules, priorit
   controller.clear()
 
   // Hot-reload updated plan.json on disk.
-  settings.preferences.terms = true
+  config.terms = true
   writePlan(dirA, {
     rules: [{ from: '热词旧音', to: '热词新名', evidence: 'user' }],
     examples: [{ text: '确认热更新后的新例句已经生效。', pinned: true }],
@@ -277,7 +270,7 @@ test('plan-based glossary and refinement host share global active rules, priorit
   await mounted.dispose()
   baseEnabled = false
   mounted = await ctx.plugin(glossary, { baseEnabled, paths })
-  settings.preferences.pipeline = DEFAULT_PIPELINE
+  settings.preferences.pipeline = pipeline
   const noBase = await call('/api/dictation-refine/polish', {
     text: '查看 A P I 和 F V T T。', sessionId: 'session-a', trigger: 'manual', revision: 1,
   })

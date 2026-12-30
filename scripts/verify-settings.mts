@@ -43,7 +43,7 @@ await runDisposableWebProfile({
     await sleep(400)
   }
   const saved = () => page.eval(`fetch('/api/dictation-refine/plan').then(r => r.json()).then(p => p.preferences)`) as Promise<Preferences>
-  const steps = async () => (await saved()).pipeline?.nodes.map(node => node.morphismId)
+  const steps = async () => (await saved()).pipeline.nodes.map(node => node.morphismId)
   const posts = () => page.eval('window.settingsPosts')
   const select = (field: string) => page.eval(`(${field}.focus(), ${field}.select())`)
   const type = (text: string) => page.session.send('Input.insertText', { text })
@@ -88,10 +88,18 @@ await runDisposableWebProfile({
     await click(byText('同意并启用', '[role=dialog] button'))
     assert.equal((await saved()).mode, 'manual')
 
-    // Local model management must not replace the selected provider.
+    // Add another step while the original provider remains selected. An incomplete step is a draft.
+    const add = async (label: string) => {
+      await click(inPage('.tm-pipeline-add button'))
+      await click(byText(label, '[role=menuitem]'))
+    }
+    const before = await saved()
+    await add('模型润色')
+    const second = '.tm-node-card:last-child'
+    await click(byText('本地模型', `.dr-settings ${second} [role=tab]`))
+    assert.deepEqual(await saved(), before)
     const manage = byText('管理模型', '.dr-settings button')
     if (await page.eval(`Boolean(${manage})`)) {
-      const before = await saved()
       await click(manage)
       const itn = '[data-dr-local-model="light-whisper-itn-r2"]'
       await page.waitFor(`Boolean(document.querySelector('${itn}'))`)
@@ -100,11 +108,37 @@ await runDisposableWebProfile({
       await click(byText('返回选择型号', '[role=dialog] button'))
       assert.deepEqual(await saved(), before)
     }
+    await click(byText('DSH 模型', `.dr-settings ${second} [role=tab]`))
+    await click(inPage(`${second} [aria-label^="DSH 服务商"]`))
+    await click(mockItem)
+    await click(inPage(`${second} [aria-label^="模型 ·"]:not(:disabled)`))
+    await click(mockItem)
+    assert.deepEqual(await saved(), before)
+    await click(byText('同意并启用', '[role=dialog] button'))
+    await click(inPage(`${second} [aria-label="按短句分段处理"]`))
+    const repeated = (await saved()).pipeline.nodes
+    assert.equal(repeated.length, 4)
+    assert.notEqual(repeated[2].id, repeated[3].id)
+    assert.deepEqual(repeated[2], before.pipeline.nodes[2])
+    assert.deepEqual(repeated[3].config, { ...repeated[2].config, chunkModel: true })
+    await click(inPage(`${second} .tm-node-toggle`))
+    await shot('repeat')
+    const removeLast = async () => {
+      await click(inPage(`${second} .dr-more`))
+      await click(byText('移除', '[role=menuitem]'))
+    }
+    await removeLast()
+    await add('单字母缩写合并')
+    await add('中文数字转写')
+    assert.deepEqual(await steps(), ['spaced-acronyms', 'chinese-numerals', 'llm-polish', 'spaced-acronyms', 'chinese-numerals'])
+    await removeLast()
+    await removeLast()
+    assert.deepEqual(await saved(), before)
 
     // Toggling model chunking, typed wait field, and moving a pure rewrite step.
     const chunkModel = `document.querySelector('.dr-settings [role=switch][aria-label="按短句分段处理"]')`
     await click(chunkModel)
-    assert.equal((await saved()).chunkModel, true)
+    assert.equal((await saved()).pipeline.nodes[2].config.chunkModel, true)
     await shot('steps')
     const wait = inPage('input[id$="-time"]')
     await select(wait)
@@ -148,6 +182,7 @@ await runDisposableWebProfile({
       assert.equal(await posts(), count + (outcome === 'save' ? 1 : 0))
     }
     const beforeDrag = await saved()
+    await click(inPage('.tm-node-toggle'))
     await drag('spaced-acronyms', 'cancel')
     await drag('spaced-acronyms', 'return')
     assert.deepEqual(await saved(), beforeDrag)
@@ -167,6 +202,7 @@ await runDisposableWebProfile({
     await click(labelled('更多操作: 模型润色'))
     assert.deepEqual(await page.eval(`[...document.querySelectorAll('[role=menuitem]')].map(item => item.textContent.trim())`), ['移除'])
     await page.key('Escape')
+    await click(inPage('.tm-node-toggle'))
 
     // Sending more, or sending by itself, asks again. Cancelling returns to what was saved.
     const terms = `document.querySelector('.dr-settings [role=switch][aria-label="参考个人术语"]')`
@@ -174,7 +210,7 @@ await runDisposableWebProfile({
     assert.equal(await page.eval(`${dialog}.textContent.includes('没提到这些词')`), true)
     await shot('consent-terms')
     await click(byText('同意并启用', '[role=dialog] button'))
-    assert.equal((await saved()).terms, true)
+    assert.equal((await saved()).pipeline.nodes[2].config.terms, true)
     await click(byText('自动', '.dr-settings [role=tab]'))
     await shot('consent-auto')
     await click(byText('取消', '[role=dialog] button'))
@@ -188,6 +224,7 @@ await runDisposableWebProfile({
         .map(e => e.className)`), [], `content fits at ${width}`)
       await shot(`width-${width}`)
     }
+    await click(inPage('.tm-node-toggle'))
     await size(390, 844)
     await page.session.send('Emulation.setTouchEmulationEnabled', { enabled: true })
     await page.eval(`${track}.scrollIntoView({ block: 'center', behavior: 'instant' })`)

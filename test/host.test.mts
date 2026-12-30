@@ -9,26 +9,37 @@ import * as plugin from '../index.js'
 import { LocalInstructModels } from '../lib/local-models.js'
 import { buildInstructions, frameTranscript, polishExample } from '../lib/polish.js'
 import { defaults, readChoice } from '../lib/preferences.js'
-import { DEFAULT_PIPELINE } from '../lib/pipeline.js'
+import { DEFAULT_MODEL_CONFIG, DEFAULT_PIPELINE, LIGHT_WHISPER_ID, type ModelConfig } from '../lib/pipeline.js'
 
 const original = '  然后，然后先别提交，等我确认。\n'
-const manual = { ...defaults, mode: 'manual', provider: 'chosen', model: 'editor' }
+const [acronyms, numerals, model] = DEFAULT_PIPELINE.nodes
+const chosen = { ...DEFAULT_MODEL_CONFIG, target: 'provider' as const, provider: 'chosen', model: 'editor' }
+const apple = { ...DEFAULT_MODEL_CONFIG, target: 'apple' as const }
+const manualWith = (config: ModelConfig) => ({
+  ...defaults, mode: 'manual' as const,
+  pipeline: { version: 1 as const, nodes: [acronyms, numerals, { ...model, config }] },
+})
+const manual = manualWith(chosen)
+const old = { mode: 'manual', provider: 'chosen', model: 'editor', target: 'provider', terms: true, timeoutMs: 3000 }
+const legacyModel = { ...model, config: {} }
 
-test('stored preferences require format 2 and a valid plan', () => {
-  const plan = { revision: 5, preferences: { ...manual, target: 'apple', terms: true } }
-  assert.deepEqual(readChoice({ format: 2, ...plan }), plan)
-  for (const invalid of [plan, { format: 1, ...plan }, { format: 2, ...plan, revision: -1 }]) {
+test('stored preferences require a known format and a valid plan for that format', () => {
+  const plan = { revision: 5, preferences: manualWith({ ...apple, terms: true }) }
+  assert.deepEqual(readChoice({ format: 3, ...plan }), plan)
+  assert.deepEqual(readChoice({ format: 2, revision: 5, preferences: { ...old, target: 'apple' } }), plan)
+  for (const invalid of [plan, { format: 1, ...plan }, { format: 3, ...plan, revision: -1 },
+    { format: 3, revision: 5, preferences: old }, { format: 2, ...plan }]) {
     assert.throws(() => readChoice(invalid), /Invalid dictation settings/)
   }
 })
 
 test('format 2 defaults missing example permission to off and rejects malformed values', () => {
-  const old = { mode: 'manual', provider: 'chosen', model: 'editor', target: 'provider', terms: true, timeoutMs: 3000 }
-  for (const preferences of [old, { ...old, pipeline: DEFAULT_PIPELINE }]) {
+  const pipeline = { version: 1, nodes: [acronyms, numerals, legacyModel] }
+  for (const preferences of [old, { ...old, pipeline }]) {
     const row = { format: 2, revision: 6, preferences }
     assert.deepEqual(readChoice(row), {
       revision: 6,
-      preferences: { ...preferences, useExamples: false, smartOmitPeriod: false, sentenceSeparator: 'inline', chunkModel: false },
+      preferences: manualWith({ ...chosen, terms: true }),
     })
     assert.ok(!Object.hasOwn(preferences, 'useExamples'))
     for (const patch of [{ useExamples: null }, { useExamples: 'true' }, { useExamples: 1 }, { examples: true }]) {
@@ -37,10 +48,48 @@ test('format 2 defaults missing example permission to off and rejects malformed 
   }
 })
 
+test('format 2 migrates local and primary steps in place without granting extra access to references', () => {
+  const local = { id: 'before', morphismId: `local-${LIGHT_WHISPER_ID}`, enabled: true, config: {} }
+  const inactive = { id: 'after', morphismId: 'local-raccoon-0.6b-v1.2', enabled: false, config: {} }
+  const primary = { ...legacyModel, id: 'editor-1' }
+  const preferences = {
+    ...old, chunkModel: true, useExamples: true, sentenceSeparator: 'newline', smartOmitPeriod: true, timeoutMs: 8200,
+    pipeline: { version: 1, nodes: [local, numerals, primary, inactive] },
+  }
+  const migrated = readChoice({ format: 2, revision: 7, preferences })
+  const localConfig = { ...DEFAULT_MODEL_CONFIG, target: 'local', chunkModel: true }
+  assert.deepEqual(migrated, {
+    revision: 7,
+    preferences: {
+      mode: 'manual', sentenceSeparator: 'newline', smartOmitPeriod: true, timeoutMs: 8200,
+      pipeline: { version: 1, nodes: [
+        { ...model, id: 'before', config: { ...localConfig, model: LIGHT_WHISPER_ID } },
+        numerals,
+        { ...primary, config: { ...chosen, terms: true, useExamples: true, chunkModel: true } },
+        { ...model, id: 'after', enabled: false, config: { ...localConfig, model: 'raccoon-0.6b-v1.2' } },
+      ] },
+    },
+  })
+  assert.deepEqual(readChoice({ format: 3, ...migrated }), migrated)
+  // A legacy grant covered one primary step. A malformed record cannot multiply or redirect it.
+  for (const nodes of [
+    [primary, { ...primary, id: 'editor-2' }],
+    [{ ...primary, config: chosen }],
+    [{ ...local, morphismId: 'local-unknown' }, primary],
+    [local, { ...primary, enabled: false }],
+  ]) {
+    const row = { format: 2, revision: 7, preferences: { ...preferences, pipeline: { version: 1, nodes } } }
+    assert.throws(() => readChoice(row), /Invalid dictation settings/)
+  }
+})
+
 test('readChoice migrates valid legacy sentence-chunks nodes and rejects malformed counterparts', () => {
   const base = { mode: 'auto', target: 'apple', provider: '', model: '', timeoutMs: 3000, terms: true }
-  const acronyms = { id: 'acronyms', morphismId: 'spaced-acronyms', enabled: true, config: {} }
-  const llm = { id: 'llm', morphismId: 'llm-polish', enabled: true, config: {} }
+  const llm = legacyModel
+  const chunked = {
+    ...defaults, mode: 'auto',
+    pipeline: { version: 1, nodes: [acronyms, { ...model, config: { ...apple, terms: true, chunkModel: true } }] },
+  }
   const chunks = (overrides: Record<string, unknown> = {}, config: Record<string, unknown> = {}) => ({
     id: 'chunks',
     morphismId: 'sentence-chunks',
@@ -51,17 +100,7 @@ test('readChoice migrates valid legacy sentence-chunks nodes and rejects malform
 
   assert.deepEqual(
     readChoice({ format: 2, revision: 9, preferences: { ...base, pipeline: { version: 1, nodes: [acronyms, chunks(), llm] } } }),
-    {
-      revision: 9,
-      preferences: {
-        ...base,
-        useExamples: false,
-        smartOmitPeriod: true,
-        sentenceSeparator: 'inline',
-        chunkModel: true,
-        pipeline: { version: 1, nodes: [acronyms, llm] },
-      },
-    },
+    { revision: 9, preferences: { ...chunked, smartOmitPeriod: true } },
   )
 
   // Pre-f0e41c0 config without trailingPunctuation defaults smartOmitPeriod off while keeping chunkModel.
@@ -77,14 +116,7 @@ test('readChoice migrates valid legacy sentence-chunks nodes and rejects malform
         },
       },
     }).preferences,
-    {
-      ...base,
-      useExamples: false,
-      smartOmitPeriod: false,
-      sentenceSeparator: 'inline',
-      chunkModel: true,
-      pipeline: { version: 1, nodes: [acronyms, llm] },
-    },
+    chunked,
   )
 
   // Disabled sentence-chunks extracts neither smartOmitPeriod nor chunkModel.
@@ -94,7 +126,7 @@ test('readChoice migrates valid legacy sentence-chunks nodes and rejects malform
     preferences: { ...base, pipeline: { version: 1, nodes: [acronyms, chunks({ enabled: false }), llm] } },
   }).preferences
   assert.equal(disabledResult.smartOmitPeriod, false)
-  assert.equal(disabledResult.chunkModel, false)
+  assert.equal(disabledResult.pipeline.nodes[1].config.chunkModel, false)
 
   // sentence-chunks placed after llm-polish enables smartOmitPeriod without chunkModel.
   const afterLlmResult = readChoice({
@@ -103,7 +135,7 @@ test('readChoice migrates valid legacy sentence-chunks nodes and rejects malform
     preferences: { ...base, pipeline: { version: 1, nodes: [acronyms, llm, chunks({}, { trailingPunctuation: 'strip-all' })] } },
   }).preferences
   assert.equal(afterLlmResult.smartOmitPeriod, true)
-  assert.equal(afterLlmResult.chunkModel, false)
+  assert.equal(afterLlmResult.pipeline.nodes[1].config.chunkModel, false)
 
   // Pure punctuation-trimming legacy record falls back to raw mode with smartOmitPeriod enabled.
   const disabledAcronyms = { ...acronyms, enabled: false }
@@ -116,8 +148,7 @@ test('readChoice migrates valid legacy sentence-chunks nodes and rejects malform
   }).preferences
   assert.equal(purePunctResult.mode, 'raw')
   assert.equal(purePunctResult.smartOmitPeriod, true)
-  assert.equal(purePunctResult.chunkModel, false)
-  assert.deepEqual(purePunctResult.pipeline, { version: 1, nodes: [disabledAcronyms, disabledLlm] })
+  assert.deepEqual(purePunctResult.pipeline, { version: 1, nodes: [disabledAcronyms, { ...disabledLlm, config: apple }] })
 
   const rejected = [
     // Two sentence-chunks nodes
@@ -144,8 +175,6 @@ test('host opens persisted legacy sentence-chunks records without rewriting on r
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   const routes = new Map<string, ConnectionFetchRoute>()
-  const acronyms = { id: 'acronyms', morphismId: 'spaced-acronyms', enabled: true, config: {} }
-  const llm = { id: 'llm', morphismId: 'llm-polish', enabled: true, config: {} }
   const legacyChunks = {
     id: 'chunks',
     morphismId: 'sentence-chunks',
@@ -162,7 +191,7 @@ test('host opens persisted legacy sentence-chunks records without rewriting on r
       model: 'editor',
       timeoutMs: 3000,
       terms: false,
-      pipeline: { version: 1, nodes: [acronyms, legacyChunks, llm] },
+      pipeline: { version: 1, nodes: [acronyms, legacyChunks, legacyModel] },
     },
   }
   let saved: unknown = initialSaved
@@ -189,9 +218,7 @@ test('host opens persisted legacy sentence-chunks records without rewriting on r
   const expectedPrefs = {
     ...manual,
     smartOmitPeriod: true,
-    sentenceSeparator: 'inline',
-    chunkModel: true,
-    pipeline: { version: 1, nodes: [acronyms, llm] },
+    pipeline: { version: 1, nodes: [acronyms, { ...model, config: { ...chosen, chunkModel: true } }] },
   }
   for (const path of ['plan', 'settings']) {
     const route = routes.get(`/api/dictation-refine/${path}`)!
@@ -205,12 +232,15 @@ test('host opens persisted legacy sentence-chunks records without rewriting on r
   assert.equal(saved, initialSaved)
 
   const settingsRoute = routes.get('/api/dictation-refine/settings')!
-  const rejectedRes = await settingsRoute.fetch(new Request(`http://localhost${settingsRoute.path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ revision: 4, preferences: initialSaved.preferences }),
-  }))
-  assert.equal(rejectedRes.status, 400)
+  for (const preferences of [initialSaved.preferences, old,
+    { ...expectedPrefs, pipeline: { version: 1, nodes: [legacyChunks, ...expectedPrefs.pipeline.nodes] } }]) {
+    const rejectedRes = await settingsRoute.fetch(new Request(`http://localhost${settingsRoute.path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: 4, preferences }),
+    }))
+    assert.equal(rejectedRes.status, 400)
+  }
   assert.equal(puts, 0)
 
   const updatedPrefs = { ...expectedPrefs, timeoutMs: 4000 }
@@ -221,7 +251,7 @@ test('host opens persisted legacy sentence-chunks records without rewriting on r
   }))
   assert.equal(okRes.status, 200)
   assert.equal(puts, 1)
-  assert.deepEqual(saved, { format: 2, revision: 5, preferences: updatedPrefs })
+  assert.deepEqual(saved, { format: 3, revision: 5, preferences: updatedPrefs })
   await mounted.dispose()
 })
 
@@ -229,10 +259,7 @@ test('provider consent covers only the selected references, destination and trig
   t.mock.method(os, 'platform', () => 'linux')
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
-  const { useExamples, ...old } = manual
-  assert.equal(useExamples, false)
-  const original = { format: 2, revision: 1, preferences: { ...old, terms: true } }
-  let saved: unknown = original
+  let saved: unknown = { format: 2, revision: 1, preferences: old }
   ctx.provide('storageDomain', { async open() {
     return { table: () => ({ get: () => saved, put: async (_, value) => { saved = value } }), close() {} }
   } })
@@ -255,24 +282,30 @@ test('provider consent covers only the selected references, destination and trig
     if (!body || !response.ok) assert.equal(saved, before)
     if (response.ok) return response.json()
   }
-  assert.deepEqual((await settings()).preferences, { ...manual, terms: true })
-  const both = { ...manual, terms: true, useExamples: true }
+  assert.deepEqual((await settings()).preferences, manualWith({ ...chosen, terms: true }))
+  const both = manualWith({ ...chosen, terms: true, useExamples: true })
   const request = { revision: 1, preferences: both, consent: 'transcript', termsConsent: true }
   for (const examplesConsent of [undefined, false, 'true', 1]) await settings({ ...request, examplesConsent }, 400)
   await settings({ ...request, termsConsent: false, examplesConsent: true }, 400)
   await settings({ ...request, consent: undefined, examplesConsent: true }, 400)
   assert.deepEqual((await settings({ ...request, examplesConsent: true })).preferences, both)
-  assert.deepEqual(saved, { format: 2, revision: 2, preferences: both })
-  const examples = { ...manual, useExamples: true }
+  assert.deepEqual(saved, { format: 3, revision: 2, preferences: both })
+  const withExamples = { ...chosen, useExamples: true }
+  const examples = manualWith(withExamples)
   await settings({ revision: 2, preferences: examples })
-  for (const patch of [{ mode: 'auto' }, { provider: 'other' }, { model: 'new' }]) {
-    await settings({ revision: 3, preferences: { ...examples, ...patch }, consent: 'transcript' }, 400)
+  for (const preferences of [{ ...examples, mode: 'auto' }, manualWith({ ...withExamples, provider: 'other' }),
+    manualWith({ ...withExamples, model: 'new' })]) {
+    await settings({ revision: 3, preferences, consent: 'transcript' }, 400)
   }
-  await settings({ revision: 3, preferences: { ...examples, mode: 'raw' } }, 400)
   await settings({ revision: 3, preferences: { ...examples, mode: 'auto' }, consent: 'transcript', examplesConsent: true })
-  assert.deepEqual((await settings({ revision: 4, preferences: old })).preferences, manual)
+  assert.deepEqual((await settings({ revision: 4, preferences: manual })).preferences, manual)
   await settings({ revision: 5, preferences: examples, consent: 'transcript' }, 400)
   assert.deepEqual((await settings({ revision: 5, preferences: examples, consent: 'transcript', examplesConsent: true })).preferences, examples)
+  const raw = { ...examples, mode: 'raw' }
+  assert.deepEqual((await settings({ revision: 6, preferences: raw })).preferences, raw)
+  await settings({ revision: 7, preferences: examples }, 400)
+  await settings({ revision: 7, preferences: examples, consent: 'transcript' }, 400)
+  await settings({ revision: 7, preferences: examples, consent: 'transcript', examplesConsent: true })
 })
 
 test('instructions follow transcript script and contain no personal data', () => {
@@ -314,7 +347,7 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   const routes = new Map<string, ConnectionFetchRoute>()
-  let saved: unknown = { format: 2, revision: 6, preferences: { ...manual, mode: 'raw' } }
+  let saved: unknown = { format: 3, revision: 6, preferences: { ...manual, mode: 'raw' } }
   ctx.provide('storageDomain', { async open(spec) {
     assert.equal(spec.name, 'dictation_refine')
     return { table: () => ({ get: () => spec.tables.choices.valueSchema.parse(saved),
@@ -369,7 +402,7 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   assert.equal((await api('polish', input)).items.length, 1)
   assert.equal(calls[0].messages.at(-1).content[0].text, frameTranscript(original).prompt)
   assert.equal(reads, 1)
-  const next = { revision: 7, preferences: { ...manual, terms: true, mode: 'auto' }, consent: 'transcript' }
+  const next = { revision: 7, preferences: { ...manualWith({ ...chosen, terms: true }), mode: 'auto' }, consent: 'transcript' }
   await api('settings', next, 400)
   await api('settings', { ...next, termsConsent: true })
   input.revision++
@@ -408,7 +441,8 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   reply = '我没办法做这件事情。'
   assert.deepEqual(await api('polish', input), { status: 'unchanged', text: original, items: [], termCount: 0, exampleCount: 0 })
   // Same model id as a registered provider, but choosing it privately must never dispatch there.
-  const local = { revision: 9, preferences: { ...manual, target: 'local', provider: '' } }
+  const localConfig = { ...DEFAULT_MODEL_CONFIG, target: 'local' as const, model: 'editor' }
+  const local = { revision: 9, preferences: manualWith(localConfig) }
   const before = await api('settings')
   assert.equal(typeof before.localSupported, 'boolean')
   assert.deepEqual(before.localModels, [])
@@ -438,8 +472,8 @@ test('trigger and glossary consent are enforced before dispatch, independently o
     assert.deepEqual(envelope, { framedText: frameTranscript(original).prompt, example: polishExample(original) })
     return { text: '先别提交，等我确认。', prefixCount: 0 }
   })
-  await api('settings', { ...local, preferences: { ...local.preferences, provider: 'chosen' } }, 400)
-  await api('settings', { ...local, preferences: { ...local.preferences, model: 'missing' } }, 400)
+  await api('settings', { ...local, preferences: manualWith({ ...chosen, target: 'local' }) }, 400)
+  await api('settings', { ...local, preferences: manualWith({ ...localConfig, model: 'missing' }) }, 400)
   const savedLocal = await api('settings', local)
   assert.deepEqual(savedLocal.providers, before.providers)
   assert.deepEqual(savedLocal.preferences, local.preferences)
@@ -464,7 +498,7 @@ test('sessionless desktop requests query global references and examples when ena
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   const routes = new Map<string, ConnectionFetchRoute>()
-  const saved = { format: 2, revision: 1, preferences: { ...manual, mode: 'manual', terms: true, useExamples: true } }
+  const saved = { format: 3, revision: 1, preferences: manualWith({ ...chosen, terms: true, useExamples: true }) }
   ctx.provide('storageDomain', { async open() {
     return { table: () => ({ get: () => saved, put: async () => {} }), close() {} }
   } })
@@ -500,11 +534,8 @@ test('wake endpoint triggers local prewarm only for auto local mode', async t =>
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   const routes = new Map<string, ConnectionFetchRoute>()
-  let saved: unknown = {
-    format: 2,
-    revision: 1,
-    preferences: { ...defaults, mode: 'manual', target: 'local', provider: '', model: 'raccoon-0.6b-v1.2' },
-  }
+  const local = manualWith({ ...DEFAULT_MODEL_CONFIG, target: 'local', model: 'raccoon-0.6b-v1.2' })
+  let saved: unknown = { format: 3, revision: 1, preferences: local }
   ctx.provide('storageDomain', { async open(spec) {
     return { table: () => ({ get: () => spec.tables.choices.valueSchema.parse(saved), put: async () => {} }), close() {} }
   } })
@@ -526,21 +557,21 @@ test('wake endpoint triggers local prewarm only for auto local mode', async t =>
 
   // Manual local mode and raw mode must not trigger wake.
   assert.equal((await wake()).status, 200)
-  saved = { format: 2, revision: 2, preferences: { ...defaults, mode: 'raw', target: 'local', provider: '', model: 'raccoon-0.6b-v1.2' } }
+  saved = { format: 3, revision: 2, preferences: { ...local, mode: 'raw' } }
   assert.equal((await wake()).status, 200)
   assert.deepEqual(woken, [])
 
   // Auto local mode wakes the configured model asynchronously.
-  saved = { format: 2, revision: 3, preferences: { ...defaults, mode: 'auto', target: 'local', provider: '', model: 'raccoon-0.6b-v1.2' } }
+  saved = { format: 3, revision: 3, preferences: { ...local, mode: 'auto' } }
   assert.equal((await wake()).status, 200)
   assert.deepEqual(woken, ['raccoon-0.6b-v1.2'])
 
   const nodes = [
-    { id: 'itn', morphismId: 'local-light-whisper-itn-r2', enabled: true, config: {} },
-    { id: 'llm', morphismId: 'llm-polish', enabled: true, config: {} },
+    { ...local.pipeline.nodes[2], id: 'inactive', enabled: false },
+    { ...model, id: 'itn', config: { ...DEFAULT_MODEL_CONFIG, target: 'local', model: LIGHT_WHISPER_ID } },
+    local.pipeline.nodes[2],
   ]
-  saved = { format: 2, revision: 4, preferences: { ...defaults, mode: 'auto', target: 'local',
-    model: 'raccoon-0.6b-v1.2', pipeline: { version: 1, nodes } } }
+  saved = { format: 3, revision: 4, preferences: { ...local, mode: 'auto', pipeline: { version: 1, nodes } } }
   assert.equal((await wake()).status, 200)
   assert.deepEqual(woken, ['raccoon-0.6b-v1.2', 'light-whisper-itn-r2'])
 })

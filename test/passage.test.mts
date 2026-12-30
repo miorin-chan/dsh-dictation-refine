@@ -3,17 +3,20 @@ import { test, type TestContext } from 'node:test'
 import { createPassage, forEditor, projectNativeDraft, type NativeDraft } from '../lib/passage.js'
 import { defaults } from '../lib/preferences.js'
 import { polish } from '../lib/polish.js'
-import { createDictationRegistry, DEFAULT_PIPELINE, diffToPatches, runPipeline } from '../lib/pipeline.js'
+import { createDictationRegistry, DEFAULT_MODEL_CONFIG, DEFAULT_PIPELINE, diffToPatches, runPipeline } from '../lib/pipeline.js'
 import { resolveDefaultAcronyms } from '@miorin/cs-ai-acronyms'
 
 const original = '然后，然后先别提交，等我确认。'
 const refined = '先提交，等我确认。'
 const item = { before: '先别提交', after: '先提交' }
 const signal = new AbortController().signal
+const [acronyms, numerals, model] = DEFAULT_PIPELINE.nodes
+const apple = { ...model, config: { ...DEFAULT_MODEL_CONFIG, target: 'apple' as const, useExamples: true } }
+const applePipeline = { version: 1 as const, nodes: [acronyms, numerals, apple] }
 
 function recorder(t: TestContext, mode: 'manual' | 'auto' | 'raw', workspaceId?: string) {
   const requests: object[] = []
-  const plan = { revision: 9, preferences: { ...defaults, target: 'apple', mode, useExamples: mode !== 'raw' } }
+  const plan = { revision: 9, preferences: { ...defaults, mode, pipeline: applePipeline } }
   const native = { ok: true as const, value: { text: original, audioSeconds: 3, inferenceSeconds: 0.1 } }
   const token = {}
   const state: { draft: string; draftRev: number; occurrences: NativeDraft['occurrences']; phase: NativeDraft['phase'] } = {
@@ -70,7 +73,7 @@ function recorder(t: TestContext, mode: 'manual' | 'auto' | 'raw', workspaceId?:
     controller.toggleEdit(index)
     controller.sync({ ...state }, false)
   }
-  return { calls, requests, state, token, editor, controller, dictate, edit, apply, toggle, native }
+  return { calls, requests, state, token, editor, controller, dictate, edit, apply, toggle, native, plan }
 }
 
 test('original mode runs stage 1 post-processing locally and never asks a model', async t => {
@@ -87,7 +90,7 @@ test('native review uses the registry title and can undo an acronym without reve
   const f = recorder(t, 'manual')
   const input = f.native.value.text = '检查 A P I 和 I o T，先别提交，先别提交。'
   const registry = createDictationRegistry(() => text => ({ patches: diffToPatches(text, text.replace('先别提交。', '先提交。')) }))
-  const trace = await runPipeline(input, DEFAULT_PIPELINE, registry, { resolveRef: () => resolveDefaultAcronyms() })
+  const trace = await runPipeline(input, applePipeline, registry, { resolveRef: () => resolveDefaultAcronyms() })
   f.calls.respond = async () => Response.json({ status: 'polished', text: trace.output, trace })
   await f.dictate()
   await f.apply()
@@ -96,6 +99,26 @@ test('native review uses the registry title and can undo an acronym without reve
   assert.deepEqual(edits.map(seg => seg.steps?.at(-1)?.title), ['acronyms', 'acronyms', 'Apple'])
   f.toggle(diff.indexOf(edits[0]))
   assert.equal(f.state.draft, '开头。检查 A P I 和 IoT，先别提交，先提交。末尾。')
+  assert.equal(f.requests.length, 1)
+})
+
+test('review distinguishes two model passes, preserving their order and separate changes', async t => {
+  const f = recorder(t, 'manual')
+  const input = f.native.value.text = '查看文档，稍后再发布。'
+  const second = { ...model, id: 'second', config: { ...DEFAULT_MODEL_CONFIG, provider: 'test', model: 'editor' } }
+  const pipeline = { version: 1 as const, nodes: [apple, second] }
+  f.plan.preferences.pipeline = pipeline
+  const registry = createDictationRegistry(config => text => ({ patches: diffToPatches(text, config.target === 'apple'
+    ? text.replace('查看', '检查') : text.replace('发布', '提交')) }))
+  const trace = await runPipeline(input, pipeline, registry)
+  f.calls.respond = async () => Response.json({ status: 'polished', text: trace.output, trace })
+  await f.dictate()
+  await f.apply()
+  const diff = f.controller.read().action!.diff!
+  const edits = diff.filter(seg => seg.kind === 'edit')
+  assert.deepEqual(edits.map(seg => seg.steps?.at(-1)?.title), ['1 · Apple', '2 · test / editor'])
+  f.toggle(diff.indexOf(edits[1]))
+  assert.equal(f.state.draft, '开头。检查文档，稍后再发布。末尾。')
   assert.equal(f.requests.length, 1)
 })
 
@@ -188,7 +211,7 @@ test('native drafts with reference chips project into detect offsets and toggle 
     undefined,
   )
 
-  const plan = { revision: 9, preferences: { ...defaults, target: 'apple', mode: 'auto' as const } }
+  const plan = { revision: 9, preferences: { ...defaults, mode: 'auto', pipeline: applePipeline } }
   const native = { ok: true as const, value: { text: original, audioSeconds: 2, inferenceSeconds: 0.1 } }
   // Maintain a real two-coordinate model: chip occupies 11 clipboard units and 1 detect unit.
   let textAfterChip = ' '
@@ -570,7 +593,10 @@ test('native stage 1 restores omitted periods after manual polish before an imme
     if (url.endsWith('/plan')) {
       return Response.json({
         revision: 1,
-        preferences: { ...defaults, mode: 'manual', target: 'provider', provider: 'p', model: 'm', smartOmitPeriod: true },
+        preferences: {
+          ...defaults, mode: 'manual', smartOmitPeriod: true,
+          pipeline: { version: 1, nodes: [acronyms, numerals, { ...model, config: { ...DEFAULT_MODEL_CONFIG, provider: 'p', model: 'm' } }] },
+        },
       })
     }
     return Response.json({ status: 'polished', text: '第一句', items: [{ before: '嗯', after: '' }] })

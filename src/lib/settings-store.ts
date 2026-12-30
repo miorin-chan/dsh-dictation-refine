@@ -1,6 +1,6 @@
 import { fetchBridge } from '@miorin/dsh-http-bridge/client'
 import {
-  acceptsReferences, isAppleReason, isPlan, needsConsent, sameModelTarget, valid,
+  availableTargets, consentRequests, isAppleReason, isPlan, valid,
   type Choice, type Preferences, type Settings,
 } from './preferences.js'
 
@@ -19,6 +19,10 @@ interface ReadyView {
 }
 
 export type SettingsView = { readonly kind: 'loading' | 'unavailable' } | ReadyView
+
+export function readyToSave({ saved, draft }: ReadyView) {
+  return valid(draft) && availableTargets(saved.preferences, draft, saved.appleAvailable, saved.localModels)
+}
 
 export function isChoices(data: unknown): data is Choice[] {
   return Array.isArray(data) && data.every(item => typeof item?.id === 'string' && typeof item.name === 'string')
@@ -103,13 +107,14 @@ export function createSettingsStore() {
     const { saved, draft } = view
     if (draft === saved.preferences) return
     if (same(draft, saved.preferences)) return set(ready(saved))
-    if (!valid(draft)) return
-    const consent = needsConsent(saved.preferences, draft)
-    if (consent && consented !== draft) return
+    if (!readyToSave(view)) return
+    const requests = consentRequests(saved.preferences, draft)
+    if (requests.length && consented !== draft) return
     cancelRead()
     set({ ...view, saving: draft })
     request(new AbortController().signal, { preferences: draft, revision: saved.revision,
-      ...(consent && { consent: 'transcript', termsConsent: draft.terms, examplesConsent: draft.useExamples }) }).then(next => {
+      ...(requests.length && { consent: 'transcript', termsConsent: requests.some(node => node.config.terms),
+        examplesConsent: requests.some(node => node.config.useExamples) }) }).then(next => {
       const latest = view.kind === 'ready' && view.draft !== draft ? view.draft : next.preferences
       set({ ...ready(next), draft: latest })
       channel?.postMessage('reload')
@@ -155,9 +160,7 @@ export function createSettingsStore() {
       if (view.kind !== 'ready' || view.notice === 'conflict') return
       const { saved, draft, saving, modelRefresh } = view
       if (modelRefresh !== 'loading') cancelRead()
-      const next = { ...draft, ...patch }
-      const keepsReferences = acceptsReferences(next) && sameModelTarget(draft, next)
-      set({ kind: 'ready', saved, saving, modelRefresh, draft: keepsReferences ? next : { ...next, terms: false, useExamples: false } })
+      set({ kind: 'ready', saved, saving, modelRefresh, draft: { ...draft, ...patch } })
       flush()
     },
     /** Agree to what the current draft sends out. A later edit needs its own agreement. */

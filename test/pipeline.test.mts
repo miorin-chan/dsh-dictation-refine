@@ -8,89 +8,67 @@ import * as plugin from '../index.js'
 import { LocalInstructModels } from '../lib/local-models.js'
 import { LIGHT_WHISPER_PROMPT } from '../lib/local-edit.js'
 import { frameTranscript } from '../lib/polish.js'
-import { defaults, disclosures, displayNames, needsConsent, valid, type Preferences } from '../lib/preferences.js'
-import { CHINESE_NUMERALS_ID, DEFAULT_PIPELINE, LIGHT_WHISPER_ID, LLM_POLISH_ID, SPACED_ACRONYMS_ID,
-  createDictationRegistry, primaryModelIndex } from '../lib/pipeline.js'
+import { consentRequests, defaults, disclosures, displayNames, valid, type Preferences } from '../lib/preferences.js'
+import { CHINESE_NUMERALS_ID, DEFAULT_MODEL_CONFIG, DEFAULT_PIPELINE, LIGHT_WHISPER_ID, LLM_POLISH_ID, SPACED_ACRONYMS_ID,
+  createDictationRegistry, type ModelConfig, type PipelineNodeSpec } from '../lib/pipeline.js'
 
 function extractTranscript(message: string): string {
   const match = /<transcript>\n([\s\S]*?)\n<\/transcript>/.exec(message)
   return match ? match[1] : message
 }
 
-const localOnlyPipeline = {
-  version: 1 as const,
-  nodes: [
-    { id: 'acronyms', morphismId: SPACED_ACRONYMS_ID, enabled: true, config: {} },
-    { id: 'llm', morphismId: LLM_POLISH_ID, enabled: false, config: {} },
-  ],
-}
+const [acronyms, numbers, blank] = DEFAULT_PIPELINE.nodes
+const pipelineOf = (...nodes: PipelineNodeSpec[]) => ({ version: 1 as const, nodes })
+const localOnlyPipeline = pipelineOf(acronyms, { ...blank, enabled: false })
+const provider = { ...DEFAULT_MODEL_CONFIG, provider: 'mock', model: 'm1' }
+const modelStep = (config: ModelConfig, id = 'llm') => ({ id, morphismId: LLM_POLISH_ID, enabled: true, config })
+const model = modelStep(provider)
+const itn = modelStep({ ...DEFAULT_MODEL_CONFIG, target: 'local', model: LIGHT_WHISPER_ID }, 'itn')
+const full = pipelineOf(acronyms, numbers, model)
+const manual: Preferences = { ...defaults, mode: 'manual', pipeline: full }
 
-const emptyActivePipeline = {
-  version: 1 as const,
-  nodes: [
-    { id: 'acronyms', morphismId: SPACED_ACRONYMS_ID, enabled: false, config: {} },
-    { id: 'llm', morphismId: LLM_POLISH_ID, enabled: false, config: {} },
-  ],
-}
-
-const itn = { id: 'itn', morphismId: `local-${LIGHT_WHISPER_ID}`, enabled: true, config: {} }
-
-test('local steps never grant provider consent or access to personal references', () => {
-  const local: Preferences = { ...defaults, mode: 'manual', target: 'provider', provider: 'mock', model: 'm1',
-    pipeline: { version: 1, nodes: [itn] } }
-  assert.ok(valid(local))
-  assert.ok(!needsConsent(defaults, local))
-  assert.ok(!valid({ ...local, terms: true }))
-  const mixed: Preferences = { ...local, pipeline: { version: 1, nodes: [itn, DEFAULT_PIPELINE.nodes[2]] } }
-  assert.ok(needsConsent(local, mixed))
-  assert.deepEqual(disclosures(mixed).details, ['beforeModel'])
-  const view = displayNames(mixed, createDictationRegistry(), 'Apple')
-  assert.equal(view.model, 'Light Whisper ITN r2 → mock / m1')
-  assert.equal(view.stepTitle(itn.morphismId), 'Light Whisper ITN r2')
-  assert.equal(view.stepTitle(LLM_POLISH_ID), 'mock / m1')
-  const standalone = { ...defaults, mode: 'manual', target: 'local', model: LIGHT_WHISPER_ID }
-  assert.ok(valid(standalone))
-  assert.ok(!valid({ ...standalone, useExamples: true }))
-  assert.ok(!valid({ ...standalone, pipeline: mixed.pipeline }))
-  for (const other of [{ ...itn, id: 'again', enabled: false }, { ...itn, id: 'unknown', morphismId: 'local-unknown' }]) {
-    assert.ok(!valid({ ...local, pipeline: { version: 1, nodes: [itn, other] } }))
+test('a repeated type is valid, but duplicate node ids, hidden config and incomplete active models are not', () => {
+  const validSteps = [acronyms, numbers, itn, model]
+  for (const step of validSteps) {
+    const repeated = { ...step, id: 'second' }
+    assert.ok(valid({ ...manual, pipeline: pipelineOf(step, repeated, { ...step, id: 'third', enabled: false }) }))
+    assert.ok(!valid({ ...manual, pipeline: pipelineOf(step, { ...step, enabled: false }) }))
   }
+  for (const config of [{ extraAcronyms: ['DSH'] }, { disabledAcronyms: ['API'] }, { preselect: false }, { catalogueRef: 'other' }]) {
+    assert.ok(!valid({ ...manual, pipeline: pipelineOf({ ...acronyms, config }) }))
+  }
+  for (const config of [{}, { ...itn.config, terms: true }, { ...itn.config, useExamples: true },
+    { ...provider, target: 'local' }, { ...provider, target: 'apple' }, { ...provider, chunkModel: 1 },
+    { ...provider, provider: ' bad' }, { ...provider, target: 'other' }, { ...provider, terms: null },
+    { ...provider, model: '' }, { ...provider, model: 'bad\nname' }]) {
+    assert.ok(!valid({ ...manual, pipeline: pipelineOf({ ...model, config }) }))
+  }
+  assert.ok(valid({ ...manual, pipeline: localOnlyPipeline }))
+  assert.ok(!valid({ ...manual, pipeline: pipelineOf(blank) }))
+  assert.ok(!valid({ ...manual, pipeline: pipelineOf({ ...itn, enabled: false }) }))
+  assert.ok(valid({ ...defaults, pipeline: pipelineOf() }))
+  assert.ok(!valid({ ...manual, model: 'old' }))
 })
 
-test('preferences validation and consent rules support pure-local deterministic pipelines without model consent', () => {
-  const localOnly: Preferences = { ...defaults, mode: 'auto', pipeline: localOnlyPipeline }
-  assert.equal(valid(localOnly), true)
-  assert.equal(needsConsent(defaults, localOnly), false)
-  for (const config of [{ extraAcronyms: ['DSH'] }, { disabledAcronyms: ['API'] }, { preselect: false }, { catalogueRef: 'other' }]) {
-    assert.equal(valid({ ...localOnly, pipeline: { version: 1, nodes: [{ ...localOnlyPipeline.nodes[0], config }] } }), false)
-  }
-
-  // References require an active LLM step; an all-disabled pipeline is rejected outside raw mode.
-  assert.equal(valid({ ...localOnly, terms: true }), false)
-  assert.equal(valid({ ...localOnly, useExamples: true }), false)
-  assert.equal(valid({ ...defaults, useExamples: true }), false)
-  assert.equal(valid({ ...defaults, mode: 'auto', pipeline: emptyActivePipeline }), false)
-  assert.equal(valid({ ...defaults, mode: 'raw', pipeline: emptyActivePipeline }), true)
-
-  // Enabling llm-polish on a DSH provider from pure-local mode requires explicit consent.
-  const withLlm: Preferences = { ...defaults, mode: 'auto', target: 'provider', provider: 'p', model: 'm', pipeline: DEFAULT_PIPELINE }
-  assert.equal(needsConsent(localOnly, withLlm), true)
-  // Reordering or editing spaced-acronyms while keeping the same consented provider does NOT re-prompt consent.
-  assert.equal(needsConsent(withLlm, { ...withLlm, pipeline: { version: 1, nodes: [...DEFAULT_PIPELINE.nodes].reverse() } }), false)
-  assert.equal(primaryModelIndex(withLlm), 2)
-  assert.equal(primaryModelIndex(localOnly), -1)
-  assert.equal(primaryModelIndex({ pipeline: { version: 1, nodes: [{ ...DEFAULT_PIPELINE.nodes[0], enabled: false }, { ...DEFAULT_PIPELINE.nodes[1], enabled: false }, DEFAULT_PIPELINE.nodes[2]] } }), 0)
+test('disclosures follow enabled order and consent follows each model node across moves', () => {
+  const other = modelStep({ ...provider, model: 'm2', terms: true }, 'second')
+  const mixed = { ...manual, pipeline: pipelineOf(itn, model, other) }
+  assert.deepEqual(consentRequests(defaults, mixed), [model, other])
+  assert.deepEqual(consentRequests(manual, mixed), [other])
+  assert.deepEqual(disclosures(mixed, other).details, ['beforeModel', 'termsHint'])
+  const moved = { ...mixed, pipeline: pipelineOf({ ...itn, enabled: false }, other, model) }
+  assert.deepEqual(disclosures(moved, other).details, ['modelFirst', 'termsHint'])
+  assert.deepEqual(consentRequests(mixed, moved), [])
+  const view = displayNames(mixed, createDictationRegistry(), 'Apple')
+  assert.equal(view.model, 'Light Whisper ITN r2 → mock / m1 → mock / m2')
+  assert.equal(view.stepTitle('step:second'), '3 · mock / m2')
   for (const change of [{ provider: 'p2' }, { model: 'm2' }, { terms: true }, { useExamples: true }]) {
-    assert.equal(needsConsent(withLlm, { ...withLlm, ...change }), true)
+    const replacement = modelStep({ ...provider, ...change })
+    assert.deepEqual(consentRequests(mixed, { ...manual, pipeline: pipelineOf(replacement, other) }), [replacement])
   }
-  for (const target of ['apple', 'local'] as const) {
-    const prefs = { ...withLlm, target, provider: '', useExamples: true }
-    assert.equal(valid(prefs), true)
-    assert.equal(needsConsent(defaults, prefs), false)
-    assert.equal(needsConsent(prefs, { ...withLlm, useExamples: true }), true)
-  }
-  assert.equal(needsConsent({ ...withLlm, mode: 'manual' }, withLlm), true)
-  assert.equal(needsConsent(withLlm, { ...withLlm, mode: 'manual' }), false)
+  const auto = { ...mixed, mode: 'auto' as const }
+  assert.deepEqual(consentRequests(auto, mixed), [])
+  assert.deepEqual(consentRequests(mixed, auto), [model, other])
 })
 
 test('host runs spaced-acronyms locally before llm-polish, supports pure-local mode, and returns PipelineTrace', async t => {
@@ -119,15 +97,17 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
     },
   })
 
+  const destinations: string[] = []
   const llmInputs: string[] = []
   let respond = async (text: string) => text.replace(' API 设置', '接口配置').replace('别发', '发')
   ctx.provide('llm', {
     listProviders: () => [{ id: 'mock', name: 'Mock' }],
-    listModels: async () => [{ provider: 'mock', id: 'm1', name: 'M1' }],
+    listModels: async () => ['m1', 'm2'].map(id => ({ provider: 'mock', id, name: id })),
     prepareCall: async config => ({
       config,
       async *stream(request) {
         const text = request.messages.at(-1)!.content[0].text
+        destinations.push(config.model)
         llmInputs.push(text)
         yield { type: 'text-delta', index: 0, text: await respond(extractTranscript(text)) }
         yield { type: 'finish', reason: { kind: 'stop' } }
@@ -179,7 +159,7 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   await api('settings', {
     revision: 1,
     consent: 'transcript',
-    preferences: { ...defaults, mode: 'manual', target: 'provider', provider: 'mock', model: 'm1', pipeline: DEFAULT_PIPELINE },
+    preferences: manual,
   })
   const fullRes = await api('polish', {
     revision: 2, trigger: 'manual', sessionId: 's1', text: '打开 A P I 设置，别发。',
@@ -223,9 +203,9 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   assert.equal(mixedRes.text, '把 Qwen3.5B 设成0.05%，我们3点15开会。')
   respond = async text => text.replace(' API 设置', '接口配置').replace('别发', '发')
 
-  const preferences = { ...defaults, mode: 'manual', provider: 'mock', model: 'm1', timeoutMs: 500 }
-  const [local, numerals, model] = DEFAULT_PIPELINE.nodes
-  for (const node of [local, numerals, model, { ...model, enabled: false }, { ...model, morphismId: 'unknown' },
+  const preferences = { ...manual, timeoutMs: 500 }
+  const [local, numerals] = DEFAULT_PIPELINE.nodes
+  for (const node of [{ ...model, morphismId: 'unknown' },
     { ...model, timeoutMs: 400 }, { ...model, onError: 'continue' }, { ...local, execution: 'model' }]) {
     const nodes = [local, numerals, model, { ...node, id: 'other' }]
     await api('settings', { revision: 2, preferences: { ...preferences, pipeline: { version: 1, nodes } } }, 400)
@@ -249,8 +229,8 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   })
   let revision = 2
   for (const nodes of [[local, model], [model, local]]) {
-    const pipeline = { version: 1, nodes }
-    const plan = await api('settings', { revision, preferences: { ...preferences, pipeline, useExamples: true },
+    const pipeline = pipelineOf(...nodes.map(step => step === model ? modelStep({ ...provider, useExamples: true }) : step))
+    const plan = await api('settings', { revision, preferences: { ...preferences, pipeline },
       consent: 'transcript', examplesConsent: true })
     assert.deepEqual(plan.preferences.pipeline, pipeline)
     const input = { ...request, revision: ++revision }
@@ -306,8 +286,8 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   })
   const providerCalls = llmInputs.length
   for (const terms of [false, true]) {
-    const localPreferences = { ...preferences, provider: '', model: 'private', target: 'local', pipeline: modelOnly,
-      terms, useExamples: true }
+    const localPreferences = { ...preferences, pipeline: pipelineOf(modelStep({ ...DEFAULT_MODEL_CONFIG,
+      model: 'private', target: 'local', terms, useExamples: true })) }
     await api('settings', { revision, preferences: localPreferences })
     const input = { ...request, revision: ++revision }
     const size = terms ? 3 : 2
@@ -332,8 +312,8 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   assert.equal(llmInputs.length, providerCalls)
 
   // The same ITN can be selected on its own or run before a distinct local model.
-  const chain = { ...preferences, target: 'local', provider: '', model: 'private',
-    pipeline: { version: 1, nodes: [itn, model] }, useExamples: true }
+  const privateStep = modelStep({ ...DEFAULT_MODEL_CONFIG, target: 'local', model: 'private', useExamples: true })
+  const chain = { ...preferences, pipeline: pipelineOf(itn, privateStep) }
   await api('settings', { revision, preferences: chain }, 400)
   readyStub.mock.mockImplementation(async () => [{ id: 'private', name: 'Private' }, { id: LIGHT_WHISPER_ID, name: 'Light Whisper ITN r2' }])
   const text = '那个，明天七点四十五分开会。'
@@ -355,7 +335,7 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
     if (fail) throw new Error('unavailable')
     return { text: input.replace('那个，', ''), prefixCount: 1 }
   })
-  await api('settings', { revision, preferences: { ...chain, pipeline: modelOnly, model: LIGHT_WHISPER_ID, useExamples: false } })
+  await api('settings', { revision, preferences: { ...chain, pipeline: pipelineOf(itn) } })
   const single = await api('polish', { ...request, revision: ++revision, text, selection: true })
   assert.equal(single.text, formatted)
   assert.equal(single.exampleCount, 0)
@@ -364,7 +344,7 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   assert.equal(joined.text, '明天7:45开会。')
   assert.equal(joined.exampleCount, 1)
   assert.deepEqual(inputs, [text, text, formatted])
-  assert.deepEqual(joined.trace.steps.map(step => step.morphismId), [itn.morphismId, LLM_POLISH_ID])
+  assert.deepEqual(joined.trace.steps.map(step => step.nodeId), ['itn', 'llm'])
   assert.ok(joined.trace.steps[0].patches.some(patch => patch.meta?.advisories?.length))
   fail = true
   assert.deepEqual(await api('polish', { ...request, revision, text }), { status: 'failed', text, items: [], ...zero })
@@ -383,12 +363,34 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   await api('settings', { revision, preferences: offline })
   assert.equal((await api('polish', { ...request, revision: ++revision, text })).text, formatted)
   assert.equal(llmInputs.length, providerCalls)
-  const mixed = { ...preferences, pipeline: chain.pipeline }
+  const mixed = { ...preferences, pipeline: pipelineOf(itn, model) }
   await api('settings', { revision, preferences: mixed }, 400)
   await api('settings', { revision, preferences: mixed, consent: 'transcript' })
   respond = async input => input.replace('那个，', '')
   assert.equal((await api('polish', { ...request, revision: ++revision, text })).text, '明天7:45开会。')
   assert.deepEqual(llmInputs.slice(providerCalls).map(extractTranscript), [formatted])
+  // Two identical offline passes execute independently, including after a no-op.
+  const repeated = { ...preferences, pipeline: pipelineOf(itn, { ...itn, id: 'again' }) }
+  await api('settings', { revision, preferences: repeated })
+  inputs.length = 0
+  await api('polish', { ...request, revision: ++revision, text: formatted })
+  assert.deepEqual(inputs, [formatted, formatted])
+
+  // A second model sees the first output, and only the node with permission gets personal data.
+  const second = modelStep({ ...provider, model: 'm2', terms: true }, 'second')
+  const series = { ...preferences, pipeline: pipelineOf(model, second, { ...model, id: 'again' }) }
+  const changes = { revision, preferences: series, consent: 'transcript' }
+  await api('settings', changes, 400)
+  await api('settings', { ...changes, termsConsent: true, preferences: { ...series,
+    pipeline: pipelineOf(model, modelStep({ ...second.config, model: 'unknown' }, 'second')) } }, 400)
+  assert.equal((await api('plan')).revision, revision)
+  await api('settings', { ...changes, termsConsent: true })
+  respond = async input => input.replace('那个，', '')
+  const serial = await api('polish', { ...request, revision: ++revision, text })
+  assert.deepEqual(destinations.slice(-3), ['m1', 'm2', 'm1'])
+  assert.deepEqual(llmInputs.slice(-3).map(extractTranscript), [text, text.slice(3), text.slice(3)])
+  assert.deepEqual(llmInputs.slice(-3).map(input => input.includes('Atlas')), [false, true, false])
+  assert.deepEqual(serial.trace.steps.map(step => step.nodeId), ['llm', 'second', 'again'])
   listStub.mock.restore()
   readyStub.mock.restore()
   editStub.mock.restore()
@@ -398,18 +400,12 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
 })
 
 test('chunkModel and smartOmitPeriod run bounded model chunks with shared timeout, deduped counts, and exact per-line period alignment', async t => {
-  const basePrefs: Preferences = { ...defaults, mode: 'manual', provider: 'mock', model: 'm1', timeoutMs: 500 }
-
-  assert.equal(valid({ ...basePrefs, smartOmitPeriod: true, sentenceSeparator: 'newline', chunkModel: true }), true)
-  assert.equal(valid({ ...defaults, mode: 'raw', smartOmitPeriod: true, sentenceSeparator: 'newline' }), true)
-  assert.equal(needsConsent(defaults, { ...defaults, smartOmitPeriod: true, sentenceSeparator: 'newline' }), false)
-  // Reject malformed post-processing / chunking flags and unknown keys.
-  for (const bad of [{ smartOmitPeriod: 'yes' }, { sentenceSeparator: 'tab' }, { chunkModel: 1 }, { extra: 1 }]) {
-    assert.equal(valid({ ...basePrefs, ...bad }), false)
+  const basePrefs = (chunkModel: boolean): Preferences => ({ ...manual, timeoutMs: 500, smartOmitPeriod: true,
+    pipeline: pipelineOf(acronyms, numbers, modelStep({ ...provider, terms: true, useExamples: true, chunkModel })) })
+  for (const bad of [{ smartOmitPeriod: 'yes' }, { sentenceSeparator: 'tab' }, { chunkModel: true }, { extra: 1 }]) {
+    assert.equal(valid({ ...basePrefs(true), ...bad }), false)
   }
-  // Changing post-processing or chunkModel keeps existing model consent intact.
-  const consented: Preferences = { ...basePrefs, mode: 'auto', terms: true }
-  assert.equal(needsConsent(consented, { ...consented, smartOmitPeriod: true, sentenceSeparator: 'newline', chunkModel: true }), false)
+  assert.deepEqual(consentRequests(basePrefs(false), { ...basePrefs(true), sentenceSeparator: 'newline' }), [])
 
   t.mock.method(os, 'platform', () => 'linux')
   const ctx = new Context()
@@ -475,7 +471,7 @@ test('chunkModel and smartOmitPeriod run bounded model chunks with shared timeou
     consent: 'transcript',
     termsConsent: true,
     examplesConsent: true,
-    preferences: { ...basePrefs, terms: true, useExamples: true, chunkModel: true, smartOmitPeriod: true },
+    preferences: basePrefs(true),
   })
 
   // Inline multi-sentence chunked input keeps ALL periods (including final) even with smartOmitPeriod: true.
@@ -579,7 +575,7 @@ test('chunkModel and smartOmitPeriod run bounded model chunks with shared timeou
   // Model refusal preserves upstream spaced-acronyms merges instead of overwriting the passage.
   await api('settings', {
     revision: 1,
-    preferences: { ...basePrefs, terms: true, useExamples: true, chunkModel: false, smartOmitPeriod: true },
+    preferences: basePrefs(false),
   })
   respond = async () => '我没办法做这件事情。'
   const acronymRefusal = await api('polish', {
