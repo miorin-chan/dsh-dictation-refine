@@ -24,6 +24,7 @@ type Translate = (key: 'apple' | PipelineLabel | 'skippedAcronyms' | 'dictationC
 export interface NativePassageView {
   readonly polishing?: { readonly model: string; abort(): void }
   readonly action?: DictationAction
+  readonly settingsNotice?: { readonly id: number; dismiss(): void }
 }
 
 const ATOM = '\ufffc'
@@ -46,12 +47,21 @@ export function projectNativeDraft(state: NativeDraft): DraftSnapshot | undefine
   return { text: text + state.draft.slice(cursor), revision: state.draftRev }
 }
 
-async function readSettings(signal: AbortSignal): Promise<Plan | undefined> {
-  const response = await fetchBridge(new URL('api/dictation-refine/plan', document.baseURI), {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
-  })
+async function fetchSettings(signal: AbortSignal): Promise<Plan | undefined> {
+  const response = await fetchBridge(new URL('api/dictation-refine/plan', document.baseURI), { signal })
   const value = response.ok && await response.json()
   return isPlan(value) ? value : undefined
+}
+
+// Bound the wait even if the transport or response body ignores cancellation.
+function readSettings(signal: AbortSignal): Promise<Plan | undefined> {
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(2000)])
+  return new Promise(resolve => {
+    const skip = () => resolve(undefined)
+    if (stop.aborted) return skip()
+    stop.addEventListener('abort', skip, { once: true })
+    void fetchSettings(stop).then(resolve, skip).finally(() => stop.removeEventListener('abort', skip))
+  })
 }
 
 async function readPlan(signal: AbortSignal) {
@@ -61,7 +71,7 @@ async function readPlan(signal: AbortSignal) {
 
 /** Always-on voice post-processing settings for `connectVoice` editors, even in raw mode. */
 export async function postProcessForEditor(signal: AbortSignal): Promise<VoicePostProcessOptions | undefined> {
-  const value = await readSettings(signal).catch(() => undefined)
+  const value = await readSettings(signal)
   if (!value || signal.aborted) return
   return {
     smartOmitPeriod: value.preferences.smartOmitPeriod,
@@ -154,7 +164,7 @@ export async function forEditor(
   workspaceId?: string,
   onAutoLocal?: () => void,
 ): Promise<VoiceRefinement | undefined> {
-  const plan = await readPlan(signal).catch(() => undefined)
+  const plan = await readPlan(signal)
   if (!plan || signal.aborted) return
   if (onAutoLocal && plan.preferences.mode === 'auto' && activeLocalModels(plan.preferences).length) {
     onAutoLocal()
@@ -232,7 +242,7 @@ export function createPassage(
     inflight?.abort()
     inflight = undefined
     refinement.clear()
-    if (view.polishing || view.action) notify({})
+    if (view.polishing || view.action || view.settingsNotice) notify({})
   }
 
   const endPolishing = () => {
@@ -243,6 +253,7 @@ export function createPassage(
 
   /** Pause the current passage for a new recording without discarding it until new text lands. */
   function suspend() {
+    view.settingsNotice?.dismiss()
     inflight?.abort()
     inflight = undefined
     try { suspendedSpan = actions.captureInsertion() } catch { suspendedSpan = undefined }
@@ -270,6 +281,7 @@ export function createPassage(
   }
 
   async function transcribe(request: unknown, signal: AbortSignal) {
+    view.settingsNotice?.dismiss()
     inflight?.abort()
     const run = generation
     const workspaceId = getWorkspaceId?.()
@@ -279,7 +291,7 @@ export function createPassage(
       if (inflight === planAbort) inflight = undefined
       suspendedSpan = undefined
     }
-    const settings = readSettings(AbortSignal.any([signal, planAbort.signal])).catch(() => undefined)
+    const settings = readSettings(AbortSignal.any([signal, planAbort.signal]))
     const transcript = await native(request, signal)
     if (!transcript.ok || !transcript.value.text.trim() || signal.aborted || run !== generation || planAbort.signal.aborted) {
       release()
@@ -321,6 +333,11 @@ export function createPassage(
       const payload = joinPrefix ? `${joinPrefix}${original}` : original
       const tailOmitted = formatted.omittedTailPeriod
       clear()
+      if (!loaded) {
+        const id = generation
+        const dismiss = () => { if (view.settingsNotice?.id === id) notify({}) }
+        notify({ settingsNotice: { id, dismiss } })
+      }
       if (currentSpan) {
         lastNativeDictation = {
           draftRev: currentSpan.draftRev + 1,

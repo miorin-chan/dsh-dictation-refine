@@ -32,8 +32,13 @@ function recorder(t: TestContext, mode: 'manual' | 'auto' | 'raw', workspaceId?:
     },
   })
   type Insert = typeof editor.insertText
-  const calls: { insert: Insert; respond(signal: AbortSignal): Promise<Response> } = {
+  const calls: {
+    insert: Insert
+    settings(signal: AbortSignal): Promise<Response>
+    respond(signal: AbortSignal): Promise<Response>
+  } = {
     insert: editor.insertText,
+    settings: async () => Response.json(plan),
     respond: async () => Response.json({ status: 'polished', text: refined, items: [item], termCount: 1, exampleCount: 2 }),
   }
   const actions = { ...editor, insertText: ((text, span) => calls.insert(text, span)) as Insert }
@@ -45,7 +50,7 @@ function recorder(t: TestContext, mode: 'manual' | 'auto' | 'raw', workspaceId?:
   t.after(() => Reflect.deleteProperty(globalThis, 'document'))
   t.mock.method(globalThis, 'fetch', async (url: string | URL, init: RequestInit) => {
     const pathname = new URL(String(url)).pathname
-    if (pathname === '/api/dictation-refine/plan') return Response.json(plan)
+    if (pathname === '/api/dictation-refine/plan') return calls.settings(init.signal!)
     assert.equal(pathname, '/api/dictation-refine/polish')
     requests.push(JSON.parse(String(init.body)))
     return calls.respond(init.signal!)
@@ -83,6 +88,63 @@ test('original mode runs stage 1 post-processing locally and never asks a model'
   assert.deepEqual(result, { ok: true, value: { ...f.native.value, text: original } })
   assert.equal(f.state.draft, `开头。${original}末尾。`)
   assert.equal(f.controller.read().action, undefined)
+  assert.equal(f.controller.read().settingsNotice, undefined)
+  assert.deepEqual(f.requests, [])
+})
+
+test('a settings timeout returns editable native text and announces the skipped refinement just once', { timeout: 1000 }, async t => {
+  const f = recorder(t, 'auto')
+  const deadline = new AbortController()
+  t.mock.method(AbortSignal, 'timeout', () => deadline.signal)
+  const late = Promise.withResolvers<Response>()
+  f.calls.settings = () => late.promise
+  let notices = 0
+  f.controller.subscribe(() => { if (f.controller.read().settingsNotice) notices++ })
+  const pending = f.dictate()
+  deadline.abort(new DOMException('deadline', 'TimeoutError'))
+  assert.equal(await pending, f.native)
+  assert.equal(f.state.draft, `开头。${original}末尾。`)
+  f.edit(`手改。${f.state.draft}`)
+  late.resolve(Response.json(f.plan))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.state.draft, `手改。开头。${original}末尾。`)
+  assert.deepEqual(f.requests, [])
+  assert.equal(notices, 1)
+  f.controller.read().settingsNotice!.dismiss()
+  assert.deepEqual(f.controller.read(), {})
+})
+
+test('unavailable settings notify only for the current nonempty transcription', async t => {
+  const f = recorder(t, 'manual')
+  const late = Promise.withResolvers<Response>()
+  f.calls.settings = () => late.promise
+  const stale = f.controller.transcribe(f.token, signal)
+  f.controller.suspend()
+  late.reject(new Error('offline'))
+  await stale
+  assert.deepEqual(f.controller.read(), {})
+  f.calls.settings = async () => new Response(null, { status: 503 })
+  const cancel = new AbortController()
+  const cancelled = f.controller.transcribe(f.token, cancel.signal)
+  cancel.abort()
+  await cancelled
+  assert.deepEqual(f.controller.read(), {})
+  f.native.value.text = '  '
+  await f.controller.transcribe(f.token, signal)
+  assert.deepEqual(f.controller.read(), {})
+  f.native.value.text = original
+  await f.dictate()
+  const first = f.controller.read().settingsNotice
+  assert.ok(first)
+  f.controller.suspend()
+  assert.deepEqual(f.controller.read(), {})
+  f.calls.settings = async () => { throw new Error('offline') }
+  await f.dictate()
+  first.dismiss()
+  const current = f.controller.read().settingsNotice
+  assert.ok(current && current.id !== first.id)
+  f.controller.clear()
+  assert.deepEqual(f.controller.read(), {})
   assert.deepEqual(f.requests, [])
 })
 
@@ -125,6 +187,7 @@ test('review distinguishes two model passes, preserving their order and separate
 test('manual starts verbatim, follows surrounding edits and toggles both versions without another call', async t => {
   const f = recorder(t, 'manual', 'ws-1')
   assert.equal(await f.dictate(), f.native)
+  assert.equal(f.controller.read().settingsNotice, undefined)
   assert.deepEqual(f.requests, [])
   f.edit(`📌 ${f.state.draft}`)
   await f.apply()
@@ -146,6 +209,7 @@ test('auto returns only the changed standard text for native insertion, with con
   const f = recorder(t, 'auto')
   const result = await f.controller.transcribe(f.token, signal)
   assert.deepEqual(result, { ok: true, value: { ...f.native.value, text: refined } })
+  assert.equal(f.controller.read().settingsNotice, undefined)
   assert.equal(f.state.draft, '开头。末尾。')
   f.controller.sync(f.state, true)
   f.edit('在别处插入。' + refined)
@@ -182,6 +246,7 @@ test('cancelling automatic refinement keeps the full transcript and editing duri
   await started.promise
   f.controller.read().polishing?.abort()
   assert.equal(await pending, f.native)
+  assert.equal(f.controller.read().settingsNotice, undefined)
   assert.equal(f.controller.read().action?.kind, 'refine')
   const late = Promise.withResolvers<Response>()
   f.calls.respond = () => late.promise

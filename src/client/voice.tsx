@@ -136,6 +136,8 @@ function controls(ctx: Context, ui: UI, Native: ComponentType<Props>, onStart: (
     }, [polishing])
     return <>
       <span ref={anchor} hidden />
+      {view.settingsNotice && <ui.Toast key={view.settingsNotice.id}
+        text={ctx.locale.bind('dsh-dictation-refine')('settingsUnavailable')} onDone={view.settingsNotice.dismiss} />}
       {!expanded && view.action && (
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginInlineEnd: 4 }}>
           <RefinementControls action={view.action} apply={() => void passage.apply()} toggle={passage.toggleEdit}

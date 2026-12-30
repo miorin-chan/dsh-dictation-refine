@@ -4,13 +4,14 @@ import { after, test } from 'node:test'
 import {
   assertEightLocaleParity,
   createTestContext,
+  installDomEnvironment,
   loadClientBundle,
   type ReactLike,
 } from '@miorin/dsh-plugin-test-kit'
 import { defaults } from '../lib/preferences.js'
 import { DEFAULT_MODEL_CONFIG, DEFAULT_PIPELINE } from '../lib/pipeline.js'
 import { models } from '../lib/local-catalog.js'
-import type { forEditor } from '../lib/passage.js'
+import type { forEditor, Transcribe } from '../lib/passage.js'
 
 const primitives = '@deepseek-ai/dsh-client-ui-primitives'
 const read = (path: string) => readFile(new URL('../' + path, import.meta.url), 'utf8')
@@ -163,6 +164,40 @@ test('the voice delegate follows late native registration and yields to a compet
   remove()
   assert.equal(delegate().length, 0)
   dispose()
+})
+
+test('the native recorder shows a localized toast for unavailable settings and removes it on completion', async t => {
+  const dom = installDomEnvironment({ fromUrl: import.meta.url, url: 'http://fixture/' })
+  let dismiss!: () => void
+  const { bundle, ctx, dispose } = mount({
+    Toast({ text, onDone }: { text: string; onDone(): void }) {
+      dismiss = onDone
+      return text
+    },
+  })
+  const roots = bundle.createRootManager()
+  t.after(() => {
+    roots.unmountAll()
+    dispose()
+    dom.restore()
+  })
+  ctx.locale.setLocale('zh')
+  t.mock.method(globalThis, 'fetch', async () => Response.json({}))
+  const name = 'conversation.input.activity'
+  const injected = { hooks: {}, createRecording() {}, transcribe: async () => ({ ok: true, value: { text: '原话' } }) }
+  let transcribe!: Transcribe
+  ctx.slots.register({ name, locale: 'voice-input', inject: () => injected }, (props: { transcribe: Transcribe }) => {
+    transcribe = props.transcribe
+    return null
+  })
+  const entry = ctx.slots.entries(name).find(e => e.options.priority === -1)!
+  const { container } = roots.mountSlot(entry, { ownerProps: {
+    sessionId: 's', useInput: () => undefined, inputActions: { captureInsertion: () => ({ start: 0, end: 0, draftRev: 0 }) },
+  } })
+  await bundle.react.act!(async () => { await transcribe({}, new AbortController().signal) })
+  assert.equal(container.textContent, '无法读取设置，本段未润色。')
+  roots.act(dismiss)
+  assert.equal(container.textContent, '')
 })
 
 test('the voice delegate prewarms only standby host-local providers when native recording starts', async () => {
