@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-dictation-refine",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "license": "MIT",
   "description": "Refine dictated text on demand or automatically with Apple, local offline models or a selected DSH model, with reversible edits.",
   "type": "module",
@@ -53,7 +53,7 @@
     "LICENSE"
   ],
   "engines": {
-    "dsh": ">=0.4.0-rc.1 <0.4.1-0"
+    "dsh": ">=0.4.1-alpha.1 <0.4.2-0"
   },
   "dsh": {
     "bundle": {
@@ -103,21 +103,21 @@
     "@fugood/node-llama-win32-x64-vulkan": "1.8.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.3.0",
-    "@deepseek-ai/dsh-api-session-controller": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-connection": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-input-trigger": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-locale": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-store": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-chat": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-conversation": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-plugin-manager": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-primitives": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-renderer": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-session": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-storage-domain": "0.4.0-rc.1",
+    "@deepseek-ai/cordis": "4.3.1-alpha.1",
+    "@deepseek-ai/dsh-api-session-controller": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-connection": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-input-trigger": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-locale": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-store": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-ui-chat": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-ui-conversation": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-ui-plugin-manager": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-ui-primitives": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-ui-session": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-client-ui-slots": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-llm": "0.4.1-alpha.1",
+    "@deepseek-ai/dsh-storage-domain": "0.4.1-alpha.1",
     "@miorin/cs-ai-acronyms": "0.1.0",
     "@miorin/dsh-client-micro-ui": "0.1.1",
     "@miorin/dsh-http-bridge": "0.1.0",
@@ -125,7 +125,7 @@
     "@miorin/dsh-plugin-test-kit": "0.1.2",
     "@miorin/dsh-voice-dictation": "0.2.2",
     "@miorin/local-model-cache": "0.1.1",
-    "@miorin/text-morphisms": "0.1.1",
+    "@miorin/text-morphisms": "0.1.2",
     "@types/jsdom": "21.1.7",
     "@types/node": "22.20.5",
     "@types/react": "19.3.3",

@@ -1,5 +1,9 @@
 # 版本记录
 
+## 0.1.8 — 2026-12-30
+
+- 支持拖动调整改写步骤顺序、轻量 Whisper 文本规整和多个本地模型依次处理。
+
 ## 0.1.7 — 2026-12-29
 
 - Fix mlx worker protocol bugs and align local inference docs with live benchmark.
