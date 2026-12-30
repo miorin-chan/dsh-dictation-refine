@@ -40,6 +40,28 @@ export {
   type PipelineTrace,
 }
 
+export const CORRECTIONS_ID = 'dictation-corrections'
+
+export type DictationMatcher = (text: string) => readonly { start: number; end: number; from: string; to: string }[]
+
+// Keep an independent trace so model failures can discard every subsequent step.
+export async function correctDictation(original: string, match: DictationMatcher) {
+  const registry = createMorphismRegistry([{
+    id: CORRECTIONS_ID, label: 'Personal dictation corrections', role: 'rewrite', execution: 'local-deterministic',
+    schema: { fields: [] }, defaultConfig: {},
+    run: text => ({ patches: match(text).map(({ start, end, from, to }) => {
+      if (!from || text.slice(start, end) !== from || typeof to !== 'string' || !to.trim()) {
+        throw new Error('Invalid dictation match')
+      }
+      return { start, end, to }
+    }) }),
+  }])
+  const trace = await runPipeline(original, { version: 1, nodes: [
+    { id: CORRECTIONS_ID, morphismId: CORRECTIONS_ID, enabled: true, config: {} },
+  ] }, registry)
+  return trace.output === original ? undefined : trace
+}
+
 export const LLM_POLISH_ID = 'llm-polish'
 export const LIGHT_WHISPER_ID = 'light-whisper-itn-r2'
 

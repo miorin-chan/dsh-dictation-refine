@@ -89,7 +89,7 @@ const refinement = await ctx.serial('miorin/dictation-refine/plan', sessionId, l
 对象包含 `model`、`revision`、`automatic`、`termsEnabled` 和 `refine(text, signal, trigger)`。
 调用方按实际动作传 `manual` 或 `auto`，取得结构化的 `RefinementOutcome`（`polished`、`unchanged`、
 `timeout`、`failed`、`stale` 或 `cancelled`，附带可选 `items` 与 `termCount`）。
-文字相同时返回 `unchanged`，超时、失败、过期或取消时保留原文。
+文字相同时返回 `unchanged`。有个人纠错的模型超时或失败按下文返回 `polished`，过期或取消时保留原文。
 会话、工作区切换或新转写实际落盘替换段落时结束旧生命周期；开始新录音但取消或失败时保留原计划，下次听写重新取计划。
 ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自动润色等待行、按钮和原位对照，
 各自处理长度上限与编辑器写入。
@@ -129,7 +129,7 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 `preferences` 包含 `mode`（`raw`、`manual`、`auto`）、`timeoutMs`、
 `smartOmitPeriod`（默认 `false`）、`sentenceSeparator`（`inline` / `newline`，
 默认 `inline`）与必填的 `pipeline`（`@miorin/text-morphisms` `PipelineSpec` v1）。
-手动和自动模式至少启用一个改写步骤。
+可选布尔值 `dictationCorrections` 默认开启。手动和自动模式至少启用个人听写纠错或一个可编排步骤。
 默认管线依次启用 `spaced-acronyms`、`chinese-numerals`、`llm-polish`。
 前两种步骤的 `config` 为空对象。每个 `llm-polish` 的 `config` 包含以下六个字段。
 
@@ -145,7 +145,7 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 开启 `chunkModel` 后，Host 的 `wrapModelMorphism` 通过 `chunkMorphism` 与 `groupSpansForModel`
 在同次请求的 `timeoutMs` 剩余预算内逐块调用模型，跨块去重累计术语与例句计数，
 并在模型返回后按 `alignPolishedPunctuation` 对齐句末句号（同行多块保留全部句号，
-单句行与单句换行行按偏好省略普通句号），任一块失败、超时、回显参考或取消均原子保留整段原文。
+单句行与单句换行行按偏好省略普通句号），任一块失败、超时、回显参考或取消均丢弃所有可编排步骤的输出。
 所有模型和分块共用从第一次模型调用开始计算的截止时间，切换权重的耗时也计入其中。
 更改设置使旧计划失效，取消尚未完成的请求。过期版本、原文模式或手动模式中的自动请求返回 409。
 非法输入返回 400，错误媒体类型返回 415。
@@ -191,13 +191,15 @@ Dictation Polish 和 AgenticASR 在 4,096 词元窗口内仍能留出动态输�
 参考前缀按附加项从少到多提供最多 64 个（每个最多 512 字节），
 入选前缀作为独立用户消息配合固定助手回复 `OK` 置于正文之前；AgenticASR 预检时额外计入 1 个词元，
 并仅从输出末尾分离完整的 `<KEY>[…]` 实体列表。
-调用失败、取消、输出截断或含协议标记时保留原文。
+调用失败、取消、输出截断或含协议标记时不采用模型输出。
 编辑器无需接触管理接口或权重文件。
 
-润色返回 `{ status, text, items, termCount, exampleCount, trace?, skippedAcronyms? }`。
+润色返回 `{ status, text, items, termCount, exampleCount, trace?, skippedAcronyms?, modelFallback? }`。
 `polished` 表示有变化（附带有序执行轨迹 `trace: PipelineTrace`，供共享原位对照支持步骤来源、
 span 级警示与复合块分步回退），`unchanged` 表示未变，`failed`、`timeout`、`cancelled` 返回原文。
-`items` 展示至多三条去重后的 `{ before, after }`。
+若模型失败或超时且此前已有个人听写纠错，返回 `polished` 与 `modelFallback`（`failed` 或 `timeout`），
+只返回纠错后的全文和该步骤的轨迹。
+取消始终丢弃纠错。`items` 展示至多三条去重后的 `{ before, after }`。
 `termCount` 和 `exampleCount` 分别统计所选前缀中的术语和例句。
 `advisory` 复用 `@miorin/text-morphisms/core` 的 `normalizeChineseNumeral` 识别 `万/亿`、
 小数、百分数与千分数，并分别保留发生变化的输入与输出词元坐标。
@@ -255,8 +257,12 @@ Host 按节点顺序将上一步的输出传给下一步，按当前节点的 `c
 其三，一旦判定角色脱离，模型回调直接返回本步输入原文，让模型算子产出空补丁，从而保留前置的 `spaced-acronyms` 合并、
 `chinese-numerals` 转写以及 `chunkModel` 模式下其他正常分块的润色结果。
 
-启用缩写或参考时，Host 调用一次 `ctx.serial('miorin/glossary/resolve', request, signal)`。
-请求带 `sessionId`、可选 `workspaceId` 和三个视图开关 `acronyms`、`references`、`examples`。
+启用个人听写纠错、缩写或参考时，Host 调用一次 `ctx.serial('miorin/glossary/resolve', request, signal)`。
+请求带 `sessionId`、可选 `workspaceId` 和视图开关 `acronyms`、`references`、`examples`、可选 `dictation`。
+仅听写且存在会话或工作区标识时按偏好请求 `dictation: true`。
+可选的同名函数在本地返回当前工作区授权的 UTF-16 匹配。
+固定步骤 `dictation-corrections` 先校验原文位置并应用补丁，再将输出传给后续步骤。
+未命中或视图不可用时跳过，有改动时在轨迹首部保留该步骤，供原位对照逐处换回。
 查询等待上限为 150 毫秒。缩写步骤按本步输入查询保护范围，模型步骤按本步正文和各自开启的选项提取参考。
 各步使用同一份生效规则。没有提供方时使用公共目录，空目录保留为空。
 查询失败或超时时跳过缩写，客户端将 `skippedAcronyms` 转为本地化提示。

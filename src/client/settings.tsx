@@ -391,7 +391,7 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
     const original = saved.preferences
     const { edit } = store
     const locked = notice === 'conflict'
-    const hasPass = hasActiveRewrite(draft)
+    const hasPass = draft.dictationCorrections !== false || hasActiveRewrite(draft)
     const hasModel = activeModels(draft).length > 0
     const requests = consentRequests(original, draft)
     const unsent = requests.length > 0 && !view.saving && !locked
@@ -434,6 +434,11 @@ function panel(ui: UI, voice: ReturnType<typeof registerVoice>) {
       {draft.mode !== 'raw' && <KnobsPanel scope={scope} heading={t('pipeline')} keepHeadingInAggregate
         feedback={!hasPass ? { tone: 'alert', text: status(t('noActivePass'), cancel) }
           : !hasModel ? { tone: 'status', text: t('localOnlyHint') } : undefined}>
+        <KnobRow title={t('dictationCorrections')} description={t('dictationCorrectionsDesc')} descriptionId={`${id}-corrections`}
+          onTitleClick={locked ? undefined : () => edit({ dictationCorrections: draft.dictationCorrections === false })}
+          control={<Switch label={t('dictationCorrections')} describedBy={`${id}-corrections`}
+            checked={draft.dictationCorrections !== false} disabled={locked}
+            onChange={dictationCorrections => edit({ dictationCorrections })} />} />
         <KnobItem>
           <p className="dr-note">{t('pipelineHint')}</p>
           <Steps t={t} store={store} view={view} data={data} language={language} />

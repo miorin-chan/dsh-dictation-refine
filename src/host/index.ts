@@ -20,6 +20,7 @@ import {
   activeModels,
   alignPolishedPunctuation,
   attachAdvisoriesToPatches,
+  correctDictation,
   createDictationRegistry,
   diffToPatches,
   executionPlan,
@@ -143,7 +144,9 @@ export async function apply(ctx: Context, config: Config = {}) {
     const spec = executionPlan(prefs)
     const merge = spec.nodes.some(node => node.enabled && node.morphismId === SPACED_ACRONYMS_ID)
     const models = activeModels(prefs)
-    const { acronyms, references, examples } = await lookupGlossary(ctx, {
+    const correct = !isSelection && prefs.dictationCorrections !== false && Boolean(body.sessionId || body.workspaceId)
+    const { acronyms, references, examples, dictation } = await lookupGlossary(ctx, {
+      ...(correct && { dictation: true }),
       sessionId: body.sessionId ?? '', workspaceId: body.workspaceId,
       acronyms: merge, references: models.some(node => node.config.terms), examples: models.some(node => node.config.useExamples),
     }, signal)
@@ -221,7 +224,8 @@ export async function apply(ctx: Context, config: Config = {}) {
 
     const registry = createDictationRegistry(modelRun)
 
-    const trace = await runPipeline(body.text, spec, registry, {
+    const corrected = correct && dictation ? await correctDictation(body.text, dictation) : undefined
+    const result = await runPipeline(corrected?.output ?? body.text, spec, registry, {
       signal,
       scopeId: body.workspaceId ?? null,
       resolveRef: (kind, id) => kind === 'acronyms' && id === 'active' ? acronyms : undefined,
@@ -230,9 +234,14 @@ export async function apply(ctx: Context, config: Config = {}) {
     if (signal.aborted || llmStatus === 'cancelled') {
       return { status: 'cancelled', text: body.text, items: [], ...noReferences }
     }
-    if (trace.aborted || llmStatus === 'timeout' || llmStatus === 'failed') {
-      return { status: llmStatus === 'timeout' ? 'timeout' : 'failed', text: body.text, items: [], ...included }
+    if (result.aborted || llmStatus === 'timeout' || llmStatus === 'failed') {
+      const reason = llmStatus === 'timeout' ? 'timeout' : 'failed'
+      if (corrected) {
+        return { status: 'polished', modelFallback: reason, text: corrected.output, trace: corrected, items: [], ...included }
+      }
+      return { status: reason, text: body.text, items: [], ...included }
     }
+    const trace = corrected ? { ...result, original: body.text, steps: [...corrected.steps, ...result.steps] } : result
     if (trace.output === body.text) {
       return { status: 'unchanged', text: body.text, items: [], ...included, ...notice }
     }

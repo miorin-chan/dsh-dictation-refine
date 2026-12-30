@@ -260,6 +260,10 @@ test('settings panel handles provider/model selection, terms & examples toggles,
   for (const sw of stepSwitches) {
     if (sw.getAttribute('aria-checked') === 'true') clickButton(h.act, sw)
   }
+  const corrections = findSwitchByLabel(container, 'dictationCorrections')
+  assert.equal(corrections?.getAttribute('aria-checked'), 'true')
+  assert.doesNotMatch(container.textContent ?? '', /noActivePass/)
+  clickButton(h.act, corrections)
   assert.match(container.textContent ?? '', /noActivePass/)
   assert.ok(!tablistOf(container, 'runsOn'))
   await h.actAsync(async () => {

@@ -45,7 +45,9 @@ test('a repeated type is valid, but duplicate node ids, hidden config and incomp
   }
   assert.ok(valid({ ...manual, pipeline: localOnlyPipeline }))
   assert.ok(!valid({ ...manual, pipeline: pipelineOf(blank) }))
-  assert.ok(!valid({ ...manual, pipeline: pipelineOf({ ...itn, enabled: false }) }))
+  assert.ok(valid({ ...manual, pipeline: pipelineOf({ ...itn, enabled: false }) }))
+  assert.ok(!valid({ ...manual, dictationCorrections: false, pipeline: pipelineOf() }))
+  assert.ok(!valid({ ...manual, dictationCorrections: 'true' }))
   assert.ok(valid({ ...defaults, pipeline: pipelineOf() }))
   assert.ok(!valid({ ...manual, model: 'old' }))
 })
@@ -69,6 +71,67 @@ test('disclosures follow enabled order and consent follows each model node acros
   const auto = { ...mixed, mode: 'auto' as const }
   assert.deepEqual(consentRequests(auto, mixed), [])
   assert.deepEqual(consentRequests(mixed, auto), [model, other])
+})
+
+test('personal corrections run only on dictation and survive failed or timed out models with a reversible trace', async t => {
+  t.mock.method(os, 'platform', () => 'linux')
+  const ctx = new Context()
+  t.after(() => ctx.fiber.dispose())
+  const routes = new Map<string, ConnectionFetchRoute>()
+  const preferences: Preferences = { ...manual, mode: 'auto', timeoutMs: 500, pipeline: pipelineOf(acronyms, itn) }
+  ctx.provide('storageDomain', { async open() {
+    return { table: () => ({ get: key => key === 'automatic' ? { format: 3, preferences, revision: 1 } : undefined }), close() {} }
+  } })
+  ctx.provide('connection', { fetch: { register(route: ConnectionFetchRoute) {
+    routes.set(route.path, route)
+    return () => routes.delete(route.path)
+  } } })
+  const original = '🎤绘画和绘画 A P I'
+  const corrected = '🎤会话和会话 A P I'
+  const inputs: string[] = []
+  ctx.on('miorin/glossary/resolve', async request => ({
+    acronyms: { entries: [{ term: 'API', source: 'base' }], protectedRanges: () => [] },
+    ...(request.dictation && { dictation: (text: string) => [...text.matchAll(/绘画/g)].map(({ index }) => ({
+      start: index, end: index + 2, from: '绘画', to: '会话',
+    })) }),
+  }))
+  let outcome: 'success' | 'fail' | 'timeout' = 'success'
+  t.mock.method(LocalInstructModels.prototype, 'edit', async (_id, text, _prompt, prefixes) => {
+    assert.deepEqual(prefixes, [])
+    inputs.push(text)
+    if (outcome === 'fail') throw new Error('offline')
+    if (outcome === 'timeout') await new Promise(resolve => setTimeout(resolve, 560))
+    return { text, prefixCount: 0 }
+  })
+  await ctx.plugin(plugin)
+  async function run(selection = false) {
+    const route = routes.get('/api/dictation-refine/polish')!
+    const response = await route.fetch(new Request(`http://localhost${route.path}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ revision: 1, text: original, sessionId: 's', trigger: selection ? 'manual' : 'auto', selection }),
+    }))
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  const result = await run()
+  assert.equal(result.text, '🎤会话和会话 API')
+  assert.deepEqual(inputs, [result.text])
+  assert.equal(result.trace.steps[0].patches.length, 2)
+  assert.equal((await run(true)).text, '🎤绘画和绘画 API')
+  preferences.dictationCorrections = false
+  assert.equal((await run()).text, '🎤绘画和绘画 API')
+  preferences.dictationCorrections = true
+  for (outcome of ['fail', 'timeout'] as const) {
+    const fallback = await run()
+    assert.equal(fallback.status, 'polished')
+    assert.equal(fallback.modelFallback, outcome === 'fail' ? 'failed' : 'timeout')
+    assert.equal(fallback.text, corrected)
+    assert.equal(fallback.trace.original, original)
+    assert.equal(fallback.trace.output, corrected)
+    assert.deepEqual(fallback.trace.steps.map(step => step.morphismId), ['dictation-corrections'])
+  }
+  preferences.pipeline = pipelineOf()
+  assert.equal((await run()).text, corrected)
 })
 
 test('host runs spaced-acronyms locally before llm-polish, supports pure-local mode, and returns PipelineTrace', async t => {
@@ -147,7 +210,7 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   })
   const zero = { termCount: 0, exampleCount: 0 }
   assert.deepEqual(await api('polish', request), { status: 'unchanged', text: request.text, items: [], ...zero })
-  assert.deepEqual(reads, [{ sessionId: 's1', workspaceId: undefined, acronyms: true, references: false, examples: false }])
+  assert.deepEqual(reads, [{ sessionId: 's1', workspaceId: undefined, dictation: true, acronyms: true, references: false, examples: false }])
   empty()
   const unavailable = ctx.on('miorin/glossary/resolve', async () => { throw new Error('changed') })
   assert.deepEqual(await api('polish', request), {
@@ -260,7 +323,7 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
   }
 
   const modelOnly = { version: 1, nodes: [model] }
-  await api('settings', { revision, preferences: { ...preferences, pipeline: modelOnly } })
+  await api('settings', { revision, preferences: { ...preferences, dictationCorrections: false, pipeline: modelOnly } })
   reads.length = searches.length = 0
   respond = async text => text
   assert.equal((await api('polish', { ...request, revision: ++revision })).text, request.text)
@@ -303,7 +366,7 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
       assert.equal(result.status, prefixCount < size ? 'polished' : 'failed')
       assert.equal(result.termCount, Number(valid && terms && prefixCount >= 2))
       assert.equal(result.exampleCount, !valid || !prefixCount ? 0 : prefixCount === size ? 2 : 1)
-      assert.deepEqual(reads.at(-1), { sessionId: 's1', workspaceId: undefined, acronyms: false, references: terms, examples: true })
+      assert.deepEqual(reads.at(-1), { sessionId: 's1', workspaceId: undefined, dictation: true, acronyms: false, references: terms, examples: true })
     }
   }
   assert.equal(calls.length, 9)

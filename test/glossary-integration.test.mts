@@ -255,7 +255,10 @@ test('plan-based glossary and refinement host share global active rules, priorit
   // Hot-reload updated plan.json on disk.
   config.terms = true
   writePlan(dirA, {
-    rules: [{ from: '热词旧音', to: '热词新名', evidence: 'user' }],
+    rules: [
+      { from: '热词旧音', to: '热词新名', evidence: 'user' },
+      { from: '绘画', to: '会话', evidence: 'user', dictation: true },
+    ],
     examples: [{ text: '确认热更新后的新例句已经生效。', pinned: true }],
   })
   const future = new Date(Date.now() + 5000)
@@ -265,6 +268,18 @@ test('plan-based glossary and refinement host share global active rules, priorit
     matches: [['热词旧音', '热词新名']],
     examples: ['确认热更新后的新例句已经生效。'],
   })
+
+  config.terms = false
+  config.useExamples = false
+  reply = '新的会话'
+  const spoken = { text: '新的绘画', sessionId: 'session-a', trigger: 'manual', revision: 1 }
+  const corrected = await call('/api/dictation-refine/polish', spoken)
+  assert.equal(corrected.text, reply)
+  assert.equal(corrected.trace.steps[0].morphismId, 'dictation-corrections')
+  assert.equal(sent.at(-1), frameTranscript(reply).prompt)
+  reply = spoken.text
+  await call('/api/dictation-refine/polish', { ...spoken, selection: true })
+  assert.equal(sent.at(-1), frameTranscript(spoken.text).prompt)
 
   // Disabling baseEnabled omits public base acronyms; removing glossary plugin drops all personal refs.
   await mounted.dispose()

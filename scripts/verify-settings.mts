@@ -87,6 +87,12 @@ await runDisposableWebProfile({
     assert.equal(await posts(), startPosts)
     await click(byText('同意并启用', '[role=dialog] button'))
     assert.equal((await saved()).mode, 'manual')
+    const corrections = inPage('[role=switch][aria-label="个人听写纠错"]')
+    assert.equal(await page.eval(`${corrections}.getAttribute("aria-checked")`), 'true')
+    for (const enabled of [false, true]) {
+      await click(corrections)
+      assert.equal((await saved()).dictationCorrections, enabled)
+    }
 
     // Add another step while the original provider remains selected. An incomplete step is a draft.
     const add = async (label: string) => {

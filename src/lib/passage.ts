@@ -13,13 +13,13 @@ import {
   type DictationAction, type DraftSnapshot, type PlanScope, type TextRange, type RefinementOutcome, type VoiceRefinement,
 } from '@miorin/dsh-voice-dictation/refinement'
 import { displayNames, isPlan, type Plan } from './preferences.js'
-import { activeLocalModels, activeModels, createDictationRegistry, type PipelineLabel, type PipelineTrace } from './pipeline.js'
+import { activeLocalModels, activeModels, CORRECTIONS_ID, createDictationRegistry, type PipelineLabel, type PipelineTrace } from './pipeline.js'
 
 export type NativeDraft = Pick<InputState, 'draft' | 'draftRev' | 'phase' | 'occurrences'>
 type NativeEditor = Pick<InputActions, 'insertText' | 'captureInsertion'>
 type Recognition = { ok: true; value: { text: string } } | { ok: false }
 export type Transcribe = (request: unknown, signal: AbortSignal) => Promise<Recognition>
-type Translate = (key: 'apple' | PipelineLabel | 'skippedAcronyms') => string
+type Translate = (key: 'apple' | PipelineLabel | 'skippedAcronyms' | 'dictationCorrections' | 'correctionsTimeout' | 'correctionsFailed') => string
 
 export interface NativePassageView {
   readonly polishing?: { readonly model: string; abort(): void }
@@ -99,7 +99,9 @@ async function requestPolish(
     }
     const termCount = Number.isSafeInteger(data.termCount) && data.termCount >= 0 ? data.termCount : 0
     const exampleCount = Number.isSafeInteger(data.exampleCount) && data.exampleCount >= 0 ? data.exampleCount : 0
-    const notice = data.skippedAcronyms ? { notice: t('skippedAcronyms') } : {}
+    const notice = data.modelFallback === 'timeout' ? { notice: t('correctionsTimeout') }
+      : data.modelFallback === 'failed' ? { notice: t('correctionsFailed') }
+      : data.skippedAcronyms ? { notice: t('skippedAcronyms') } : {}
     if (data.text === original) return { status: 'unchanged', termCount, exampleCount, ...notice }
     const items = Array.isArray(data.items)
       ? data.items.filter((pair: { before?: unknown; after?: unknown }) =>
@@ -131,8 +133,10 @@ function createPlanProvider(
   lifetimeSignal: AbortSignal,
   workspaceId?: string,
 ): VoiceRefinement {
+  const names = displayNames(plan.preferences, createDictationRegistry(undefined, t), t('apple'))
   return {
-    ...displayNames(plan.preferences, createDictationRegistry(undefined, t), t('apple')),
+    model: names.model || t('dictationCorrections'),
+    stepTitle: id => id === CORRECTIONS_ID ? t('dictationCorrections') : names.stepTitle(id),
     revision: plan.revision,
     automatic: plan.preferences.mode === 'auto',
     termsEnabled: activeModels(plan.preferences).some(node => node.config.terms),

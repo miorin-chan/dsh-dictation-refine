@@ -57,6 +57,14 @@ question marks, exclamation marks, ellipses, quotes, decimals and versions stay 
 
 ### Arrange rewrite steps
 
+In Manual and Automatic modes, **Personal dictation corrections** runs locally first by default.
+Enable this workspace in Draft Glossary and mark corrections in `rules` in `.dsh/glossary-extract/plan.json`,
+for example `{ "from": "绘画", "to": "会话", "evidence": "user", "dictation": true }`.
+This also changes literal mentions of painting.
+Click the corrected word in the comparison to undo that occurrence.
+Typing, pasting and refining selections skip this pass.
+Later steps receive the corrected text even when model term and example references are off.
+
 Dictation and selections share an ordered list of rewrite steps.
 By default, acronym merging and Chinese numeral conversion (preserving single characters, idioms, approximations,
 and clock times, as described in `@miorin/text-morphisms/DESIGN.md`) run locally before the model.
@@ -84,7 +92,7 @@ Turn off **Chinese numerals** if you want to leave number formatting to Light Wh
 
 Steps run from top to bottom. Each step receives the previous step's output.
 All models and chunks share one wait limit, including the time it takes to load different local weights.
-Failure or timeout restores the entire original passage.
+On model failure or timeout, only personal dictation corrections are kept.
 A later step can introduce errors.
 Try Manual mode first and check the meaning, numbers and units in the comparison.
 
@@ -152,7 +160,7 @@ Reordering alone needs no confirmation.
 
 ## If the button disappears
 
-Failure, timeout or cancellation keeps your original words.
+Cancelling keeps the original text, as does model failure when there are no personal corrections.
 You can retry manually. The default wait is three seconds, adjustable from 0.5 to 15 seconds.
 There is no automatic model fallback. Starting another recording, switching sessions,
 rewriting a large part of the passage or an uncertain location ends the action and removes its marks.

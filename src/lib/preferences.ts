@@ -10,6 +10,7 @@ export interface Preferences {
   mode: 'raw' | 'manual' | 'auto'
   timeoutMs: number
   smartOmitPeriod: boolean
+  dictationCorrections?: boolean
   sentenceSeparator: SentenceSeparator
   pipeline: PipelineSpec
 }
@@ -119,11 +120,12 @@ function validModel(config: ModelConfig, active: boolean) {
 }
 
 export function valid(value: unknown): value is Preferences {
-  if (!value || typeof value !== 'object' || Object.keys(value).length !== 5) return false
-  const { mode, timeoutMs, smartOmitPeriod, sentenceSeparator, pipeline } = value as Partial<Preferences>
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const { mode, timeoutMs, smartOmitPeriod, sentenceSeparator, pipeline, dictationCorrections, ...extra } = value as Partial<Preferences>
+  if (Object.keys(extra).length || ('dictationCorrections' in value && typeof dictationCorrections !== 'boolean')) return false
   return (mode === 'raw' || mode === 'manual' || mode === 'auto') && validTimeout(timeoutMs)
     && typeof smartOmitPeriod === 'boolean' && (sentenceSeparator === 'inline' || sentenceSeparator === 'newline')
-    && isValidPipelineSpec(pipeline) && (mode === 'raw' || hasActiveRewrite({ pipeline }))
+    && isValidPipelineSpec(pipeline) && (mode === 'raw' || dictationCorrections !== false || hasActiveRewrite({ pipeline }))
     && pipeline.nodes.every(node => !isModel(node) || validModel(node.config, mode !== 'raw' && node.enabled))
 }
 
@@ -192,8 +194,10 @@ function fromFormatTwo(value: unknown): Preferences | undefined {
   const converted = migrateModelSteps(chunks?.pipeline ?? pipeline, primary)
   if (!converted || ((terms || useExamples) && (mode === 'raw'
     || !converted.nodes.some(node => node.enabled && node.config === primary)))) return
+  const active = hasActiveRewrite({ pipeline: converted })
+  if (mode !== 'raw' && !active && !chunks?.hadActivePunctuationRewrite) return
   const prefs = {
-    mode: chunks?.hadActivePunctuationRewrite && !hasActiveRewrite({ pipeline: converted }) ? 'raw' : mode,
+    mode: active ? mode : 'raw',
     timeoutMs, sentenceSeparator, smartOmitPeriod: chunks?.smartOmitPeriod ?? smartOmitPeriod, pipeline: converted,
   }
   return valid(prefs) ? prefs : undefined

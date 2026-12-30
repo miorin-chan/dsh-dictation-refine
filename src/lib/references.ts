@@ -3,9 +3,13 @@ import { resolveDefaultAcronyms } from '@miorin/cs-ai-acronyms'
 import type { AcronymView } from '@miorin/text-morphisms/core'
 import {
   DYNAMIC_LIMIT, PINNED_LIMIT, exampleKey, validExampleText,
-  type ExampleReferences, type GlossaryRequest, type GlossaryViews, type PersonalReferences,
+  type ExampleReferences, type GlossaryRequest as BaseRequest, type GlossaryViews as BaseViews, type PersonalReferences,
 } from '@miorin/text-morphisms/glossary'
+import type { DictationMatcher } from './pipeline.js'
 import { useChinese } from './polish.js'
+
+type GlossaryRequest = BaseRequest & { dictation?: boolean }
+type GlossaryViews = BaseViews & { readonly dictation?: DictationMatcher }
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -194,7 +198,7 @@ let publicView: AcronymView | undefined
 
 // Only absence selects public defaults. An unavailable provider may own muted terms.
 export async function lookupGlossary(ctx: Context, request: GlossaryRequest, signal: AbortSignal): Promise<GlossaryViews> {
-  if (!request.acronyms && !request.references && !request.examples) return {}
+  if (!request.acronyms && !request.references && !request.examples && !request.dictation) return {}
   const stop = AbortSignal.any([signal, AbortSignal.timeout(150)])
   let cancel: () => void
   const timeout = new Promise<never>((_, reject) => {
