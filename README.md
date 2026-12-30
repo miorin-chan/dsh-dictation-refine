@@ -105,8 +105,10 @@ Try Manual mode first and check the meaning, numbers and units in the comparison
   dynamic output budgets, and soft cancellation to keep warm weights alive.
   On Apple Silicon, **Manage models** also offers an optional **MLX** engine (prepared
   on demand via managed `uv` + `mlx-lm`) for Safetensors / MLX weights.
-  Idle workers unload after 3 minutes by default (configurable as 1m / 3m / 15m / Keep),
-  and Automatic mode wakes the first active local model in the background when recording starts.
+  When recording starts, Automatic mode warms the first two distinct local models in parallel.
+  Steps still run in order and repeated steps reuse the same loaded model.
+  Up to two models stay loaded. A third model replaces the least recently used idle model first.
+  Each model unloads independently after 3 minutes of inactivity by default (1m / 3m / 15m / Keep).
   **Back to model selection** refreshes the list and keeps your draft.
   Choose a model to save your changes or click **Cancel** to discard them.
   To switch models, use the same controls.

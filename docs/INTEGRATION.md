@@ -104,8 +104,8 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 | --- | --- |
 | `GET /plan` | 返回 `{ revision, preferences }`。读取本地偏好，不探测模型。 |
 | `GET /settings` | 额外返回 `macHost`、`appleAvailable`、可选的 `appleReason`、`providers`、`localSupported` 和 `localModels`。 |
-| `GET /local-models` | 返回内置本地模型目录 `{ supported, models }`，只读检查磁盘状态，不联网、不创建目录。 |
-| `POST /local-models` | 传 `{ id, action, confirmBytes? }` 支持 `download`、`prepare`、`cancel`、`warm`、`remove`；传 `{ action: 'engine', engine }` 切换浏览引擎；传 `{ action: 'idle', idleTimeoutMs }` 更新空闲卸载时长；传 `{ action: 'wake' }` 在自动本地模式下单飞唤醒已就绪模型。非 JSON 返回 415，非法参数返回 400，状态冲突或未知型号返回 409。 |
+| `GET /local-models` | 返回内置本地模型目录 `{ supported, models, activeModels?, … }`，`models[].warm` 标记当前引擎已加载的型号，`activeModels` 列出其他引擎已加载的型号，只读检查磁盘状态，不联网、不创建目录。 |
+| `POST /local-models` | 传 `{ id, action, confirmBytes? }` 支持 `download`、`prepare`、`cancel`、`warm`、`remove`；传 `{ action: 'engine', engine }` 切换浏览引擎；传 `{ action: 'idle', idleTimeoutMs }` 更新空闲卸载时长；传 `{ action: 'wake' }` 在自动本地模式下并行唤醒前两个不同的本地型号，同一型号的预热请求合并。非 JSON 返回 415，非法参数返回 400，状态冲突或未知型号返回 409。 |
 | `GET /models?provider=…` | 列出指定服务商的模型。查询可能联网。 |
 | `POST /settings` | 传 `revision` 和完整 `preferences`。按[步骤与术语授权](#步骤与术语授权)确认需要外发的 DSH 模型步骤。 |
 | `POST /polish` | 传 `{ revision, text, trigger, sessionId?, workspaceId? }`，其中 `trigger` 为 `manual` 或 `auto`。只使用宿主已保存的目标。 |
@@ -168,16 +168,19 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 默认存于 `dataRoot/models`（`cordis.patch.yml` 注入 `dshHomePath('dictation-refine')`，
 缺省回退 `$DSH_HOME/dictation-refine`）。
 `/api/dictation-refine/settings` 的 `localModels` 仅返回所有可用引擎下文件与运行环境均已就绪的型号；
-`local.edit(id, text, instructions, prefixes, signal, envelope)` 在隔离的子进程中经 `createWorkerCoordinator`
-串行执行推理（所有引擎合计至多一个常驻进程，空闲时长默认 180 秒并随配置档 `local_runtime` 键持久化；
-关闭 `captureStderr` 以免原生日志将提示词泄漏到 Host 日志）。
+`local.edit(id, text, instructions, prefixes, signal, envelope)` 在隔离的子进程中执行推理。
+两个 `createWorkerCoordinator` 各自维护队列和空闲计时，所有引擎合计最多驻留两个型号。
+空闲时长默认 180 秒，随配置档 `local_runtime` 键持久化。
+关闭 `captureStderr` 以免原生日志将提示词泄漏到 Host 日志。
 `llama.cpp` 子进程在正常 `stopped_eos` 完成后保留 KV Cache 以复用系统指令/示例/参考前缀，
 并按 `outputBudgetFor` 根据输入 UTF-8 字节数动态收缩 `n_predict`（96–2,048）；
 收到取消信号时先经 `stopCompletion()` 软中断以保留热态，800 毫秒无响应再强杀。
 `MLX` 子进程在离线环境中维护可裁剪的 `prompt_cache`（校验各层统一非布尔整数 `offset`），
 通过同一 `EditBackend` 接口共享 `local-edit.ts` 的消息编排与输出校验。
-自动模式按执行顺序预热第一个本地型号。
-串联时复用同一协调器，每次切换只加载当前步骤的权重。
+自动模式按启用步骤顺序去重，并行预热前两个本地型号。
+已预热的型号刷新空闲计时。同一型号的润色排在预热之后，各步仍依次处理前一步的输出，共用润色时限。
+第三个型号优先使用空位，其次替换最久未用的空闲型号。
+两者均忙时，实际润色排队，后台预热跳过。
 
 Light Whisper ITN r2 使用 `qwen3-itn-r2-q8_0.gguf` 与同一固定提交
 的[作者提示](https://huggingface.co/yipengsun/light-whisper-itn/blob/6321f14ff95f4b0bc9f1e4c45e5f67117b72dc38/system_prompt.txt)。

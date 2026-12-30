@@ -7,7 +7,7 @@ import { parseIdleTimeoutMs } from '@miorin/local-model-cache'
 import { isAbsolute, join } from 'node:path'
 import { createAppleBridge, isMacHost } from '../lib/apple.js'
 import { LIGHT_WHISPER_PROMPT } from '../lib/local-edit.js'
-import { DEFAULT_LOCAL_IDLE_MS, openLocal, type LocalConfig, type LocalRuntimePreferences } from '../lib/local-models.js'
+import { DEFAULT_LOCAL_IDLE_MS, LOCAL_MODEL_CAPACITY, openLocal, type LocalConfig, type LocalRuntimePreferences } from '../lib/local-models.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
 import { availableTargets, consentRequests, defaults, readChoice, readPlan, type Choice, type Settings } from '../lib/preferences.js'
 import { buildInstructions, frameTranscript, isFidelityPreserved, polish, polishExample, unwrapTranscript } from '../lib/polish.js'
@@ -280,8 +280,10 @@ export async function apply(ctx: Context, config: Config = {}) {
       const input = body.value
       if (input.action === 'wake') {
         const current = plan().preferences
-        const [first] = activeLocalModels(current)
-        if (current.mode === 'auto' && first) void local.wake(first).catch(() => {})
+        if (current.mode === 'auto') {
+          const models = [...new Set(activeLocalModels(current))].slice(0, LOCAL_MODEL_CAPACITY)
+          for (const id of models) void local.wake(id).catch(() => {})
+        }
         return jsonResponse({ ok: true })
       }
       if (input.action === 'engine') {

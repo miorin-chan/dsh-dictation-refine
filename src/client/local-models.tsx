@@ -50,11 +50,8 @@ function isCatalog(data: unknown): data is LocalCatalogSnapshot {
     && typeof catalog.runtime === 'string' && runtimeStates.has(catalog.runtime as LocalRuntimeState)
     && typeof catalog.idleTimeoutMs === 'number' && Number.isInteger(catalog.idleTimeoutMs) && catalog.idleTimeoutMs >= 0
     && typeof catalog.storedBytes === 'number' && Number.isSafeInteger(catalog.storedBytes) && catalog.storedBytes >= 0
-    && (catalog.activeModel === undefined || (
-      typeof catalog.activeModel?.id === 'string'
-      && typeof catalog.activeModel?.name === 'string'
-      && isEngineId(catalog.activeModel?.engine)
-    ))
+    && (catalog.activeModels === undefined || (Array.isArray(catalog.activeModels) && catalog.activeModels.every(model =>
+      typeof model?.id === 'string' && typeof model.name === 'string' && isEngineId(model.engine))))
     && Array.isArray(catalog.models)
     && catalog.models.every(entry =>
       typeof entry?.id === 'string' && !!entry.id
@@ -134,13 +131,13 @@ function useLocalModels(dialog: DialogProps) {
       return () => clearTimeout(timer)
     }
     if (!open) return
-    const hasWarm = catalog.models.some(m => m.warm) || Boolean(catalog.activeModel)
-    if (hasWarm && catalog.idleTimeoutMs > 0 && catalog.idleTimeoutMs + 500 <= 2_147_483_647) {
-      const timer = setTimeout(() => void refresh(), catalog.idleTimeoutMs + 500)
-      return () => clearTimeout(timer)
-    }
     if (catalog.models.some(m => m.phase === 'ready' && !m.removable)) {
       const timer = setTimeout(() => void refresh(), 2000)
+      return () => clearTimeout(timer)
+    }
+    const hasWarm = catalog.models.some(m => m.warm) || catalog.activeModels?.length
+    if (hasWarm && catalog.idleTimeoutMs > 0 && catalog.idleTimeoutMs + 500 <= 2_147_483_647) {
+      const timer = setTimeout(() => void refresh(), catalog.idleTimeoutMs + 500)
       return () => clearTimeout(timer)
     }
   }, [catalog, pending, failed, open, transferring])
@@ -220,9 +217,9 @@ export function createLocalModelsDialog(ui: UI) {
       ) : (
         <p className="dr-lim-note" role="status">{runtimeLine}</p>
       )}
-      {catalog.activeModel && (
-        <p className="dr-lim-note" role="status">{t('localActiveOther', { name: catalog.activeModel.name })}</p>
-      )}
+      {catalog.activeModels?.length ? (
+        <p className="dr-lim-note" role="status">{t('localActiveOther', { name: catalog.activeModels.map(m => m.name).join(' · ') })}</p>
+      ) : null}
       {catalog.models.map(entry => {
         const { id, name, phase, bytes, received, profile } = entry
         const restricted = profile === 'raccoon'

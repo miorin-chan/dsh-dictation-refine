@@ -144,6 +144,6 @@ export interface LocalCatalogSnapshot {
   runtime: LocalRuntimeState
   idleTimeoutMs: number
   storedBytes: number
-  activeModel?: LocalActiveModel
+  activeModels?: LocalActiveModel[]
   models: LocalEntry[]
 }

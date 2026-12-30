@@ -569,9 +569,11 @@ test('wake endpoint triggers local prewarm only for auto local mode', async t =>
   const nodes = [
     { ...local.pipeline.nodes[2], id: 'inactive', enabled: false },
     { ...model, id: 'itn', config: { ...DEFAULT_MODEL_CONFIG, target: 'local', model: LIGHT_WHISPER_ID } },
+    { ...model, id: 'repeat', config: { ...DEFAULT_MODEL_CONFIG, target: 'local', model: LIGHT_WHISPER_ID } },
     local.pipeline.nodes[2],
+    { ...model, id: 'third', config: { ...DEFAULT_MODEL_CONFIG, target: 'local', model: 'another' } },
   ]
   saved = { format: 3, revision: 4, preferences: { ...local, mode: 'auto', pipeline: { version: 1, nodes } } }
   assert.equal((await wake()).status, 200)
-  assert.deepEqual(woken, ['raccoon-0.6b-v1.2', 'light-whisper-itn-r2'])
+  assert.deepEqual(woken, ['raccoon-0.6b-v1.2', LIGHT_WHISPER_ID, 'raccoon-0.6b-v1.2'])
 })

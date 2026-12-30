@@ -8,6 +8,7 @@ import {
   parseIdleTimeoutMs,
   resolveUvTarget,
   type CoordinatedWorker,
+  type WorkerCoordinator,
   type ManagedPythonRuntime,
   type ModelCache,
 } from '@miorin/local-model-cache'
@@ -52,6 +53,13 @@ function isEngineId(value: unknown): value is LocalEngineId {
   return value === 'gguf' || value === 'mlx'
 }
 
+export const LOCAL_MODEL_CAPACITY = 2
+
+class ModelWorker extends Inference implements CoordinatedWorker {
+  // Inference.run starts the worker with the first request, avoiding a separate warm-up round trip.
+  async ensureStarted() {}
+}
+
 export class LocalInstructModels {
   readonly entries: LocalEntry[]
   private readonly specs: readonly LocalInstructModel[]
@@ -59,15 +67,13 @@ export class LocalInstructModels {
   private readonly llamaTarget?: LlamaTarget
   private readonly mlxRuntime?: ManagedPythonRuntime
   private readonly onPersist?: (state: LocalRuntimePreferences) => Promise<void> | void
-  private readonly coordinator
-  private readonly adapters = new Map<string, CoordinatedWorker>()
-  private readonly engine = new Inference()
-  private readonly active = new Map<string, number>()
+  private readonly coordinators: WorkerCoordinator[]
+  private readonly workers = new Map<string, ModelWorker>()
+  private readonly active = new Map<string, { coordinator: WorkerCoordinator; count: number }>()
   private readonly lifetime = new AbortController()
   private currentEngine: LocalEngineId
   private closed = false
-  private waking = false
-  private warmId?: string
+  private readonly waking = new Set<string>()
   private transfer?: { id: string; cancel: AbortController; done: Promise<void> }
 
   constructor(
@@ -87,15 +93,15 @@ export class LocalInstructModels {
     const initialIdle = options.initialIdleTimeoutMs !== undefined
       ? parseIdleTimeoutMs(options.initialIdleTimeoutMs, 'Local idleTimeoutMs')
       : DEFAULT_LOCAL_IDLE_MS
-    this.coordinator = createWorkerCoordinator({ idleTimeoutMs: initialIdle })
-    this.engine.setOnExit(() => {
-      const exitedId = this.warmId
-      this.warmId = undefined
-      if (exitedId) {
-        const adapter = this.adapters.get(exitedId)
-        if (adapter) this.coordinator.notifyExit(adapter)
-      }
-    })
+    this.coordinators = Array.from({ length: LOCAL_MODEL_CAPACITY }, () =>
+      createWorkerCoordinator({ idleTimeoutMs: initialIdle }))
+    for (const { id } of catalog) {
+      const worker = new ModelWorker()
+      worker.setOnExit(() => {
+        for (const coordinator of this.coordinators) coordinator.notifyExit(worker)
+      })
+      this.workers.set(id, worker)
+    }
     this.entries = catalog.map(({ id, name, engine, profile, bytes }) => ({
       id, name, engine, profile, bytes, phase: 'checking', received: 0, removable: false, warm: false,
     }))
@@ -108,26 +114,28 @@ export class LocalInstructModels {
     return found
   }
 
-  private adapterFor(id: string): CoordinatedWorker {
-    let adapter = this.adapters.get(id)
-    if (!adapter) {
-      const self = this
-      adapter = {
-        get loaded() { return self.warmId === id && self.engine.loaded },
-        // Operations invoke Inference.run directly so cold starts avoid an extra warmup round trip.
-        ensureStarted: async () => {},
-        stop: async () => {
-          if (self.warmId === id) self.warmId = undefined
-          await self.engine.stop()
-        },
-      }
-      this.adapters.set(id, adapter)
-    }
-    return adapter
+  // Reserve synchronously: currentKey is only set when the queued operation actually starts.
+  // Keep the least recently used coordinator first. A busy worker is never interrupted to make room.
+  private reserve(id: string) {
+    const queues = this.coordinators
+    const active = this.active.get(id)
+    const coordinator = active?.coordinator ?? queues.find(q => q.currentKey === id)
+      ?? queues.find(q => !q.busy && (!q.currentKey || !this.workers.get(q.currentKey)?.loaded))
+      ?? queues.find(q => !q.busy) ?? queues[0]
+    queues.splice(queues.indexOf(coordinator), 1)
+    queues.push(coordinator)
+    const reservation = active ?? { coordinator, count: 0 }
+    reservation.count++
+    this.active.set(id, reservation)
+    return reservation
   }
 
   private inUse(id: string): boolean {
-    return (this.active.get(id) ?? 0) > 0
+    return this.active.has(id)
+  }
+
+  private get idleTimeoutMs() {
+    return this.coordinators[0].idleTimeoutMs
   }
 
   private runtimeStateFor(engine: LocalEngineId): LocalRuntimeState {
@@ -194,7 +202,7 @@ export class LocalInstructModels {
         engine: 'gguf',
         engines: [],
         runtime: 'missingNative',
-        idleTimeoutMs: this.coordinator.idleTimeoutMs,
+        idleTimeoutMs: this.idleTimeoutMs,
         storedBytes: 0,
         models: [],
       }
@@ -216,18 +224,16 @@ export class LocalInstructModels {
     }))
 
     const storedBytes = inspected.reduce((sum, { received }) => sum + received, 0)
-    const activeIndex = this.warmId ? this.entries.findIndex(item => item.id === this.warmId) : -1
-    const activeEntry = activeIndex >= 0 ? this.entries[activeIndex] : undefined
-    const activeModel = activeEntry && activeEntry.engine !== this.currentEngine && this.engine.loaded
-      ? { id: activeEntry.id, name: activeEntry.name, engine: activeEntry.engine }
-      : undefined
+    const activeModels = this.entries
+      .filter(item => item.engine !== this.currentEngine && this.workers.get(item.id)?.loaded)
+      .map(({ id, name, engine }) => ({ id, name, engine }))
 
     const models = this.entries
       .filter(item => item.engine === this.currentEngine)
       .map(item => ({
         ...item,
         removable: (item.phase === 'ready' || item.phase === 'unprepared') && !this.inUse(item.id),
-        warm: item.phase === 'ready' && this.warmId === item.id && this.engine.loaded,
+        warm: item.phase === 'ready' && !!this.workers.get(item.id)?.loaded,
       }))
 
     return {
@@ -236,9 +242,9 @@ export class LocalInstructModels {
       engines: [...this.engines],
       accelerator: this.acceleratorFor(this.currentEngine),
       runtime: this.runtimeStateFor(this.currentEngine),
-      idleTimeoutMs: this.coordinator.idleTimeoutMs,
+      idleTimeoutMs: this.idleTimeoutMs,
       storedBytes,
-      ...(activeModel ? { activeModel } : {}),
+      ...(activeModels.length ? { activeModels } : {}),
       models,
     }
   }
@@ -246,7 +252,7 @@ export class LocalInstructModels {
   private async persist() {
     await this.onPersist?.({
       engine: this.currentEngine,
-      idleTimeoutMs: this.coordinator.idleTimeoutMs,
+      idleTimeoutMs: this.idleTimeoutMs,
     })
   }
 
@@ -266,7 +272,7 @@ export class LocalInstructModels {
     }
     if (action === 'idle') {
       const next = parseIdleTimeoutMs(input.idleTimeoutMs, 'Local idleTimeoutMs')
-      this.coordinator.setIdleTimeoutMs(next)
+      for (const coordinator of this.coordinators) coordinator.setIdleTimeoutMs(next)
       await this.persist()
       return this.list()
     }
@@ -331,9 +337,8 @@ export class LocalInstructModels {
     ) {
       item.phase = 'removing'
       try {
-        if (this.warmId === id) {
-          await this.coordinator.stopIfCurrent(this.adapterFor(id))
-        }
+        const worker = this.workers.get(id)!
+        await Promise.all(this.coordinators.map(queue => queue.stopIfCurrent(worker)))
         await cache.remove(spec.model, { expectedBytes: bytes, canRemove: () => !this.closed && !this.inUse(id) })
       } finally {
         const next = await this.inspectPhase(spec, false)
@@ -347,8 +352,7 @@ export class LocalInstructModels {
   }
 
   async wake(id: string): Promise<boolean> {
-    if (this.closed || !this.cache || this.waking || this.coordinator.busy || this.inUse(id)) return false
-    if (this.warmId === id && this.engine.loaded) return false
+    if (this.closed || !this.cache || this.waking.has(id) || this.inUse(id)) return false
     const index = this.entries.findIndex(item => item.id === id)
     if (index === -1) return false
     const entry = this.entries[index]
@@ -356,17 +360,24 @@ export class LocalInstructModels {
     if (!this.engines.includes(spec.engine) || entry.phase === 'downloading' || entry.phase === 'preparing' || entry.phase === 'removing') {
       return false
     }
-    this.waking = true
+    this.waking.add(id)
     try {
+      const worker = this.workers.get(id)!
+      if (worker.loaded) {
+        // Refresh the idle deadline and protect this model when its partner changes.
+        await this.run(id, null, this.lifetime.signal)
+        return false
+      }
       const { phase } = await this.inspectPhase(spec)
-      if (phase !== 'ready' || this.closed || this.coordinator.busy) return false
+      if (phase !== 'ready' || this.closed || this.inUse(id) || worker.loaded) return false
+      if (this.coordinators.every(queue => queue.busy)) return false
       const timeoutMs = spec.engine === 'mlx' ? 120_000 : 28_000
       await this.run(id, null, AbortSignal.any([this.lifetime.signal, AbortSignal.timeout(timeoutMs)]))
       return true
     } catch {
       return false
     } finally {
-      this.waking = false
+      this.waking.delete(id)
     }
   }
 
@@ -404,15 +415,16 @@ export class LocalInstructModels {
     ) {
       throw new Error('Local model unavailable')
     }
-    this.active.set(id, (this.active.get(id) ?? 0) + 1)
+    const reservation = this.reserve(id)
     const stop = AbortSignal.any([signal, this.lifetime.signal])
-    const adapter = this.adapterFor(id)
+    const worker = this.workers.get(id)!
     try {
-      const answer = await this.coordinator.run(id, adapter, stop, async () => {
+      const answer = await reservation.coordinator.run(id, worker, stop, async () => {
         stop.throwIfAborted()
         if (this.closed || entry.phase === 'removing' || entry.phase === 'downloading' || entry.phase === 'preparing') {
           throw new Error('Local model unavailable')
         }
+        if (!options && worker.loaded) return { text: '', prefixCount: 0 }
         if (spec.engine === 'mlx' && this.mlxRuntime && !await this.mlxRuntime.check(stop)) {
           throw new Error('MLX runtime unavailable')
         }
@@ -420,16 +432,12 @@ export class LocalInstructModels {
         if (this.closed) throw new Error('Plugin disabled')
         const target = this.targetFor(spec, directory)
         const request = options && { ...options, profile: spec.profile }
-        const result = await this.engine.run(target, request, stop)
-        this.warmId = id
-        return result
+        return worker.run(target, request, stop)
       })
       if (!answer) throw new Error('Local model unavailable')
       return answer
     } finally {
-      const left = (this.active.get(id) ?? 1) - 1
-      if (left > 0) this.active.set(id, left)
-      else this.active.delete(id)
+      if (--reservation.count === 0) this.active.delete(id)
     }
   }
 
@@ -439,8 +447,7 @@ export class LocalInstructModels {
     this.lifetime.abort()
     this.transfer?.cancel.abort()
     await this.transfer?.done
-    await this.coordinator.close()
-    await this.engine.stop()
+    await Promise.all(this.coordinators.map(queue => queue.close()))
   }
 }
 

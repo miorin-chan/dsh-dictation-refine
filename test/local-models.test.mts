@@ -372,7 +372,50 @@ test('real local-model-cache supports resumable download, verified execution, co
   await assert.rejects(unsafe.manage({ action: 'download', id: spec.id }, signal))
 })
 
-test('concurrent runs queue serially, queued aborts stay isolated, and removal waits cleanly', async t => {
+test('two ready models stay warm, refresh idle independently, and evict the least recently used model', async t => {
+  const third = ggufModels[2].id
+  const cache: ModelCache = {
+    root: '/fake',
+    inspect: async model => ({ state: 'ready', directory: `/fake/${model.id}`, readOnly: false, storedBytes: bytes, totalBytes: bytes }),
+    resolve: async model => `/fake/${model.id}`,
+    download: async () => { throw new Error('unexpected download') },
+    remove: async () => bytes,
+  }
+  const local = new LocalInstructModels(cache, ggufModels, { engines: ['gguf', 'mlx'], initialIdleTimeoutMs: 0 })
+  t.after(() => local.close())
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const loaded = new Set<Inference>()
+  t.mock.getter(Inference.prototype, 'loaded', function (this: Inference) { return loaded.has(this) })
+  t.mock.method(Inference.prototype, 'run', async function (this: Inference) {
+    loaded.add(this)
+    assert.ok(loaded.size <= 2)
+    return { text: '', prefixCount: 0 }
+  })
+  t.mock.method(Inference.prototype, 'stop', async function (this: Inference) { loaded.delete(this) })
+  const warm = async () => (await local.list()).models.filter(m => m.warm).map(m => m.id)
+  assert.deepEqual(await Promise.all([local.wake(id), local.wake(second.id), local.wake(id)]), [true, true, false])
+  assert.deepEqual(await warm(), [id, second.id])
+  const other = await local.manage({ action: 'engine', engine: 'mlx' }, signal)
+  assert.deepEqual(other.activeModels?.map(m => m.id), [id, second.id])
+  await local.manage({ action: 'engine', engine: 'gguf' }, signal)
+  const runs = t.mock.method(cache, 'resolve')
+  assert.equal(await local.wake(id), false)
+  assert.equal(runs.mock.callCount(), 0)
+  runs.mock.mockImplementationOnce(async () => { throw new Error('missing file') })
+  await assert.rejects(local.run(ggufModels[3].id, null, signal), /missing file/)
+  assert.deepEqual(await warm(), [id])
+  await local.run(third, null, signal)
+  assert.deepEqual(await warm(), [id, third])
+  await local.manage({ action: 'idle', idleTimeoutMs: 60_000 }, signal)
+  t.mock.timers.tick(40_000)
+  await local.edit(id, '再开会', '整理', [], signal)
+  t.mock.timers.tick(20_000)
+  assert.deepEqual(await warm(), [id])
+  await local.manage({ action: 'remove', id, confirmBytes: bytes }, signal)
+  assert.equal(loaded.size, 0)
+})
+
+test('different models warm in parallel while edits queue behind their own warm-up and abort independently', async t => {
   const removed: string[] = []
   const fakeCache: ModelCache = {
     root: '/fake',
@@ -406,18 +449,19 @@ test('concurrent runs queue serially, queued aborts stay isolated, and removal w
   assert.equal((await local.list()).models[1].removable, false)
   waiter.abort()
   await assert.rejects(cancelled, { name: 'AbortError' })
-  assert.equal(calls.length, 1)
-
+  await new Promise(resolve => setImmediate(resolve))
+  const callsWhileWarming = calls.length
   pending.resolve({ text: '', prefixCount: 0 })
   await warming
   assert.deepEqual(await queuedEdit, { text: '开会', prefixCount: 0 })
   await queuedSwitch
+  assert.equal(callsWhileWarming, 2)
   const firstSpec = ggufModels[0]
   const secondSpec = ggufModels[1]
   assert.deepEqual(calls, [
     `${join(`/fake/${id}`, firstSpec.engine === 'gguf' ? firstSpec.file : '')}:warm`,
-    `${join(`/fake/${id}`, firstSpec.engine === 'gguf' ? firstSpec.file : '')}:开会`,
     `${join(`/fake/${second.id}`, secondSpec.engine === 'gguf' ? secondSpec.file : '')}:warm`,
+    `${join(`/fake/${id}`, firstSpec.engine === 'gguf' ? firstSpec.file : '')}:开会`,
   ])
 
   await assert.rejects(local.manage({ action: 'remove', id, confirmBytes: bytes - 1 }, signal))
