@@ -141,15 +141,15 @@ download and select one of the models above; old files are left untouched and ne
   Earlier steps may already have merged acronyms or rewritten text with another model.
   Loading model lists may also use the network.
 - **Use personal terms** is off by default. When enabled, the model can use matching rules
-  from project glossaries enabled in Draft Glossary (`.dsh/glossary-extract/plan.json`),
-  plus the current workspace's `selected` words when that workspace is enabled.
+  from folders enabled in this workspace and the shared glossaries it accepts.
+  Only this workspace’s own folders can supply `selected` words.
   Selected words may accompany every dictation in that workspace, even when unmentioned.
   Check names before sending. The full transcript takes priority when space is tight.
   Refinement also works without Draft Glossary.
-- **Use examples** is off by default.
-  Enable project folders containing `.dsh/glossary-extract/plan.json` in **Draft glossary**.
-  Each request from that step may include up to two pinned sentences from the active workspace (when enabled)
-  and three dynamic sentences chosen locally across enabled glossaries for the text in that request.
+- **Use examples** is off by default. Each request may include up to two sentences pinned
+  in this workspace and three examples matched locally from the effective glossaries.
+  Open **Draft glossary** to check the sources for a workspace or desktop input.
+  Desktop input uses global sources only. Pinned examples can still match the current text there.
   The model receives complete sentences, including any updates made to `plan.json` on disk.
 
 Settings apply across the current profile.
