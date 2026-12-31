@@ -1,4 +1,8 @@
 {
   "extends": "./tsconfig.json",
-  "include": ["src/host/**/*.ts", "src/*.d.ts"]
+  "include": [
+    "src/host/**/*.ts",
+    "src/lib/local-worker.ts",
+    "src/*.d.ts"
+  ]
 }
