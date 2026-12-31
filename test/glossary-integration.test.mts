@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -26,8 +26,8 @@ test('plan-based glossary and refinement host share global active rules, priorit
   skip: !bundle && 'Set DICTATION_GLOSSARY_DIR to the built Draft Glossary checkout',
 }, async t => {
   const glossary = await import(pathToFileURL(resolve(bundle!, 'index.js')).href)
-  const dirA = mkdtempSync(join(tmpdir(), 'refine-ws-a-'))
-  const dirB = mkdtempSync(join(tmpdir(), 'refine-ws-b-'))
+  const dirA = realpathSync(mkdtempSync(join(tmpdir(), 'refine-ws-a-')))
+  const dirB = realpathSync(mkdtempSync(join(tmpdir(), 'refine-ws-b-')))
   const dirUnlisted = mkdtempSync(join(tmpdir(), 'refine-ws-unlisted-'))
   t.after(() => {
     rmSync(dirA, { recursive: true, force: true })
@@ -83,6 +83,10 @@ test('plan-based glossary and refinement host share global active rules, priorit
     list: () => spaces,
     get: (id: string) => spaces.find(s => s.id === id),
     environments: {
+      get(envId: string) {
+        const ws = spaces.find(s => s.defaultEnvironmentId === envId)
+        return ws && { resources: [{ kind: 'dir', path: ws.path }] }
+      },
       mainDirectory(envId: string) {
         const found = spaces.find(s => s.defaultEnvironmentId === envId)
         if (!found) throw new Error(`unknown env: ${envId}`)
@@ -290,6 +294,24 @@ test('plan-based glossary and refinement host share global active rules, priorit
     text: '查看 A P I 和 F V T T。', sessionId: 'session-a', trigger: 'manual', revision: 1,
   })
   assert.equal(noBase.trace.steps[0].after, '查看 A P I 和 FVTT。')
+
+  // Check the actual model input after migration, even with the original paths still inherited.
+  await mounted.dispose()
+  mounted = await ctx.plugin(glossary, { baseEnabled, paths, sharing: {
+    version: 1, external: [], pending: [], isolated: ['u'], grants: [
+      { workspaceId: 'a', path: dirA, scope: 'local' },
+      { workspaceId: 'b', path: dirB, scope: 'shared' },
+    ],
+  } })
+  config.terms = true
+  config.useExamples = true
+  reply = '测试结果。'
+  const probe = '热词旧音和 5e tools，在真实视觉里核对确定性对应。'
+  const desktop = await edit(probe, 1, '', undefined, 1)
+  assert.deepEqual(JSON.parse(desktop.split('\n')[1]), blockU)
+  await edit(probe, 0, 'session-u', 'u')
+  const own = await edit(probe, 2, 'session-a', 'a', 2)
+  assert.match(own, /热词新名/)
 
   await mounted.dispose()
   await edit('测试一下热词旧音。', 0, 'session-a', 'a', 0)
