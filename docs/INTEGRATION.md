@@ -103,12 +103,21 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 | 路由 | 输入与行为 |
 | --- | --- |
 | `GET /plan` | 返回 `{ revision, preferences }`。读取本地偏好，不探测模型。 |
+| `GET /editor-plan` | 无会话编辑器使用的版本化计划。只返回语音后处理和可用的润色操作。 |
 | `GET /settings` | 额外返回 `macHost`、`appleAvailable`、可选的 `appleReason`、`providers`、`localSupported` 和 `localModels`。 |
 | `GET /local-models` | 返回内置本地模型目录 `{ supported, models, activeModels?, … }`，`models[].warm` 标记当前引擎已加载的型号，`activeModels` 列出其他引擎已加载的型号，只读检查磁盘状态，不联网、不创建目录。 |
 | `POST /local-models` | 传 `{ id, action, confirmBytes? }` 支持 `download`、`prepare`、`cancel`、`warm`、`remove`；传 `{ action: 'engine', engine }` 切换浏览引擎；传 `{ action: 'idle', idleTimeoutMs }` 更新空闲卸载时长；传 `{ action: 'wake' }` 在自动本地模式下并行唤醒前两个不同的本地型号，同一型号的预热请求合并。非 JSON 返回 415，非法参数返回 400，状态冲突或未知型号返回 409。 |
 | `GET /models?provider=…` | 列出指定服务商的模型。查询可能联网。 |
 | `POST /settings` | 传 `revision` 和完整 `preferences`。按[步骤与术语授权](#步骤与术语授权)确认需要外发的 DSH 模型步骤。 |
 | `POST /polish` | 传 `{ revision, text, trigger, sessionId?, workspaceId? }`，其中 `trigger` 为 `manual` 或 `auto`。只使用宿主已保存的目标。 |
+
+`GET /editor-plan` 的版本 1 返回 `{ version: 1, postProcess, refinement }`。
+`postProcess` 含 `smartOmitPeriod` 和 `sentenceSeparator`。
+保留原文或仅开启需要工作区的个人纠错时，`refinement` 为 `null`。
+否则它包含提交时校验的 `revision`、是否自动执行的 `automatic`、等待上限 `timeoutMs`、展示名 `model` 和 `termsEnabled`。
+模型选择、步骤顺序和设置迁移均由此插件解释。
+新增可选字段保持版本，变更既有字段语义需升级接口版本并联测消费方。
+接口版本与设置存储格式、用户修改设置时递增的 `revision` 相互独立。
 
 设置页的读写集中在 `src/lib/settings-store.ts`。改动先显示，再在后台保存，页面不因保存而锁定。
 同一时间只有一个 `POST /settings`，期间的后续改动合并为下一次请求。

@@ -82,6 +82,21 @@ export function modelName({ target, provider, model }: ModelConfig, apple: strin
   return [provider, model].filter(Boolean).join(' / ')
 }
 
+// Sessionless editors consume this contract, never the persisted preference format.
+export function editorPlan({ revision, preferences }: Plan) {
+  const { mode, smartOmitPeriod, sentenceSeparator, timeoutMs, pipeline } = preferences
+  const postProcess = { smartOmitPeriod, sentenceSeparator }
+  // Personal dictation corrections alone need a workspace or session.
+  if (mode === 'raw' || !hasActiveRewrite(preferences)) return { version: 1, postProcess, refinement: null }
+  const models = activeModels(preferences)
+  const model = (models.length
+    ? models.map(node => modelName(node.config, 'Apple Intelligence'))
+    : pipeline.nodes.filter(node => node.enabled).map(node => node.morphismId)).join(' → ')
+  return { version: 1, postProcess, refinement: {
+    revision, automatic: mode === 'auto', timeoutMs, model, termsEnabled: models.some(node => node.config.terms),
+  } }
+}
+
 export function displayNames(prefs: Preferences, registry: MorphismRegistry, apple: string) {
   const enabled = prefs.pipeline.nodes.filter(node => node.enabled)
   const models = enabled.filter(isModel)
