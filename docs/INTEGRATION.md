@@ -108,7 +108,12 @@ ACP 和边记部通过 `@miorin/dsh-voice-dictation` 共用与原生一致的自
 | `POST /local-models` | 传 `{ id, action, confirmBytes? }` 支持 `download`、`prepare`、`cancel`、`warm`、`remove`；传 `{ action: 'engine', engine }` 切换浏览引擎；传 `{ action: 'idle', idleTimeoutMs }` 更新空闲卸载时长；传 `{ action: 'wake' }` 在自动本地模式下并行唤醒前两个不同的本地型号，同一型号的预热请求合并。非 JSON 返回 415，非法参数返回 400，状态冲突或未知型号返回 409。 |
 | `GET /models?provider=…` | 列出指定服务商的模型。查询可能联网。 |
 | `POST /settings` | 传 `revision` 和完整 `preferences`。按[步骤与术语授权](#步骤与术语授权)确认需要外发的 DSH 模型步骤。 |
-| `POST /polish` | 传 `{ revision, text, trigger, sessionId?, workspaceId? }`，其中 `trigger` 为 `manual` 或 `auto`。只使用宿主已保存的目标。 |
+| `POST /polish` | 传 `{ revision, text, trigger, sessionId?, workspaceId?, selection?, desktop? }`，其中 `trigger` 为 `manual` 或 `auto`。只使用宿主已保存的目标。 |
+
+`selection` 和 `desktop` 均为可选布尔值。选区润色传 `selection: true`，正文只含选中的文字。
+桌面输入 Host 在听写和选区请求中都加上 `desktop: true`，此时 `sessionId` 必须省略或为空串，`workspaceId` 必须省略。
+混用桌面标记与会话或工作区身份返回 400。
+普通全局请求即使省略两个标识，也不会取得桌面纠错权限。
 
 设置页的读写集中在 `src/lib/settings-store.ts`。改动先显示，再在后台保存，页面不因保存而锁定。
 同一时间只有一个 `POST /settings`，期间的后续改动合并为下一次请求。
@@ -257,16 +262,27 @@ Host 按节点顺序将上一步的输出传给下一步，按当前节点的 `c
 其三，一旦判定角色脱离，模型回调直接返回本步输入原文，让模型算子产出空补丁，从而保留前置的 `spaced-acronyms` 合并、
 `chinese-numerals` 转写以及 `chunkModel` 模式下其他正常分块的润色结果。
 
-启用个人听写纠错、缩写或参考时，Host 调用一次 `ctx.serial('miorin/glossary/resolve', request, signal)`。
-请求带 `sessionId`、可选 `workspaceId` 和视图开关 `acronyms`、`references`、`examples`、可选 `dictation`。
-仅听写且存在会话或工作区标识时按偏好请求 `dictation: true`。
-可选的同名函数在本地返回当前工作区授权的 UTF-16 匹配。
+需要个人听写纠错、缩写或参考时，Host 调用一次 `ctx.serial('miorin/glossary/resolve', request, signal)`。
+请求带 `sessionId`、可选 `workspaceId` 和视图开关 `acronyms`、`references`、`examples`。
+处理新听写且 `dictationCorrections` 未关闭时，按来源在同一请求中增加纠错参数。
+
+| 来源 | 词库查询 |
+| --- | --- |
+| 会话或已指定工作区的编辑器 | 加 `dictation: true`，仅使用核实后的本区纠错 |
+| 桌面输入浮窗 | 传 `sessionId: ''`、`desktop: true`、`dictation: true`，省略 `workspaceId`。词库按用户确认的共享范围和「只提示」例外返回纠错 |
+| 其他全局编辑器 | 不请求纠错 |
+
+选区润色和关闭个人听写纠错的请求都省略 `desktop` 和 `dictation`，保留对应范围的缩写与模型参考查询。
+「保留原文」模式不发起润色。桌面确认不改变任何模型步骤的参考开关。
+
+返回的 `dictation(text)` 在本地按原文 UTF-16 坐标列出授权命中。
 固定步骤 `dictation-corrections` 先校验原文位置并应用补丁，再将输出传给后续步骤。
 未命中或视图不可用时跳过，有改动时在轨迹首部保留该步骤，供原位对照逐处换回。
 查询等待上限为 150 毫秒。缩写步骤按本步输入查询保护范围，模型步骤按本步正文和各自开启的选项提取参考。
 各步使用同一份生效规则。没有提供方时使用公共目录，空目录保留为空。
 查询失败或超时时跳过缩写，客户端将 `skippedAcronyms` 转为本地化提示。
-`sessionId` 为空串时按已登记的工作区解析，未指定工作区时仅取全局个人写法。
+`sessionId` 为空串时按已登记的 `workspaceId` 解析，同时省略 `workspaceId` 时使用全局范围。
+全局模型参考只取命中的术语和动态例句，不附带工作区随附词，固定句只参与相关性检索。
 会话与指定工作区不符、工作区未知或提供方缺席、不可用时不附带术语和例句。
 润色插件不打开任何词库存储，也不注册词库管理工具。
 
@@ -293,6 +309,18 @@ DSH 使用预备调用公布的窗口，无元数据时以 4096 为估算基准�
 若旧管线仍含已退役的 `sentence-chunks` 节点且未带新版后处理字段，先将其剥离并映射为 `smartOmitPeriod` 与 `chunkModel`。
 仅靠该节点改写句末标点的旧管线回退为 `raw`。存储域完成 `format: 3` 迁移后可移除旧记录转换逻辑。
 旧实现与实验记录可从本仓库 `27e3cd0` 的同名文档回看。
+
+## 桌面听写纠错验证
+
+构建相邻的「草稿术语校对」后执行 `DICTATION_GLOSSARY_DIR=../dsh-draft-glossary npm test`。
+集成测试在临时目录放入两份已共享词库，使用实际的 Host 路由、内存设置与模拟模型。
+确认前普通全局输入和桌面听写都保留原词。
+确认后桌面同一句能得到两处可单独撤回的纠错，跳过只提示词、仅本区词和选区。
+工作区仍使用自己的纠错，其他无归属编辑器不继承桌面权限。
+关闭术语与例句参考时，模型只收到本步正文。
+分别开启两项参考后，未附带工作区随附词或固定句优先级。
+
+在一次性 Web 配置中用下述设置与原位对照脚本复测了深浅主题，覆盖个人听写开关、模型授权、对照和选区润色。
 
 ## 设置页验证 · 2026-12-24
 

@@ -17,7 +17,7 @@ Choose a mode on the plugin detail page.
 | --- | --- |
 | Original (default) | DSH inserts the transcript without sending it to a refinement model. |
 | Manual | DSH inserts the transcript first. Press the refine button beside the microphone to run the rewrite steps. |
-| Automatic | The rewrite steps run before native insertion. Choose **Keep original** while waiting to skip this attempt. |
+| Auto | The rewrite steps run before native insertion. Choose **Keep original** while waiting to skip this attempt. |
 
 After a manual refinement, the message box shows the changes in place.
 New wording has a green background and removed words are struck through in red.
@@ -25,7 +25,8 @@ Point at new wording to see what it replaced.
 Click a change to switch it, and click again to switch back.
 The curved arrow switches the whole passage.
 Press the check button, `Esc` or simply keep typing to finish.
-`Enter` sends the text you see.
+In a chat, `Enter` sends the text you see.
+In **Desktop input**, it inserts the text into the original app.
 After closing the comparison, hand-edit one place and reopen it to review or switch the other changes.
 Your hand-edited wording stays when you switch them back.
 
@@ -55,24 +56,39 @@ With smart omission turned on (off by default), plain periods (`.` or `。`) are
 on every line when split to new lines, while multiple sentences on one line keep every period including the last;
 question marks, exclamation marks, ellipses, quotes, decimals and versions stay intact.
 
-### Arrange rewrite steps
+### Correct misheard terms
 
-In Manual and Automatic modes, **Personal dictation corrections** runs locally first by default.
-Enable this workspace in Draft Glossary and mark corrections in `rules` in `.dsh/glossary-extract/plan.json`,
+In **Manual** and **Auto**, new dictation runs through **Personal dictation corrections** first by default.
+This step runs locally, even if you disable every model step.
+Typing, pasting, refining a selection and **Original** mode skip it.
+
+In a workspace, only that workspace’s own enabled folders supply corrections.
+Enable the folder in **Draft glossary** and mark corrections in `rules` in `.dsh/glossary-extract/plan.json`,
 for example `{ "from": "绘画", "to": "会话", "evidence": "user", "dictation": true }`.
 This also changes literal mentions of painting.
 Click the corrected word in the comparison to undo that occurrence.
-Typing, pasting and refining selections skip this pass.
-Later steps receive the corrected text even when model term and example references are off.
+
+In the **Desktop input** floating editor, you can correct terms from several projects in one passage.
+Open **Draft glossary → Desktop dictation corrections** and click **Review and enable**.
+Check the shared folders, mark ambiguous terms such as `绘画` **Suggest only**, then click **Confirm and enable**.
+Future changes to shared sources apply to new dictation.
+Other editors without a workspace get no desktop corrections.
+
+This confirmation leaves model references unchanged.
+A later model step receives the corrected passage even when references are off.
+**Suggest only** skips the local correction on the desktop.
+It does not constrain a model’s edits.
+
+### Arrange rewrite steps
 
 Dictation and selections share an ordered list of rewrite steps.
 By default, acronym merging and Chinese numeral conversion (preserving single characters, idioms, approximations,
 and clock times, as described in `@miorin/text-morphisms/DESIGN.md`) run locally before the model.
 You can run just these local rules without a model.
-They respect phrases in your workspace glossary.
-Acronym merging uses the public list when Draft Glossary is absent.
+They respect phrases in the active glossaries.
+Acronym merging uses the public list when **Draft glossary** is absent.
 
-In Manual or Automatic mode, use **Add step** to repeat any step or model as often as you like.
+In Manual or Auto mode, use **Add step** to repeat any step or model as often as you like.
 Each **Model polish** step starts expanded. Click its title to collapse or expand it.
 Choose **Runs on** within that step, then select a local model or a DSH provider and model as needed.
 Each step has its own chunking and, where supported, personal term and example settings.
@@ -113,7 +129,7 @@ Try Manual mode first and check the meaning, numbers and units in the comparison
   dynamic output budgets, and soft cancellation to keep warm weights alive.
   On Apple Silicon, **Manage models** also offers an optional **MLX** engine (prepared
   on demand via managed `uv` + `mlx-lm`) for Safetensors / MLX weights.
-  When recording starts, Automatic mode warms the first two distinct local models in parallel.
+  When recording starts, Auto mode warms the first two distinct local models in parallel.
   Steps still run in order and repeated steps reuse the same loaded model.
   Up to two models stay loaded. A third model replaces the least recently used idle model first.
   Each model unloads independently after 3 minutes of inactivity by default (1m / 3m / 15m / Keep).
@@ -142,10 +158,10 @@ download and select one of the models above; old files are left untouched and ne
   Loading model lists may also use the network.
 - **Use personal terms** is off by default. When enabled, the model can use matching rules
   from folders enabled in this workspace and the shared glossaries it accepts.
-  Only this workspace’s own folders can supply `selected` words.
-  Selected words may accompany every dictation in that workspace, even when unmentioned.
+  In **Desktop input**, only matching global terms are available.
+  In a workspace, `selected` words from its own folders may accompany every dictation, even when unmentioned.
   Check names before sending. The full transcript takes priority when space is tight.
-  Refinement also works without Draft Glossary.
+  Refinement also works without **Draft glossary**.
 - **Use examples** is off by default. Each request may include up to two sentences pinned
   in this workspace and three examples matched locally from the effective glossaries.
   Open **Draft glossary** to check the sources for a workspace or desktop input.
