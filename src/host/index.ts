@@ -9,7 +9,7 @@ import { createAppleBridge, isMacHost } from '../lib/apple.js'
 import { LIGHT_WHISPER_PROMPT } from '../lib/local-edit.js'
 import { DEFAULT_LOCAL_IDLE_MS, LOCAL_MODEL_CAPACITY, openLocal, type LocalConfig, type LocalRuntimePreferences } from '../lib/local-models.js'
 import { listModels, listProviders, polishProvider } from '../lib/provider.js'
-import { availableTargets, consentRequests, defaults, editorPlan, readChoice, readPlan, type Choice, type Settings } from '../lib/preferences.js'
+import { availableTargets, consentRequests, defaults, readChoice, readPlan, type Choice, type Settings } from '../lib/preferences.js'
 import { buildInstructions, frameTranscript, isFidelityPreserved, polish, polishExample, unwrapTranscript } from '../lib/polish.js'
 import { echoedReferences, lookupGlossary, noReferences, referenceAllowedTargets, referenceEntryKeys, referencePrefixes } from '../lib/references.js'
 import { advisory, summarize, type Advisory } from '../lib/advisory.js'
@@ -250,7 +250,7 @@ export async function apply(ctx: PluginContext, config: Config = {}) {
     return { status: 'polished', text: trace.output, items, ...included, trace, ...notice }
   }
 
-  for (const page of ['plan', 'editor-plan', 'settings', 'models', 'polish'] as const) {
+  for (const page of ['plan', 'settings', 'models', 'polish'] as const) {
     registerFetchRoute(ctx, {
       path: `/api/dictation-refine/${page}`,
       requestBody: 'buffered',
@@ -261,7 +261,6 @@ export async function apply(ctx: PluginContext, config: Config = {}) {
           return new Response(null, { status: 415, headers })
         }
         try {
-          if (page === 'editor-plan') return jsonResponse(editorPlan(plan()))
           const value = page === 'plan' ? plan() : page === 'polish' ? await refine(request)
             : page === 'settings' ? await settings(request) : {
               models: await listModels(ctx, url.searchParams.get('provider') ?? '',

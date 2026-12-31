@@ -529,41 +529,6 @@ test('sessionless desktop requests query global references and examples when ena
   assert.deepEqual(seen, [{ sessionId: '', workspaceId: undefined, acronyms: true, references: true, examples: true }])
 })
 
-test('editor plan v1 projects enabled steps in order and keeps speech formatting independent', async t => {
-  const ctx = new Context()
-  t.after(() => ctx.fiber.dispose())
-  const routes = new Map<string, ConnectionFetchRoute>()
-  const local = { ...model, id: 'local', config: { ...DEFAULT_MODEL_CONFIG, target: 'local', model: 'raccoon-0.6b-v1.2' } }
-  const nodes = [acronyms, local, { ...model, config: { ...chosen, terms: true } }, { ...local, id: 'again' }]
-  const preferences = { ...defaults, mode: 'auto', smartOmitPeriod: true, sentenceSeparator: 'newline', pipeline: { version: 1, nodes } }
-  const saved = { format: 3, revision: 9, preferences }
-  ctx.provide('storageDomain', { async open() {
-    return { table: () => ({ get: key => key === 'automatic' ? saved : undefined }), close() {} }
-  } })
-  ctx.provide('connection', { fetch: { register(route: ConnectionFetchRoute) {
-    routes.set(route.path, route)
-    return () => routes.delete(route.path)
-  } } })
-  await ctx.plugin(plugin)
-  const route = routes.get('/api/dictation-refine/editor-plan')
-  assert.ok(route)
-  const read = async () => (await route.fetch(new Request(`http://localhost${route.path}`))).json()
-  const postProcess = { smartOmitPeriod: true, sentenceSeparator: 'newline' }
-  assert.deepEqual(await read(), { version: 1, postProcess, refinement: {
-    revision: 9, automatic: true, timeoutMs: defaults.timeoutMs, termsEnabled: true,
-    model: 'Raccoon 0.6B v1.2 → chosen / editor → Raccoon 0.6B v1.2',
-  } })
-  preferences.mode = 'manual'
-  preferences.pipeline.nodes = [acronyms, { ...model, config: { ...chosen, terms: true }, enabled: false }]
-  assert.deepEqual((await read()).refinement, { revision: 9, automatic: false, timeoutMs: defaults.timeoutMs,
-    model: 'spaced-acronyms', termsEnabled: false })
-  preferences.mode = 'raw'
-  assert.deepEqual(await read(), { version: 1, postProcess, refinement: null })
-  preferences.mode = 'auto'
-  preferences.pipeline.nodes = []
-  assert.equal((await read()).refinement, null)
-})
-
 test('wake endpoint triggers local prewarm only for auto local mode', async t => {
   t.mock.method(os, 'platform', () => 'linux')
   const ctx = new Context()
