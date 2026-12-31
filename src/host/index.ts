@@ -134,8 +134,11 @@ export async function apply(ctx: PluginContext, config: Config = {}) {
     if (typeof body?.text !== 'string' || !body.text.trim() || !Number.isSafeInteger(body.revision)
       || (body.trigger !== 'manual' && body.trigger !== 'auto')
       || (body.selection !== undefined && typeof body.selection !== 'boolean')
+      || (body.desktop !== undefined && typeof body.desktop !== 'boolean')
       || (body.sessionId !== undefined && typeof body.sessionId !== 'string')
       || (body.workspaceId !== undefined && typeof body.workspaceId !== 'string')) throw new Invalid()
+    const desktop = body.desktop === true
+    if (desktop && (body.sessionId || body.workspaceId !== undefined)) throw new Invalid()
     const isSelection = body.selection === true
     const { preferences: prefs, revision } = plan()
     if (changing || revision !== body.revision || prefs.mode === 'raw' || (body.trigger === 'auto' && prefs.mode !== 'auto')) {
@@ -145,10 +148,12 @@ export async function apply(ctx: PluginContext, config: Config = {}) {
     const spec = executionPlan(prefs)
     const merge = spec.nodes.some(node => node.enabled && node.morphismId === SPACED_ACRONYMS_ID)
     const models = activeModels(prefs)
-    const correct = !isSelection && prefs.dictationCorrections !== false && Boolean(body.sessionId || body.workspaceId)
+    const correct = !isSelection && prefs.dictationCorrections !== false && (desktop || Boolean(body.sessionId || body.workspaceId))
+    const scope = desktop && correct
+      ? { sessionId: '', desktop: true, dictation: true } as const
+      : { sessionId: body.sessionId ?? '', workspaceId: body.workspaceId, ...(correct && { dictation: true }) }
     const { acronyms, references, examples, dictation } = await lookupGlossary(ctx, {
-      ...(correct && { dictation: true }),
-      sessionId: body.sessionId ?? '', workspaceId: body.workspaceId,
+      ...scope,
       acronyms: merge, references: models.some(node => node.config.terms), examples: models.some(node => node.config.useExamples),
     }, signal)
     const notice = merge && !acronyms ? { skippedAcronyms: true } : {}

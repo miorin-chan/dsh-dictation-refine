@@ -8,7 +8,10 @@ import {
 import type { DictationMatcher } from './pipeline.js'
 import { useChinese } from './polish.js'
 
-type GlossaryRequest = BaseRequest & { dictation?: boolean }
+type GlossaryRequest = BaseRequest & (
+  | { desktop?: never; dictation?: boolean }
+  | { desktop: true; sessionId: ''; workspaceId?: never; dictation: true }
+)
 type GlossaryViews = BaseViews & { readonly dictation?: DictationMatcher }
 
 declare module '@deepseek-ai/cordis' {

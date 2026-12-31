@@ -53,6 +53,7 @@ test('plan-based glossary and refinement host share global active rules, priorit
     rules: [
       { from: 'FVTT', to: 'FVTT' },
       { from: '5e tools', to: '5etools' },
+      { from: '五亿全书', to: '5e全书', evidence: 'user', dictation: true },
       { from: 'ConflictWord', to: 'FromB' },
     ],
     selected: ['FVTT'],
@@ -297,22 +298,73 @@ test('plan-based glossary and refinement host share global active rules, priorit
 
   // Check the actual model input after migration, even with the original paths still inherited.
   await mounted.dispose()
-  mounted = await ctx.plugin(glossary, { baseEnabled, paths, sharing: {
+  const sharing = {
     version: 1, external: [], pending: [], isolated: ['u'], grants: [
       { workspaceId: 'a', path: dirA, scope: 'local' },
       { workspaceId: 'b', path: dirB, scope: 'shared' },
     ],
-  } })
+  }
+  mounted = await ctx.plugin(glossary, { baseEnabled, paths, sharing })
   config.terms = true
   config.useExamples = true
   reply = '测试结果。'
   const probe = '热词旧音和 5e tools，在真实视觉里核对确定性对应。'
-  const desktop = await edit(probe, 1, '', undefined, 1)
-  assert.deepEqual(JSON.parse(desktop.split('\n')[1]), blockU)
+  const globalMessage = await edit(probe, 1, '', undefined, 1)
+  assert.deepEqual(JSON.parse(globalMessage.split('\n')[1]), blockU)
   await edit(probe, 0, 'session-u', 'u')
   const own = await edit(probe, 2, 'session-a', 'a', 2)
   assert.match(own, /热词新名/)
 
   await mounted.dispose()
   await edit('测试一下热词旧音。', 0, 'session-a', 'a', 0)
+
+  await t.test('desktop uses confirmed shared and external corrections independently of model references', async () => {
+    const external = join(dirA, 'independent')
+    writePlan(external, {
+      rules: [
+        { from: '米奥林', to: 'Miorin', evidence: 'user', dictation: true },
+        { from: '美音铃', to: 'Miorin', evidence: 'user', dictation: true },
+      ],
+      examples: [{ text: '明天安排设备巡检。', pinned: true }],
+    })
+    const shared = { ...sharing, external: [external] }
+    const text = '米奥林和五亿全书，绘画和美音铃。在真实视觉里核对确定性对应。'
+    const expected = 'Miorin和5e全书，绘画和美音铃。在真实视觉里核对确定性对应。'
+    const run = (scope: object) => call('/api/dictation-refine/polish', { revision: 1, trigger: 'manual', text, ...scope })
+    const desktop = { desktop: true }
+    settings.preferences.pipeline = { version: 1, nodes: [] }
+    const before = sent.length
+    const unconfirmed = await ctx.plugin(glossary, { baseEnabled, sharing: shared })
+    assert.equal((await run(desktop)).text, text)
+    await unconfirmed.dispose()
+    await ctx.plugin(glossary, { baseEnabled, sharing: {
+      ...shared, desktop: { enabled: true, exceptions: ['美音铃'] },
+    } })
+    const local = await run(desktop)
+    assert.equal(local.text, expected)
+    assert.equal(local.trace.original, text)
+    assert.equal(local.trace.steps[0].patches.length, 2)
+    assert.equal((await run({})).text, text)
+    assert.equal((await run({ sessionId: 'session-a' })).text, text.replace('绘画', '会话'))
+    assert.equal(sent.length, before)
+
+    settings.preferences.pipeline = { version: 1, nodes: [polish] }
+    reply = expected
+    const framed = frameTranscript(expected).prompt
+    for (const [terms, useExamples] of [[false, false], [false, true], [true, false], [true, true]]) {
+      config.terms = terms
+      config.useExamples = useExamples
+      const index = sent.length
+      const result = await run(desktop)
+      assert.equal(sent.length, index + 1)
+      assert.equal(result.termCount, terms ? 1 : 0)
+      assert.equal(result.exampleCount, useExamples ? 1 : 0)
+      assert.ok(sent[index].endsWith(framed))
+      if (!terms && !useExamples) assert.equal(sent[index], framed)
+      else assert.deepEqual(JSON.parse(sent[index].split('\n')[1]), {
+        ...(terms && { matches: [['美音铃', 'Miorin']] }),
+        ...(useExamples && { examples: ['在真实视觉里核对确定性对应。'] }),
+      })
+    }
+  })
 })

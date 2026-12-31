@@ -8,7 +8,7 @@ import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import * as plugin from '../index.js'
 import { LocalInstructModels } from '../lib/local-models.js'
 import { buildInstructions, frameTranscript, polishExample } from '../lib/polish.js'
-import { defaults, readChoice } from '../lib/preferences.js'
+import { defaults, readChoice, type Preferences } from '../lib/preferences.js'
 import { DEFAULT_MODEL_CONFIG, DEFAULT_PIPELINE, LIGHT_WHISPER_ID, type ModelConfig } from '../lib/pipeline.js'
 
 const original = '  然后，然后先别提交，等我确认。\n'
@@ -493,12 +493,13 @@ test('trigger and glossary consent are enforced before dispatch, independently o
   assert.equal(routes.size, 0)
 })
 
-test('sessionless desktop requests query global references and examples when enabled', async t => {
+test('only explicit desktop dictation can request corrections without a session or workspace', async t => {
   t.mock.method(os, 'platform', () => 'linux')
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
   const routes = new Map<string, ConnectionFetchRoute>()
-  const saved = { format: 3, revision: 1, preferences: manualWith({ ...chosen, terms: true, useExamples: true }) }
+  const preferences: Preferences = manualWith({ ...chosen, terms: true, useExamples: true })
+  const saved = { format: 3, revision: 1, preferences }
   ctx.provide('storageDomain', { async open() {
     return { table: () => ({ get: () => saved, put: async () => {} }), close() {} }
   } })
@@ -507,26 +508,76 @@ test('sessionless desktop requests query global references and examples when ena
     return () => routes.delete(route.path)
   } } })
   const seen: object[] = []
-  ctx.on('miorin/glossary/resolve', async request => {
+  const event = 'miorin/glossary/resolve'
+  const text = '打开米奥林。'
+  const corrected = '打开Miorin。'
+  const remove = ctx.on(event, async request => {
     seen.push(request)
-    return { acronyms: { entries: [], protectedRanges: () => [] } }
+    return {
+      acronyms: { entries: [], protectedRanges: () => [] },
+      // An unsolicited matcher must not run on selections or ordinary global requests.
+      dictation: () => [{ start: 2, end: 5, from: '米奥林', to: 'Miorin' }],
+    }
   })
+  const sent: string[] = []
   ctx.provide('llm', {
     listProviders: () => [{ id: 'chosen', name: 'Chosen' }],
     listModels: async () => [{ provider: 'chosen', id: 'editor', name: 'Editor' }],
-    prepareCall: async config => ({ config, async *stream() {
-      yield { type: 'text-delta', index: 0, text: original }
+    prepareCall: async config => ({ config, async *stream(request) {
+      sent.push(request.messages.at(-1)!.content[0].text)
+      yield { type: 'text-delta', index: 0, text }
       yield { type: 'finish', reason: { kind: 'stop' } }
     } }),
   })
   await ctx.plugin(plugin)
   const route = routes.get('/api/dictation-refine/polish')!
-  const res = await route.fetch(new Request(`http://localhost${route.path}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ revision: 1, trigger: 'manual', text: original }),
-  }))
-  assert.equal(res.status, 200)
-  assert.deepEqual(seen, [{ sessionId: '', workspaceId: undefined, acronyms: true, references: true, examples: true }])
+  async function run(input: object, status = 200) {
+    const response = await route.fetch(new Request(`http://localhost${route.path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision: 1, trigger: 'manual', text, ...input }),
+    }))
+    assert.equal(response.status, status)
+    if (response.ok) return response.json()
+  }
+
+  const desktop = { desktop: true }
+  preferences.mode = 'raw'
+  await run(desktop, 409)
+  preferences.mode = 'manual'
+  for (const invalid of [{ desktop: 'true' }, { desktop: null }, { ...desktop, sessionId: 's' },
+    { ...desktop, workspaceId: 'a' }, { ...desktop, workspaceId: '' }, { ...desktop, selection: true, sessionId: 's' }]) {
+    await run(invalid, 400)
+  }
+  assert.deepEqual(seen, [])
+  assert.deepEqual(sent, [])
+
+  const views = { sessionId: '', acronyms: true, references: true, examples: true }
+  for (const input of [{}, { desktop: false }, { ...desktop, selection: true }]) {
+    await run(input)
+    assert.deepEqual(seen.splice(0), [{ ...views, workspaceId: undefined }])
+    assert.deepEqual(sent.splice(0), [frameTranscript(text).prompt])
+  }
+  await run(desktop)
+  assert.deepEqual(seen.splice(0), [{ ...views, desktop: true, dictation: true }])
+  assert.deepEqual(sent.splice(0), [frameTranscript(corrected).prompt])
+  preferences.dictationCorrections = false
+  await run(desktop)
+  assert.deepEqual(seen.splice(0), [{ ...views, workspaceId: undefined }])
+  assert.deepEqual(sent.splice(0), [frameTranscript(text).prompt])
+
+  preferences.mode = 'auto'
+  delete preferences.dictationCorrections
+  preferences.pipeline = { version: 1, nodes: [] }
+  const spoken = { ...desktop, trigger: 'auto', sessionId: '' }
+  assert.equal((await run(spoken)).text, corrected)
+  assert.deepEqual(seen, [{
+    sessionId: '', desktop: true, dictation: true, acronyms: false, references: false, examples: false,
+  }])
+  remove()
+  assert.equal((await run(spoken)).status, 'unchanged')
+  ctx.on(event, async () => ({}))
+  assert.equal((await run(spoken)).status, 'unchanged')
+  assert.deepEqual(sent, [])
 })
 
 test('wake endpoint triggers local prewarm only for auto local mode', async t => {
