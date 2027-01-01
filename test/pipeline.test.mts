@@ -178,7 +178,8 @@ test('host runs spaced-acronyms locally before llm-polish, supports pure-local m
     }),
   })
 
-  const mounted = await ctx.plugin(plugin)
+  const mounted = ctx.plugin(plugin)
+  await mounted
   async function api(path: string, body?: unknown, status = 200, signal?: AbortSignal) {
     const route = routes.get(`/api/dictation-refine/${path}`)!
     const response = await route.fetch(new Request(`http://localhost${route.path}`, body && {
@@ -519,7 +520,8 @@ test('chunkModel and smartOmitPeriod run bounded model chunks with shared timeou
     examples: { pinned: ['固定例句。'], search: () => [] },
   }))
 
-  const mounted = await ctx.plugin(plugin)
+  const mounted = ctx.plugin(plugin)
+  await mounted
   async function api(path: string, body?: unknown, status = 200) {
     const route = routes.get(`/api/dictation-refine/${path}`)!
     const response = await route.fetch(new Request(`http://localhost${route.path}`, body && {

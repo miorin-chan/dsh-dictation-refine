@@ -237,7 +237,8 @@ test('built-in local-models route validates requests, honors dataRoot and DSH_HO
     routes.set(route.path, route)
     return () => routes.delete(route.path)
   } } })
-  const handle = await ctx.plugin(plugin, { dataRoot })
+  const handle = ctx.plugin(plugin, { dataRoot })
+  await handle
   const path = '/api/dictation-refine/local-models'
   assert.ok(routes.has(path))
   const call = (body?: object, type = 'application/json') => routes.get(path)!.fetch(new Request('http://localhost' + path,
@@ -255,14 +256,16 @@ test('built-in local-models route validates requests, honors dataRoot and DSH_HO
   assert.equal(routes.size, 0)
 
   // Explicit relative dataRoot is rejected without falling back to DSH_HOME.
-  const bad = await ctx.plugin(plugin, { dataRoot: 'relative/path' })
+  const bad = ctx.plugin(plugin, { dataRoot: 'relative/path' })
+  await bad
   const badCatalog = await (await call()).json()
   assert.equal(badCatalog.supported, false)
   assert.deepEqual(badCatalog.models, [])
   await bad.dispose()
 
   // Omitted dataRoot falls back to DSH_HOME/dictation-refine.
-  const fallback = await ctx.plugin(plugin)
+  const fallback = ctx.plugin(plugin)
+  await fallback
   assert.equal((await (await call()).json()).supported, !!nativeBinding())
   await fallback.dispose()
 
@@ -270,7 +273,8 @@ test('built-in local-models route validates requests, honors dataRoot and DSH_HO
   const realParent = join(dir, 'real-parent')
   mkdirSync(join(realParent, 'sub'), { recursive: true })
   symlinkSync(realParent, join(dir, 'link-parent'))
-  const linked = await ctx.plugin(plugin, { dataRoot: join(dir, 'link-parent', 'sub') })
+  const linked = ctx.plugin(plugin, { dataRoot: join(dir, 'link-parent', 'sub') })
+  await linked
   const linkedCatalog = await (await call()).json()
   if (nativeBinding()) assert.ok(linkedCatalog.models.every((m: { phase: string }) => m.phase === 'invalid'))
   await linked.dispose()

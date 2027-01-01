@@ -214,7 +214,8 @@ test('host opens persisted legacy sentence-chunks records without rewriting on r
     listProviders: () => [{ id: 'chosen', name: 'Chosen' }],
     listModels: async () => [{ provider: 'chosen', id: 'editor', name: 'Editor' }],
   })
-  const mounted = await ctx.plugin(plugin)
+  const mounted = ctx.plugin(plugin)
+  await mounted
   const expectedPrefs = {
     ...manual,
     smartOmitPeriod: true,
@@ -329,7 +330,8 @@ test('macOS hosts expose fine-grained appleReason on /settings when Apple is una
     routes.set(route.path, route)
     return () => routes.delete(route.path)
   } } })
-  const mounted = await ctx.plugin(plugin)
+  const mounted = ctx.plugin(plugin)
+  await mounted
   const route = routes.get('/api/dictation-refine/settings')!
   const response = await route.fetch(new Request(`http://localhost${route.path}`))
   assert.equal(response.status, 200)
@@ -379,7 +381,8 @@ test('trigger and glossary consent are enforced before dispatch, independently o
       yield { type: 'finish', reason: { kind: 'stop' } }
     } }),
   })
-  const mounted = await ctx.plugin(plugin, { dataRoot })
+  const mounted = ctx.plugin(plugin, { dataRoot })
+  await mounted
   async function api(path: string, body?: unknown, status = 200) {
     const route = routes.get(`/api/dictation-refine/${path}`)!
     const response = await route.fetch(new Request(`http://localhost${route.path}`, body && {

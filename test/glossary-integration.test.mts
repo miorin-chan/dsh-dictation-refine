@@ -131,10 +131,11 @@ test('plan-based glossary and refinement host share global active rules, priorit
     } }),
   })
 
-  let mounted = await ctx.plugin(glossary, {
+  let mounted = ctx.plugin(glossary, {
     baseEnabled,
     paths,
   })
+  await mounted
   await ctx.plugin(refine)
 
   async function call(path: string, body: object) {
@@ -289,7 +290,8 @@ test('plan-based glossary and refinement host share global active rules, priorit
   // Disabling baseEnabled omits public base acronyms; removing glossary plugin drops all personal refs.
   await mounted.dispose()
   baseEnabled = false
-  mounted = await ctx.plugin(glossary, { baseEnabled, paths })
+  mounted = ctx.plugin(glossary, { baseEnabled, paths })
+  await mounted
   settings.preferences.pipeline = pipeline
   const noBase = await call('/api/dictation-refine/polish', {
     text: '查看 A P I 和 F V T T。', sessionId: 'session-a', trigger: 'manual', revision: 1,
@@ -304,7 +306,8 @@ test('plan-based glossary and refinement host share global active rules, priorit
       { workspaceId: 'b', path: dirB, scope: 'shared' },
     ],
   }
-  mounted = await ctx.plugin(glossary, { baseEnabled, paths, sharing })
+  mounted = ctx.plugin(glossary, { baseEnabled, paths, sharing })
+  await mounted
   config.terms = true
   config.useExamples = true
   reply = '测试结果。'
@@ -334,7 +337,8 @@ test('plan-based glossary and refinement host share global active rules, priorit
     const desktop = { desktop: true }
     settings.preferences.pipeline = { version: 1, nodes: [] }
     const before = sent.length
-    const unconfirmed = await ctx.plugin(glossary, { baseEnabled, sharing: shared })
+    const unconfirmed = ctx.plugin(glossary, { baseEnabled, sharing: shared })
+    await unconfirmed
     assert.equal((await run(desktop)).text, text)
     await unconfirmed.dispose()
     await ctx.plugin(glossary, { baseEnabled, sharing: {
