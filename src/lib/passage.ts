@@ -6,11 +6,12 @@ import {
   isOmittablePeriod,
   postProcessTranscript,
   resolveOmittedTailPeriod,
+  type GlossaryDraftMatch,
   type VoicePostProcessOptions,
 } from '@miorin/dsh-voice-dictation'
 import {
-  createPassageRefinement, preparePassage,
-  type DictationAction, type DraftSnapshot, type PlanScope, type TextRange, type RefinementOutcome, type VoiceRefinement,
+  createPassageRefinement, preparePassage, projectComposerDraft,
+  type DictationAction, type DraftSnapshot, type PlanScope, type ProjectedComposerDraft, type TextRange, type RefinementOutcome, type VoiceRefinement,
 } from '@miorin/dsh-voice-dictation/refinement'
 import { displayNames, isPlan, type Plan } from './preferences.js'
 import { activeLocalModels, activeModels, CORRECTIONS_ID, createDictationRegistry, type PipelineLabel, type PipelineTrace } from './pipeline.js'
@@ -25,6 +26,7 @@ export interface NativePassageView {
   readonly polishing?: { readonly model: string; abort(): void }
   readonly action?: DictationAction
   readonly settingsNotice?: { readonly id: number; dismiss(): void }
+  readonly glossaryNotice?: { readonly id: number; readonly text: string; dismiss(): void }
 }
 
 const ATOM = '\ufffc'
@@ -179,11 +181,15 @@ export function createPassage(
   native: Transcribe,
   t: Translate,
   getWorkspaceId?: () => string | undefined,
+  options?: { getEditor?: () => HTMLElement | null | undefined },
 ) {
   let latestDraft: NativeDraft | undefined
+  let latestProjected: ProjectedComposerDraft | undefined
+  let projectedFromDom = false
   let isLocked = false
   let mayQuote = true
   let generation = 0
+  let glossaryNoticeSeq = 0
   let inflight: AbortController | undefined
   let suspendedSpan: ReturnType<NativeEditor['captureInsertion']> | undefined
   let lastNativeDictation: { readonly draftRev: number; readonly end: number; readonly omittedTailPeriod: '。' | '.' | '' } | undefined
@@ -195,54 +201,105 @@ export function createPassage(
     for (const listener of listeners) listener()
   }
 
-  const readDraft = () => (latestDraft ? projectNativeDraft(latestDraft) : undefined)
+  const trackDictationReplace = (start: number, end: number, replacementLength: number, text: string, rev: number) => {
+    if (!lastNativeDictation || rev !== lastNativeDictation.draftRev) return
+    if (end <= lastNativeDictation.end) {
+      const tailOmitted = end === lastNativeDictation.end
+        ? resolveOmittedTailPeriod(
+            text,
+            lastNativeDictation.omittedTailPeriod,
+            Boolean(lastNativeDictation.omittedTailPeriod),
+            Boolean(lastNativeDictation.omittedTailPeriod),
+          )
+        : lastNativeDictation.omittedTailPeriod
+      lastNativeDictation = {
+        draftRev: rev + 1,
+        end: lastNativeDictation.end + (replacementLength - (end - start)),
+        omittedTailPeriod: tailOmitted,
+      }
+    } else if (start < lastNativeDictation.end) {
+      lastNativeDictation = undefined
+    }
+  }
+
+  const readDraft = () => {
+    if (!latestDraft) {
+      latestProjected = undefined
+      projectedFromDom = false
+      return undefined
+    }
+    const editor = options?.getEditor?.()
+    if (editor?.isConnected) {
+      projectedFromDom = true
+      latestProjected = projectComposerDraft(editor, latestDraft)
+      return latestProjected
+    }
+    projectedFromDom = false
+    latestProjected = undefined
+    return projectNativeDraft(latestDraft)
+  }
   const refinement = createPassageRefinement(
     () => ({
       readDraft,
       isLocked: () => isLocked,
-      // InputState omits quote offsets; decline edits that follow a possible block quote.
+      // InputState omits quote offsets; decline edits that follow a possible block quote
+      // when falling back to clipboard-text projection without a live editor DOM.
       // Reference chips have no text to refine and must survive a replacement.
-      acceptRange: (draft, range) => !(mayQuote && draft.text.slice(0, range.end).includes('> '))
+      acceptRange: (draft, range) => (projectedFromDom || !(mayQuote && draft.text.slice(0, range.end).includes('> ')))
         && !draft.text.slice(range.start, range.end).includes(ATOM),
       replace(text, range) {
         const draft = readDraft()
         if (range.revision === undefined || draft?.revision !== range.revision) return { kind: 'failed' }
         const span = { start: range.start, end: range.end, draftRev: range.revision }
         const ok = actions.insertText(text, span)
-        if (ok && lastNativeDictation && range.revision === lastNativeDictation.draftRev) {
-          if (range.end <= lastNativeDictation.end) {
-            const tailOmitted = range.end === lastNativeDictation.end
-              ? resolveOmittedTailPeriod(
-                  text,
-                  lastNativeDictation.omittedTailPeriod,
-                  Boolean(lastNativeDictation.omittedTailPeriod),
-                  Boolean(lastNativeDictation.omittedTailPeriod),
-                )
-              : lastNativeDictation.omittedTailPeriod
-            lastNativeDictation = {
-              draftRev: range.revision + 1,
-              end: lastNativeDictation.end + (text.length - (range.end - range.start)),
-              omittedTailPeriod: tailOmitted,
-            }
-          } else if (range.start < lastNativeDictation.end) {
-            lastNativeDictation = undefined
-          }
-        }
+        if (ok) trackDictationReplace(range.start, range.end, text.length, text, range.revision)
         return ok ? { kind: 'pending', pending: { fragment: text, afterRevision: range.revision } } : { kind: 'failed' }
       },
+      replaceEdits(edits, revision) {
+        const current = readDraft()
+        const draftRev = revision ?? actions.captureInsertion().draftRev
+        if (!current || current.revision !== draftRev) return { kind: 'failed' }
+        let nextRev = draftRev
+        let totalDelta = 0
+        for (let i = edits.length - 1; i >= 0; i--) {
+          const edit = edits[i]
+          if (!actions.insertText(edit.text, { start: edit.start, end: edit.end, draftRev: nextRev })) {
+            return { kind: 'failed' }
+          }
+          trackDictationReplace(edit.start, edit.end, edit.text.length, edit.text, nextRev)
+          totalDelta += edit.text.length - (edit.end - edit.start)
+          nextRev = actions.captureInsertion().draftRev
+        }
+        let next = current.text
+        for (let i = edits.length - 1; i >= 0; i--) {
+          next = next.slice(0, edits[i].start) + edits[i].text + next.slice(edits[i].end)
+        }
+        const start = edits[0].start
+        const end = edits[edits.length - 1].end
+        return { kind: 'pending', pending: { fragment: next.slice(start, end + totalDelta), afterRevision: draftRev } }
+      },
     }),
-    action => { if (action || view.action || view.polishing) notify(action ? { action } : {}) },
+    action => {
+      if (action || view.action || view.polishing) {
+        notify({
+          ...(action ? { action } : {}),
+          ...(view.glossaryNotice ? { glossaryNotice: view.glossaryNotice } : {}),
+        })
+      }
+    },
   )
 
   function clear() {
     generation++
     latestDraft = undefined
+    latestProjected = undefined
+    projectedFromDom = false
     suspendedSpan = undefined
     lastNativeDictation = undefined
     inflight?.abort()
     inflight = undefined
     refinement.clear()
-    if (view.polishing || view.action || view.settingsNotice) notify({})
+    if (view.polishing || view.action || view.settingsNotice || view.glossaryNotice) notify({})
   }
 
   const endPolishing = () => {
@@ -371,8 +428,29 @@ export function createPassage(
     return payload !== rawText ? { ...transcript, value: { ...transcript.value, text: payload } } : transcript
   }
 
+  function proactive(match?: GlossaryDraftMatch) {
+    refinement.proactive(match, text => {
+      const id = ++glossaryNoticeSeq
+      const dismiss = () => {
+        if (view.glossaryNotice?.id === id) {
+          notify({
+            ...(view.action ? { action: view.action } : {}),
+            ...(view.polishing ? { polishing: view.polishing } : {}),
+          })
+        }
+      }
+      notify({
+        ...(view.action ? { action: view.action } : {}),
+        ...(view.polishing ? { polishing: view.polishing } : {}),
+        glossaryNotice: { id, text, dismiss },
+      })
+    })
+  }
+
   return {
-    transcribe, apply: refinement.apply, toggleEdit: refinement.toggle, review: refinement.review,
+    transcribe, apply: refinement.apply, applyGlossary: refinement.applyGlossary,
+    proactive, projected: () => (readDraft(), latestProjected),
+    toggleEdit: refinement.toggle, review: refinement.review,
     select, sync, suspend, clear, read: () => view,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
   }

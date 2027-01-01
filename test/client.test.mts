@@ -294,3 +294,25 @@ test('the voice delegate prewarms only standby host-local providers when native 
   customCtx.disposeSync()
   customCtx.assertClean()
 })
+
+test('provides miorinNativeRefinement when UI exists and mounts standalone slot only while miorinDraftGlossary is active', () => {
+  const { ctx, dispose } = mount({})
+  assert.equal(ctx.get('miorinNativeRefinement'), true)
+  const name = 'conversation.input.activity'
+  assert.equal(ctx.slots.entries(name).length, 0, 'stays quiet without voice-input or glossary')
+
+  ctx.setService('miorinDraftGlossary', { subscribe: () => () => {}, match: () => undefined })
+  assert.equal(ctx.slots.entries(name).filter(e => e.options.priority === 10).length, 1, 'mounts standalone fallback for glossary')
+
+  const injected = { hooks: {}, transcribe() {}, createRecording() {} }
+  const removeNative = ctx.slots.register({ name, locale: 'voice-input', inject: () => injected }, function VoiceInput() {})
+  assert.equal(ctx.slots.entries(name).filter(e => e.options.priority === -1).length, 1, 'wraps voice-input when present')
+  assert.equal(ctx.slots.entries(name).filter(e => e.options.priority === 10).length, 0)
+
+  removeNative()
+  assert.equal(ctx.slots.entries(name).filter(e => e.options.priority === 10).length, 1, 'returns to standalone fallback')
+
+  ctx.removeService('miorinDraftGlossary')
+  assert.equal(ctx.slots.entries(name).length, 0, 'unmounts standalone fallback when glossary stops')
+  dispose()
+})

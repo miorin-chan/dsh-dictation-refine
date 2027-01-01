@@ -682,3 +682,66 @@ test('native stage 1 restores omitted periods after manual polish before an imme
   await run()
   assert.equal(draft, '第一句。第二句。')
 })
+
+test('proactive glossary and dictation polish accumulate into one diff ledger with distinct provenance', async t => {
+  let draft = ''
+  let draftRev = 1
+  let caret = 0
+  const actions = {
+    captureInsertion: () => ({ draftRev, start: caret, end: caret }),
+    insertText(text: string, span: { draftRev: number; start: number; end: number }) {
+      if (draftRev !== span.draftRev) return false
+      draft = draft.slice(0, span.start) + text + draft.slice(span.end)
+      draftRev++
+      caret = span.start + text.length
+      return true
+    },
+  }
+  const controller = createPassage('s', actions, async () => ({
+    ok: true as const, value: { text: '嗯打开 github' },
+  }), key => key)
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { baseURI: 'https://local/' } })
+  t.after(() => Reflect.deleteProperty(globalThis, 'document'))
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (url.endsWith('/plan')) {
+      return Response.json({
+        revision: 1,
+        preferences: {
+          ...defaults, mode: 'auto',
+          pipeline: { version: 1, nodes: [acronyms, numerals, { ...model, config: { ...DEFAULT_MODEL_CONFIG, provider: 'p', model: 'm' } }] },
+        },
+      })
+    }
+    return Response.json({ status: 'polished', text: '打开 github', items: [{ before: '嗯', after: '' }] })
+  })
+  controller.sync({ draft, draftRev, phase: 'plain', occurrences: [] }, false)
+  controller.suspend()
+  const sel = actions.captureInsertion()
+  const res = await controller.transcribe({}, signal)
+  assert.ok(res.ok && actions.insertText(res.value.text, sel))
+  controller.sync({ draft, draftRev, phase: 'plain', occurrences: [] }, false)
+  assert.equal(draft, '打开 github')
+  controller.proactive({
+    version: 'v1',
+    label: '术语校对',
+    patches: [{ start: 3, end: 9, to: 'GitHub', preselect: true, source: 'base' }],
+    sourceTitle: source => `术语校对 · ${source}`,
+  })
+  await controller.applyGlossary()
+  controller.sync({ draft, draftRev, phase: 'plain', occurrences: [] }, false)
+  assert.equal(draft, '打开 GitHub')
+  const action = controller.read().action
+  assert.ok(action?.diff)
+  const edits = action.diff.filter(seg => seg.kind === 'edit')
+  assert.equal(edits.length, 2)
+  assert.equal(edits[0].before, '嗯')
+  assert.equal(edits[0].after, '')
+  assert.equal(edits[0].source, 'p / m')
+  assert.equal(edits[1].before, 'github')
+  assert.equal(edits[1].after, 'GitHub')
+  assert.equal(edits[1].steps?.[1]?.title, '术语校对 · base')
+  controller.toggleEdit()
+  controller.sync({ draft, draftRev, phase: 'plain', occurrences: [] }, false)
+  assert.equal(draft, '嗯打开 github')
+})

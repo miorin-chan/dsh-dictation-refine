@@ -21,12 +21,13 @@ declare module '@deepseek-ai/cordis' {
 const NS = 'dsh-dictation-refine'
 const name = 'plugins.bundle.config'
 export const inject = ['locale', 'slots'] satisfies (keyof Context)[]
-type PluginContext = Pick<Context, (typeof inject)[number] | 'effect' | 'on'>
+type PluginContext = Pick<Context, (typeof inject)[number] | 'effect' | 'on' | 'inject' | 'provide'>
 
 export function apply(ctx: PluginContext) {
   let ui: UI | undefined
   try { ui = require('@deepseek-ai/dsh-client-ui-primitives') } catch { /* Missing shell controls. */ }
   ctx.effect(() => ctx.locale.register(NS, LABELS))
+  if (ui) ctx.effect(() => ctx.provide('miorinNativeRefinement', true), `${NS}: native refinement`)
   const lifetime = new AbortController()
   ctx.effect(() => () => lifetime.abort())
   ctx.on('miorin/dictation-refine/plan', (sessionId, signal, workspaceId) => {
