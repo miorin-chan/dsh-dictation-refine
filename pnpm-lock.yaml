@@ -69,8 +69,8 @@ importers:
         specifier: 0.1.2
         version: 0.1.2(jsdom@26.1.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@miorin/dsh-voice-dictation':
-        specifier: file:../../packages/dsh-voice-dictation
-        version: file:../../packages/dsh-voice-dictation
+        specifier: 0.2.3
+        version: 0.2.3
       '@miorin/local-model-cache':
         specifier: 0.1.1
         version: 0.1.1
@@ -1009,8 +1009,8 @@ packages:
       react-dom:
         optional: true
 
-  '@miorin/dsh-voice-dictation@file:../../packages/dsh-voice-dictation':
-    resolution: {directory: ../../packages/dsh-voice-dictation, type: directory}
+  '@miorin/dsh-voice-dictation@0.2.3':
+    resolution: {integrity: sha512-EXXhPWGhyYMdMdC6FnikIiOvqYYn2fGL3G6TAljOI5jUdso97cvm3KkENJuQZll9oS2DyaJmgBBIKDkWBjrbpQ==}
     engines: {node: ^22.18.0 || >=24.11.0}
 
   '@miorin/local-model-cache@0.1.1':
@@ -2156,7 +2156,7 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@miorin/dsh-voice-dictation@file:../../packages/dsh-voice-dictation': {}
+  '@miorin/dsh-voice-dictation@0.2.3': {}
 
   '@miorin/local-model-cache@0.1.1': {}
 
