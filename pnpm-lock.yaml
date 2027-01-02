@@ -75,8 +75,8 @@ importers:
         specifier: 0.1.1
         version: 0.1.1
       '@miorin/text-morphisms':
-        specifier: 0.1.2
-        version: 0.1.2(react@19.3.1)
+        specifier: file:../../packages/text-morphisms
+        version: file:../../packages/text-morphisms(react@19.3.1)
       '@types/jsdom':
         specifier: 21.1.7
         version: 21.1.7
@@ -1017,8 +1017,8 @@ packages:
     resolution: {integrity: sha512-fx0oAOWlPx/x0scZ00S7vpos4mUjZcqJKhejSCGtXwZ1+BkG/17vrzvoZe+hVLs+5tvnlz6R/MZeynSU1hdVsg==}
     engines: {node: '>=22.18.0'}
 
-  '@miorin/text-morphisms@0.1.2':
-    resolution: {integrity: sha512-vCPgoU6f2lbK+7Y78/BctTOH5JSWkaijUrD4JOX5J2QLVdm+q4wQoKr9AC20KnTsqZ8bjrGdzjM0ZXyLtJYqfg==}
+  '@miorin/text-morphisms@file:../../packages/text-morphisms':
+    resolution: {directory: ../../packages/text-morphisms, type: directory}
     engines: {node: '>=22.18.0'}
     peerDependencies:
       react: ^18.3.0 || ^19.0.0
@@ -2160,7 +2160,7 @@ snapshots:
 
   '@miorin/local-model-cache@0.1.1': {}
 
-  '@miorin/text-morphisms@0.1.2(react@19.3.1)':
+  '@miorin/text-morphisms@file:../../packages/text-morphisms(react@19.3.1)':
     optionalDependencies:
       react: 19.3.1
 
