@@ -193,9 +193,9 @@ Run these commands in the plugin checkout, then link the directory in a disposab
 
 ```sh
 pnpm install --frozen-lockfile
-npm test
-npm run check
-npm pack --dry-run --json
+pnpm test
+pnpm run check
+pnpm pack --dry-run --json
 ```
 
 [Design](DESIGN.md) · [Integration and verification](docs/README.md) · [Changelog](CHANGELOG.md) · [License](LICENSE)

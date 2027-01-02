@@ -160,9 +160,9 @@ Light Whisper 使用作者原始提示，只接收本步正文。
 
 ```sh
 pnpm install --frozen-lockfile
-npm test
-npm run check
-npm pack --dry-run --json
+pnpm test
+pnpm run check
+pnpm pack --dry-run --json
 ```
 
 [设计](DESIGN.md) · [接入与验证](docs/README.md) · [版本记录](CHANGELOG.md) · [许可](LICENSE)

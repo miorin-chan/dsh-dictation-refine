@@ -312,7 +312,7 @@ DSH 使用预备调用公布的窗口，无元数据时以 4096 为估算基准�
 
 ## 桌面听写纠错验证
 
-构建相邻的「草稿术语校对」后执行 `DICTATION_GLOSSARY_DIR=../dsh-draft-glossary npm test`。
+构建相邻的「草稿术语校对」后执行 `DICTATION_GLOSSARY_DIR=../dsh-draft-glossary pnpm test`。
 集成测试在临时目录放入两份已共享词库，使用实际的 Host 路由、内存设置与模拟模型。
 确认前普通全局输入和桌面听写都保留原词。
 确认后桌面同一句能得到两处可单独撤回的纠错，跳过只提示词、仅本区词和选区。
@@ -364,7 +364,7 @@ ACP 仓库的 `fixtures/check-composer.mts` 在浏览器中验证它的两处输
 
 ## 验证记录 · 2026-12-21
 
-在已构建草稿术语校对的相邻检出目录下，用 `DICTATION_GLOSSARY_DIR=../dsh-draft-glossary npm test` 运行跨插件测试。
+在已构建草稿术语校对的相邻检出目录下，用 `DICTATION_GLOSSARY_DIR=../dsh-draft-glossary pnpm test` 运行跨插件测试。
 两个 Host 使用同一 Cordis 上下文，存储和模型为内存夹具。
 全局和工作区各存入 1,000 条无关规则后，请求中的原话保持不变。
 重复两次的同一规则只提示一次。工作区冲突、卸载词库、参考回显均有回归用例。
