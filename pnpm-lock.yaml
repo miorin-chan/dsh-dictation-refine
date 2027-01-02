@@ -56,9 +56,6 @@ importers:
       '@miorin/cs-ai-acronyms':
         specifier: 0.1.0
         version: 0.1.0
-      '@miorin/dsh-client-micro-ui':
-        specifier: 0.1.1
-        version: 0.1.1(react@19.3.1)
       '@miorin/dsh-http-bridge':
         specifier: 0.1.0
         version: 0.1.0
@@ -77,6 +74,9 @@ importers:
       '@miorin/text-morphisms':
         specifier: file:../../packages/text-morphisms
         version: file:../../packages/text-morphisms(react@19.3.1)
+      '@miorin/workbench-ui':
+        specifier: 0.1.1
+        version: 0.1.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@types/jsdom':
         specifier: 21.1.7
         version: 21.1.7
@@ -975,15 +975,6 @@ packages:
     resolution: {integrity: sha512-WPTZG+nnhk+InaLS2TPNr/8joKZikDo5znG4UWN8FtfnA6MMCxombdqOpuVgNQ5ZAxopG0uFs4sCoZzqu7rKQQ==}
     engines: {node: '>=22.18.0'}
 
-  '@miorin/dsh-client-micro-ui@0.1.1':
-    resolution: {integrity: sha512-QTQ+diCc4jdCDvvss5VgQOmVTHCIAqOoNCAFStqMCiou7gQCS1EabPEvRFSGKJHeRWilrJ+AKMJAFKwpvdGnqw==}
-    engines: {node: ^22.18.0 || >=24.11.0}
-    peerDependencies:
-      react: ^18.3.0 || ^19.0.0
-    peerDependenciesMeta:
-      react:
-        optional: true
-
   '@miorin/dsh-http-bridge@0.1.0':
     resolution: {integrity: sha512-02V5r4sP9oNd2WmQR5/uyxKd7ELdz9Uxl+L5OWKJ/TNdgC2UanCP/M84tb4YtSypHdslyPAENYVCMyljLRbv0g==}
     engines: {node: ^22.18.0 || >=24.11.0}
@@ -1024,6 +1015,18 @@ packages:
       react: ^18.3.0 || ^19.0.0
     peerDependenciesMeta:
       react:
+        optional: true
+
+  '@miorin/workbench-ui@0.1.1':
+    resolution: {integrity: sha512-mZV4gzy9XYtUdIqiWm0A/FZShh5FtH/gtXNbFh9SqBLbqTgEXZUaqUZZpoUV0LMz4SYCsGecuZy3J+Hlzi+bFw==}
+    engines: {node: ^22.18.0 || >=24.11.0}
+    peerDependencies:
+      react: ^18.3.0 || ^19.0.0
+      react-dom: ^18.3.0 || ^19.0.0
+    peerDependenciesMeta:
+      react:
+        optional: true
+      react-dom:
         optional: true
 
   '@standard-schema/spec@1.1.0':
@@ -2140,10 +2143,6 @@ snapshots:
 
   '@miorin/cs-ai-acronyms@0.1.0': {}
 
-  '@miorin/dsh-client-micro-ui@0.1.1(react@19.3.1)':
-    optionalDependencies:
-      react: 19.3.1
-
   '@miorin/dsh-http-bridge@0.1.0': {}
 
   '@miorin/dsh-plugin-knobs-ui@0.1.5(react@19.3.1)':
@@ -2163,6 +2162,11 @@ snapshots:
   '@miorin/text-morphisms@file:../../packages/text-morphisms(react@19.3.1)':
     optionalDependencies:
       react: 19.3.1
+
+  '@miorin/workbench-ui@0.1.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    optionalDependencies:
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
 
   '@standard-schema/spec@1.1.0': {}
 
