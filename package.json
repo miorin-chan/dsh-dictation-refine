@@ -123,6 +123,7 @@
     "@miorin/dsh-plugin-knobs-ui": "0.1.5",
     "@miorin/dsh-plugin-test-kit": "0.1.2",
     "@miorin/dsh-voice-dictation": "0.2.3",
+    "@miorin/dsh-web-drive": "0.1.0",
     "@miorin/local-model-cache": "0.1.1",
     "@miorin/text-morphisms": "file:../../packages/text-morphisms",
     "@miorin/workbench-ui": "0.1.1",

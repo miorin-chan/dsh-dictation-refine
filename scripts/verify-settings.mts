@@ -8,9 +8,7 @@
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { openPackage } from '../../../packages/dsh-plugin-shots/dist/index.js'
-import { runDisposableWebProfile } from '../../../tools/dsh-web-drive/lib/harness.mts'
-import { byText, dismissWelcomeNotice, sleep } from '../../../tools/dsh-web-drive/lib/page.mts'
+import { byText, dismissWelcomeNotice, openPackage, runDisposableWebProfile, sleep } from '@miorin/dsh-web-drive'
 import type { Preferences } from '../src/lib/preferences.ts'
 
 const scheme = process.argv.includes('--dark') ? 'dark' : 'light'

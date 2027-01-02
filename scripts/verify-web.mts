@@ -10,8 +10,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { runDisposableWebProfile } from '../../../tools/dsh-web-drive/lib/harness.mts'
-import { bySel, byText, clickText, dismissWelcomeNotice, selectTextRange, sleep, textPoint } from '../../../tools/dsh-web-drive/lib/page.mts'
+import { bySel, byText, clickText, dismissWelcomeNotice, runDisposableWebProfile, selectTextRange, sleep, textPoint } from '@miorin/dsh-web-drive'
 
 const scheme = process.argv.includes('--dark') ? 'dark' : 'light'
 const shots = process.argv.includes('--shots') ? resolve(process.argv[process.argv.indexOf('--shots') + 1]) : undefined
